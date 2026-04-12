@@ -191,17 +191,15 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 // DataSources retourne la liste des data sources disponibles
 func (p *GraylogProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		// Les data sources permettent de lire des données existantes
-		// Ex: data "graylog_role" "admin" { name = "Admin" }
 		NewRoleDataSource,
+		NewUserDataSource,
 	}
 }
 
 // Resources retourne la liste des ressources disponibles
 func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		// Les ressources permettent de créer/modifier/supprimer
-		// Ex: resource "graylog_role" "my_role" { ... }
 		NewRoleResource,
+		NewUserResource,
 	}
 }

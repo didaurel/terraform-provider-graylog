@@ -1,0 +1,262 @@
+// user_resource.go - Terraform resource for Graylog users
+//
+// Implements the full CRUD lifecycle:
+// - Create: called when the resource is added to state
+// - Read:   called to sync state with the real Graylog user
+// - Update: called when attributes change
+// - Delete: called when the resource is removed
+package provider
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"terraform-provider-graylog/internal/client"
+)
+
+// Compile-time interface checks
+var (
+	_ resource.Resource                = &userResource{}
+	_ resource.ResourceWithConfigure   = &userResource{}
+	_ resource.ResourceWithImportState = &userResource{}
+)
+
+// userResource implements the graylog_user resource
+type userResource struct {
+	client *client.GraylogClient
+}
+
+// userResourceModel maps the Terraform schema to Go types.
+// Each field tagged with `tfsdk` corresponds to an attribute in the .tf file.
+type userResourceModel struct {
+	Username types.String `tfsdk:"username"`
+	Email    types.String `tfsdk:"email"`
+	FullName types.String `tfsdk:"full_name"`
+	Password types.String `tfsdk:"password"`
+	Roles    types.Set    `tfsdk:"roles"`
+}
+
+// NewUserResource is the constructor called by the provider
+func NewUserResource() resource.Resource {
+	return &userResource{}
+}
+
+// Metadata sets the resource type name: "graylog_user"
+func (r *userResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_user"
+}
+
+// Schema defines the attributes available in the .tf file.
+// This is what the user writes in their Terraform configuration.
+func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Manages a Graylog user account",
+		Attributes: map[string]schema.Attribute{
+			// username is the primary key — changing it forces resource recreation
+			// because Graylog does not support renaming users
+			"username": schema.StringAttribute{
+				Description: "Unique username (cannot be changed after creation)",
+				Required:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"email": schema.StringAttribute{
+				Description: "Email address of the user",
+				Required:    true,
+			},
+			"full_name": schema.StringAttribute{
+				Description: "Full display name of the user",
+				Required:    true,
+			},
+			// password is Sensitive so Terraform never shows it in plan/state output.
+			// It is also write-only: the API never returns it, so we skip it during Read.
+			"password": schema.StringAttribute{
+				Description: "User password (write-only, never read back from API)",
+				Required:    true,
+				Sensitive:   true,
+			},
+			"roles": schema.SetAttribute{
+				Description: "Set of role names assigned to the user (e.g. 'Admin', 'Reader')",
+				Optional:    true,
+				ElementType: types.StringType,
+			},
+		},
+	}
+}
+
+// Configure receives the API client from the provider
+func (r *userResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+
+	c, ok := req.ProviderData.(*client.GraylogClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected Resource Configure Type",
+			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
+		)
+		return
+	}
+
+	r.client = c
+}
+
+// Create builds a User from the plan and calls the API to create it
+func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan userResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Convert the roles Set to a plain []string for the API
+	roles, diags := setToStringSlice(ctx, plan.Roles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	user := &client.User{
+		Username: plan.Username.ValueString(),
+		Email:    plan.Email.ValueString(),
+		FullName: plan.FullName.ValueString(),
+		Password: plan.Password.ValueString(),
+		Roles:    roles,
+	}
+
+	created, err := r.client.CreateUser(user)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error creating user",
+			fmt.Sprintf("Could not create user %s: %s", plan.Username.ValueString(), err),
+		)
+		return
+	}
+
+	// Update state with API response (password is kept from plan since API never returns it)
+	r.mapUserToState(ctx, created, &plan, &resp.Diagnostics)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Read fetches the current user from Graylog and updates the Terraform state
+func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state userResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	user, err := r.client.GetUser(state.Username.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading user",
+			fmt.Sprintf("Could not read user %s: %s", state.Username.ValueString(), err),
+		)
+		return
+	}
+
+	// If the user was deleted outside Terraform, remove it from state
+	if user == nil {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	r.mapUserToState(ctx, user, &state, &resp.Diagnostics)
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// Update sends the new attribute values to the API
+func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan userResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	roles, diags := setToStringSlice(ctx, plan.Roles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	user := &client.User{
+		Username: plan.Username.ValueString(),
+		Email:    plan.Email.ValueString(),
+		FullName: plan.FullName.ValueString(),
+		Password: plan.Password.ValueString(),
+		Roles:    roles,
+	}
+
+	updated, err := r.client.UpdateUser(plan.Username.ValueString(), user)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error updating user",
+			fmt.Sprintf("Could not update user %s: %s", plan.Username.ValueString(), err),
+		)
+		return
+	}
+
+	r.mapUserToState(ctx, updated, &plan, &resp.Diagnostics)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Delete removes the user from Graylog
+func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state userResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	err := r.client.DeleteUser(state.Username.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error deleting user",
+			fmt.Sprintf("Could not delete user %s: %s", state.Username.ValueString(), err),
+		)
+	}
+}
+
+// ImportState allows `terraform import graylog_user.example <username>`
+func (r *userResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("username"), req, resp)
+}
+
+// mapUserToState maps API response fields to the Terraform state model.
+// Password is intentionally skipped because the API never returns it.
+func (r *userResource) mapUserToState(ctx context.Context, user *client.User, model *userResourceModel, diags *diag.Diagnostics) {
+	model.Username = types.StringValue(user.Username)
+	model.Email = types.StringValue(user.Email)
+	model.FullName = types.StringValue(user.FullName)
+
+	rolesSet, d := types.SetValueFrom(ctx, types.StringType, user.Roles)
+	diags.Append(d...)
+	model.Roles = rolesSet
+}
+
+// setToStringSlice converts a types.Set to a plain []string
+func setToStringSlice(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
+	if set.IsNull() || set.IsUnknown() {
+		return []string{}, nil
+	}
+
+	var elements []types.String
+	diags := set.ElementsAs(ctx, &elements, false)
+
+	result := make([]string, len(elements))
+	for i, e := range elements {
+		result[i] = e.ValueString()
+	}
+
+	return result, diags
+}

@@ -87,7 +87,7 @@ func (c *GraylogClient) setHeaders(req *http.Request) {
 }
 
 // =====================================
-// Structures de données pour les Roles
+// Data structures for Roles
 // =====================================
 
 // Role représente un rôle Graylog
@@ -105,7 +105,7 @@ type RolesResponse struct {
 }
 
 // =====================================
-// Méthodes CRUD pour les Roles
+// CRUD methods for Roles
 // =====================================
 
 // GetRole récupère un rôle par son nom
@@ -249,6 +249,158 @@ func (c *GraylogClient) DeleteRole(name string) error {
 	defer resp.Body.Close()
 
 	// 204 No Content = succès de la suppression
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
+	}
+
+	return nil
+}
+
+// =====================================
+// Data structures for Users
+// =====================================
+
+// User represents a Graylog user account
+type User struct {
+	ID          string   `json:"id,omitempty"`
+	Username    string   `json:"username"`
+	Email       string   `json:"email"`
+	FullName    string   `json:"full_name"`
+	Password    string   `json:"password,omitempty"`
+	Roles       []string `json:"roles"`
+	Permissions []string `json:"permissions,omitempty"`
+}
+
+// =====================================
+// CRUD methods for Users
+// =====================================
+
+// GetUser retrieves a user by username
+// Endpoint: GET /users/{username}
+func (c *GraylogClient) GetUser(username string) (*User, error) {
+	url := fmt.Sprintf("%s/users/%s", c.BaseURL, username)
+
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	c.setAuth(req)
+	req.Header.Set("Accept", "application/json")
+	c.setHeaders(req)
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("error calling API: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
+	}
+
+	var user User
+	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+
+	return &user, nil
+}
+
+// CreateUser creates a new user
+// Endpoint: POST /users
+func (c *GraylogClient) CreateUser(user *User) (*User, error) {
+	url := fmt.Sprintf("%s/users", c.BaseURL)
+
+	jsonData, err := json.Marshal(user)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling JSON: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	c.setAuth(req)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	c.setHeaders(req)
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("error calling API: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
+	}
+
+	// Graylog may not return the full user on creation, so we fetch it
+	return c.GetUser(user.Username)
+}
+
+// UpdateUser updates an existing user
+// Endpoint: PUT /users/{username}
+func (c *GraylogClient) UpdateUser(username string, user *User) (*User, error) {
+	url := fmt.Sprintf("%s/users/%s", c.BaseURL, username)
+
+	jsonData, err := json.Marshal(user)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling JSON: %w", err)
+	}
+
+	req, err := http.NewRequest("PUT", url, bytes.NewBuffer(jsonData))
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	c.setAuth(req)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	c.setHeaders(req)
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("error calling API: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
+	}
+
+	// Fetch the updated user to get the full state
+	return c.GetUser(username)
+}
+
+// DeleteUser deletes a user
+// Endpoint: DELETE /users/{username}
+func (c *GraylogClient) DeleteUser(username string) error {
+	url := fmt.Sprintf("%s/users/%s", c.BaseURL, username)
+
+	req, err := http.NewRequest("DELETE", url, nil)
+	if err != nil {
+		return fmt.Errorf("error creating request: %w", err)
+	}
+
+	c.setAuth(req)
+	c.setHeaders(req)
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("error calling API: %w", err)
+	}
+	defer resp.Body.Close()
+
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))

@@ -12,10 +12,12 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"terraform-provider-graylog/internal/client"
@@ -23,8 +25,9 @@ import (
 
 // Vérifie que roleResource implémente les interfaces requises
 var (
-	_ resource.Resource              = &roleResource{}
-	_ resource.ResourceWithConfigure = &roleResource{}
+	_ resource.Resource                = &roleResource{}
+	_ resource.ResourceWithConfigure   = &roleResource{}
+	_ resource.ResourceWithImportState = &roleResource{}
 )
 
 // roleResource implémente la ressource graylog_role
@@ -80,6 +83,9 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Description: "Ensemble des permissions (ex: 'streams:read', 'dashboards:*')",
 				Required:    true,
 				ElementType: types.StringType,
+				Validators: []validator.Set{
+					permissionsValidator{},
+				},
 			},
 			"read_only": schema.BoolAttribute{
 				Description: "Indique si le rôle est en lecture seule (calculé par Graylog)",
@@ -126,7 +132,7 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 
 	role := &client.Role{
 		Name:        plan.Name.ValueString(),
-		Description: plan.Description.ValueString(),
+		Description: descriptionValue(plan.Description),
 		Permissions: permissions,
 	}
 
@@ -207,7 +213,7 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 
 	role := &client.Role{
 		Name:        plan.Name.ValueString(),
-		Description: plan.Description.ValueString(),
+		Description: descriptionValue(plan.Description),
 		Permissions: permissions,
 	}
 
@@ -248,6 +254,53 @@ func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	}
 
 	// Le state est automatiquement vidé après Delete
+}
+
+// ImportState permet d'importer un rôle existant via `terraform import`
+func (r *roleResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("name"), req, resp)
+}
+
+// descriptionValue retourne la valeur de la description ou une chaîne vide si nulle
+func descriptionValue(d types.String) string {
+	if d.IsNull() || d.IsUnknown() {
+		return ""
+	}
+	return d.ValueString()
+}
+
+// permissionsValidator valide que les permissions ne sont pas vides
+type permissionsValidator struct{}
+
+func (v permissionsValidator) Description(ctx context.Context) string {
+	return "Valide que les permissions ne contiennent pas de chaînes vides"
+}
+
+func (v permissionsValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v permissionsValidator) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	var perms []types.String
+	resp.Diagnostics.Append(req.ConfigValue.ElementsAs(ctx, &perms, false)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	for _, p := range perms {
+		if p.ValueString() == "" {
+			resp.Diagnostics.AddAttributeError(
+				req.Path,
+				"Permission vide",
+				"Les permissions ne peuvent pas contenir de chaînes vides",
+			)
+			return
+		}
+	}
 }
 
 // extractPermissions convertit types.Set en []string
