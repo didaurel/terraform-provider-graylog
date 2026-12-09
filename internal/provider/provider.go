@@ -194,6 +194,7 @@ func (p *GraylogProvider) DataSources(ctx context.Context) []func() datasource.D
 		NewRoleDataSource,
 		NewUserDataSource,
 		NewIndexSetDataSource,
+		NewStreamDataSource,
 	}
 }
 
@@ -203,5 +204,7 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewRoleResource,
 		NewUserResource,
 		NewIndexSetResource,
+		NewStreamResource,
+		NewStreamRuleResource,
 	}
 }

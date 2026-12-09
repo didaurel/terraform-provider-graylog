@@ -28,11 +28,14 @@ func TestAccIndexSetResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet(resourceName, "writable"),
 				),
 			},
-			// ImportState
+			// ImportState — delete_indices_on_destroy is Terraform-only,
+			// Graylog never returns it, so it can't be verified post-import
+			// (same category as graylog_user's write-only "password").
 			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"delete_indices_on_destroy"},
 			},
 			// Update + Read (max_number_of_indices is one of the few fields
 			// that doesn't force replacement — index_prefix does, see schema)

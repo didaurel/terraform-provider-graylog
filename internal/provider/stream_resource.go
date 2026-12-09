@@ -1,0 +1,264 @@
+// stream_resource.go - Terraform resource for Graylog streams
+//
+// Implements the full CRUD lifecycle. Like graylog_index_set, Graylog
+// addresses streams by an opaque server-assigned ID, so "id" is a real
+// Computed attribute and import uses that ID.
+//
+// Stream rules and outputs are out of scope for v1 (same reasoning as
+// index set rotation/retention strategies: a lot of surface area for a
+// first pass) — this resource manages the stream's own routing config
+// (title, description, index_set_id, matching_type,
+// remove_matches_from_default_stream) and activates it on create (see
+// internal/client/streams.go: new streams are created paused).
+package provider
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
+)
+
+// Compile-time interface checks
+var (
+	_ resource.Resource                = &streamResource{}
+	_ resource.ResourceWithConfigure   = &streamResource{}
+	_ resource.ResourceWithImportState = &streamResource{}
+)
+
+// streamResource implements the graylog_stream resource
+type streamResource struct {
+	client *client.GraylogClient
+}
+
+// streamResourceModel maps the Terraform schema to Go types.
+type streamResourceModel struct {
+	ID                             types.String `tfsdk:"id"`
+	Title                          types.String `tfsdk:"title"`
+	Description                    types.String `tfsdk:"description"`
+	IndexSetID                     types.String `tfsdk:"index_set_id"`
+	MatchingType                   types.String `tfsdk:"matching_type"`
+	RemoveMatchesFromDefaultStream types.Bool   `tfsdk:"remove_matches_from_default_stream"`
+	Disabled                       types.Bool   `tfsdk:"disabled"`
+	CreatorUserID                  types.String `tfsdk:"creator_user_id"`
+	CreatedAt                      types.String `tfsdk:"created_at"`
+	IsDefault                      types.Bool   `tfsdk:"is_default"`
+	IsEditable                     types.Bool   `tfsdk:"is_editable"`
+}
+
+// NewStreamResource is the constructor called by the provider
+func NewStreamResource() resource.Resource {
+	return &streamResource{}
+}
+
+// Metadata sets the resource type name: "graylog_stream"
+func (r *streamResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_stream"
+}
+
+// Schema defines the attributes available in the .tf file.
+func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Manages a Graylog stream. Created streams are activated automatically (Graylog creates new streams in a paused state).",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Description: "Server-assigned stream ID (used for import)",
+				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"title": schema.StringAttribute{
+				Description: "Title of the stream",
+				Required:    true,
+			},
+			"description": schema.StringAttribute{
+				Description: "Description of the stream",
+				Optional:    true,
+			},
+			"index_set_id": schema.StringAttribute{
+				Description: "ID of the index set this stream routes messages to (see graylog_index_set)",
+				Required:    true,
+			},
+			"matching_type": schema.StringAttribute{
+				Description: "How stream rules combine: 'AND' or 'OR'",
+				Required:    true,
+			},
+			"remove_matches_from_default_stream": schema.BoolAttribute{
+				Description: "Whether messages matching this stream are removed from the default stream",
+				Required:    true,
+			},
+			"disabled": schema.BoolAttribute{
+				Description: "Whether the stream is paused (computed by Graylog; this provider always activates streams it creates)",
+				Computed:    true,
+			},
+			"creator_user_id": schema.StringAttribute{
+				Description: "ID of the user that created the stream (computed by Graylog)",
+				Computed:    true,
+			},
+			"created_at": schema.StringAttribute{
+				Description: "Timestamp the stream was created at (computed by Graylog)",
+				Computed:    true,
+			},
+			"is_default": schema.BoolAttribute{
+				Description: "Whether this is Graylog's built-in default stream (computed by Graylog)",
+				Computed:    true,
+			},
+			"is_editable": schema.BoolAttribute{
+				Description: "Whether the stream can be edited (computed by Graylog; false for built-in streams)",
+				Computed:    true,
+			},
+		},
+	}
+}
+
+// Configure receives the API client from the provider
+func (r *streamResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+
+	c, ok := req.ProviderData.(*client.GraylogClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected Resource Configure Type",
+			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
+		)
+		return
+	}
+
+	r.client = c
+}
+
+// Create builds a Stream from the plan, creates it, and activates it
+func (r *streamResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan streamResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	stream := &client.Stream{
+		Title:                          plan.Title.ValueString(),
+		Description:                    descriptionValue(plan.Description),
+		IndexSetID:                     plan.IndexSetID.ValueString(),
+		MatchingType:                   plan.MatchingType.ValueString(),
+		RemoveMatchesFromDefaultStream: plan.RemoveMatchesFromDefaultStream.ValueBool(),
+	}
+
+	created, err := r.client.CreateStream(ctx, stream)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error creating stream",
+			fmt.Sprintf("Could not create stream %s: %s", plan.Title.ValueString(), err),
+		)
+		return
+	}
+
+	r.mapStreamToState(created, &plan)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Read fetches the current stream from Graylog and updates the Terraform state
+func (r *streamResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state streamResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	stream, err := r.client.GetStream(ctx, state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading stream",
+			fmt.Sprintf("Could not read stream %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
+	if stream == nil {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	r.mapStreamToState(stream, &state)
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// Update sends the new attribute values to the API
+func (r *streamResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan streamResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	var state streamResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	stream := &client.Stream{
+		Title:                          plan.Title.ValueString(),
+		Description:                    descriptionValue(plan.Description),
+		IndexSetID:                     plan.IndexSetID.ValueString(),
+		MatchingType:                   plan.MatchingType.ValueString(),
+		RemoveMatchesFromDefaultStream: plan.RemoveMatchesFromDefaultStream.ValueBool(),
+	}
+
+	updated, err := r.client.UpdateStream(ctx, state.ID.ValueString(), stream)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error updating stream",
+			fmt.Sprintf("Could not update stream %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
+	r.mapStreamToState(updated, &plan)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Delete removes the stream from Graylog
+func (r *streamResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state streamResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.client.DeleteStream(ctx, state.ID.ValueString()); err != nil {
+		resp.Diagnostics.AddError(
+			"Error deleting stream",
+			fmt.Sprintf("Could not delete stream %s: %s", state.ID.ValueString(), err),
+		)
+	}
+}
+
+// ImportState allows `terraform import graylog_stream.example <id>`
+func (r *streamResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// mapStreamToState maps API response fields to the Terraform state model.
+func (r *streamResource) mapStreamToState(stream *client.Stream, model *streamResourceModel) {
+	model.ID = types.StringValue(stream.ID)
+	model.Title = types.StringValue(stream.Title)
+	model.Description = types.StringValue(stream.Description)
+	model.IndexSetID = types.StringValue(stream.IndexSetID)
+	model.MatchingType = types.StringValue(stream.MatchingType)
+	model.RemoveMatchesFromDefaultStream = types.BoolValue(stream.RemoveMatchesFromDefaultStream)
+	model.Disabled = types.BoolValue(stream.Disabled)
+	model.CreatorUserID = types.StringValue(stream.CreatorUserID)
+	model.CreatedAt = types.StringValue(normalizeTimestamp(stream.CreatedAt))
+	model.IsDefault = types.BoolValue(stream.IsDefault)
+	model.IsEditable = types.BoolValue(stream.IsEditable)
+}
