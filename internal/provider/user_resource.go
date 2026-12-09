@@ -19,7 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"terraform-provider-graylog/internal/client"
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 // Compile-time interface checks
@@ -37,11 +37,13 @@ type userResource struct {
 // userResourceModel maps the Terraform schema to Go types.
 // Each field tagged with `tfsdk` corresponds to an attribute in the .tf file.
 type userResourceModel struct {
-	Username types.String `tfsdk:"username"`
-	Email    types.String `tfsdk:"email"`
-	FullName types.String `tfsdk:"full_name"`
-	Password types.String `tfsdk:"password"`
-	Roles    types.Set    `tfsdk:"roles"`
+	ID        types.String `tfsdk:"id"`
+	Username  types.String `tfsdk:"username"`
+	Email     types.String `tfsdk:"email"`
+	FirstName types.String `tfsdk:"first_name"`
+	LastName  types.String `tfsdk:"last_name"`
+	Password  types.String `tfsdk:"password"`
+	Roles     types.Set    `tfsdk:"roles"`
 }
 
 // NewUserResource is the constructor called by the provider
@@ -60,6 +62,17 @@ func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 	resp.Schema = schema.Schema{
 		Description: "Manages a Graylog user account",
 		Attributes: map[string]schema.Attribute{
+			// Graylog's update endpoint requires "id" in the request body,
+			// not just the username in the URL path (confirmed via a real
+			// 500 "state should be: hexString has 24 characters" error when
+			// it was omitted) — so it has to round-trip through state.
+			"id": schema.StringAttribute{
+				Description: "Server-assigned user ID",
+				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			// username is the primary key — changing it forces resource recreation
 			// because Graylog does not support renaming users
 			"username": schema.StringAttribute{
@@ -73,8 +86,15 @@ func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Description: "Email address of the user",
 				Required:    true,
 			},
-			"full_name": schema.StringAttribute{
-				Description: "Full display name of the user",
+			// Graylog's user creation API requires first_name/last_name
+			// separately — there is no full_name field on write, only a
+			// read-only one Graylog computes from these two.
+			"first_name": schema.StringAttribute{
+				Description: "First name of the user",
+				Required:    true,
+			},
+			"last_name": schema.StringAttribute{
+				Description: "Last name of the user",
 				Required:    true,
 			},
 			// password is Sensitive so Terraform never shows it in plan/state output.
@@ -127,14 +147,19 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	user := &client.User{
-		Username: plan.Username.ValueString(),
-		Email:    plan.Email.ValueString(),
-		FullName: plan.FullName.ValueString(),
-		Password: plan.Password.ValueString(),
-		Roles:    roles,
+		Username:  plan.Username.ValueString(),
+		Email:     plan.Email.ValueString(),
+		FirstName: plan.FirstName.ValueString(),
+		LastName:  plan.LastName.ValueString(),
+		Password:  plan.Password.ValueString(),
+		Roles:     roles,
+		// This resource manages authorization via Roles, not Graylog's
+		// legacy direct-permission field — but the server still requires
+		// a non-null (possibly empty) list on write (see client.User).
+		Permissions: []string{},
 	}
 
-	created, err := r.client.CreateUser(user)
+	created, err := r.client.CreateUser(ctx, user)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error creating user",
@@ -156,7 +181,7 @@ func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
-	user, err := r.client.GetUser(state.Username.ValueString())
+	user, err := r.client.GetUser(ctx, state.Username.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading user",
@@ -183,6 +208,12 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
+	var state userResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	roles, diags := setToStringSlice(ctx, plan.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -190,14 +221,17 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 
 	user := &client.User{
-		Username: plan.Username.ValueString(),
-		Email:    plan.Email.ValueString(),
-		FullName: plan.FullName.ValueString(),
-		Password: plan.Password.ValueString(),
-		Roles:    roles,
+		ID:          state.ID.ValueString(),
+		Username:    plan.Username.ValueString(),
+		Email:       plan.Email.ValueString(),
+		FirstName:   plan.FirstName.ValueString(),
+		LastName:    plan.LastName.ValueString(),
+		Password:    plan.Password.ValueString(),
+		Roles:       roles,
+		Permissions: []string{},
 	}
 
-	updated, err := r.client.UpdateUser(plan.Username.ValueString(), user)
+	updated, err := r.client.UpdateUser(ctx, state.ID.ValueString(), user)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error updating user",
@@ -218,7 +252,7 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		return
 	}
 
-	err := r.client.DeleteUser(state.Username.ValueString())
+	err := r.client.DeleteUser(ctx, state.Username.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error deleting user",
@@ -235,9 +269,11 @@ func (r *userResource) ImportState(ctx context.Context, req resource.ImportState
 // mapUserToState maps API response fields to the Terraform state model.
 // Password is intentionally skipped because the API never returns it.
 func (r *userResource) mapUserToState(ctx context.Context, user *client.User, model *userResourceModel, diags *diag.Diagnostics) {
+	model.ID = types.StringValue(user.ID)
 	model.Username = types.StringValue(user.Username)
 	model.Email = types.StringValue(user.Email)
-	model.FullName = types.StringValue(user.FullName)
+	model.FirstName = types.StringValue(user.FirstName)
+	model.LastName = types.StringValue(user.LastName)
 
 	rolesSet, d := types.SetValueFrom(ctx, types.StringType, user.Roles)
 	diags.Append(d...)

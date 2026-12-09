@@ -1,10 +1,10 @@
-// role_resource.go - Ressource Terraform pour les rôles Graylog
+// role_resource.go - Terraform resource for Graylog roles
 //
-// Une ressource Terraform implémente le cycle de vie CRUD:
-// - Create: Appelé quand la ressource est ajoutée au state
-// - Read: Appelé pour synchroniser le state avec la réalité
-// - Update: Appelé quand les attributs changent
-// - Delete: Appelé quand la ressource est retirée
+// A Terraform resource implements the CRUD lifecycle:
+// - Create: called when the resource is added to the state
+// - Read: called to sync the state with reality
+// - Update: called when attributes change
+// - Delete: called when the resource is removed
 package provider
 
 import (
@@ -20,67 +20,67 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"terraform-provider-graylog/internal/client"
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
-// Vérifie que roleResource implémente les interfaces requises
+// Ensures roleResource implements the required interfaces
 var (
 	_ resource.Resource                = &roleResource{}
 	_ resource.ResourceWithConfigure   = &roleResource{}
 	_ resource.ResourceWithImportState = &roleResource{}
 )
 
-// roleResource implémente la ressource graylog_role
+// roleResource implements the graylog_role resource
 type roleResource struct {
-	// client est le client API Graylog, configuré dans le provider
+	// client is the Graylog API client, configured by the provider
 	client *client.GraylogClient
 }
 
-// roleResourceModel est le modèle de données Terraform pour un rôle
-// Les tags `tfsdk` mappent les attributs du fichier .tf aux champs Go
+// roleResourceModel is the Terraform data model for a role
+// The `tfsdk` tags map the .tf file attributes to the Go fields
 type roleResourceModel struct {
-	// Name est l'identifiant unique du rôle (clé primaire)
+	// Name is the role's unique identifier (primary key)
 	Name types.String `tfsdk:"name"`
-	// Description du rôle
+	// Description of the role
 	Description types.String `tfsdk:"description"`
-	// Permissions est l'ensemble des permissions accordées
+	// Permissions is the set of granted permissions
 	Permissions types.Set `tfsdk:"permissions"`
-	// ReadOnly indique si le rôle est en lecture seule (built-in)
+	// ReadOnly indicates whether the role is read-only (built-in)
 	ReadOnly types.Bool `tfsdk:"read_only"`
 }
 
-// NewRoleResource crée une nouvelle instance de la ressource
+// NewRoleResource creates a new instance of the resource
 func NewRoleResource() resource.Resource {
 	return &roleResource{}
 }
 
-// Metadata définit le nom de la ressource
+// Metadata sets the resource's name
 func (r *roleResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	// TypeName sera "graylog_role" (préfixe du provider + "_role")
+	// TypeName will be "graylog_role" (provider prefix + "_role")
 	resp.TypeName = req.ProviderTypeName + "_role"
 }
 
-// Schema définit le schéma de la ressource (attributs disponibles)
+// Schema defines the resource's schema (available attributes)
 func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Gère un rôle Graylog",
+		Description: "Manages a Graylog role",
 		Attributes: map[string]schema.Attribute{
 			"name": schema.StringAttribute{
-				Description: "Nom unique du rôle",
+				Description: "Unique name of the role",
 				Required:    true,
-				// PlanModifiers définit le comportement lors des changements
+				// PlanModifiers define the behavior when the value changes
 				PlanModifiers: []planmodifier.String{
-					// RequiresReplace force la recréation si le nom change
-					// car Graylog ne permet pas de renommer un rôle
+					// RequiresReplace forces recreation if the name changes,
+					// because Graylog does not allow renaming a role
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"description": schema.StringAttribute{
-				Description: "Description du rôle",
+				Description: "Description of the role",
 				Optional:    true,
 			},
 			"permissions": schema.SetAttribute{
-				Description: "Ensemble des permissions (ex: 'streams:read', 'dashboards:*')",
+				Description: "Set of permissions (e.g. 'streams:read', 'dashboards:*')",
 				Required:    true,
 				ElementType: types.StringType,
 				Validators: []validator.Set{
@@ -88,16 +88,16 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				},
 			},
 			"read_only": schema.BoolAttribute{
-				Description: "Indique si le rôle est en lecture seule (calculé par Graylog)",
-				Computed:    true, // Computed = valeur définie par le provider, pas l'utilisateur
+				Description: "Whether the role is read-only (computed by Graylog)",
+				Computed:    true, // Computed = value set by the provider, not the user
 			},
 		},
 	}
 }
 
-// Configure reçoit le client API depuis le provider
+// Configure receives the API client from the provider
 func (r *roleResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	// Le client est passé via req.ProviderData (défini dans provider.Configure)
+	// The client is passed via req.ProviderData (set in provider.Configure)
 	if req.ProviderData == nil {
 		return
 	}
@@ -114,16 +114,16 @@ func (r *roleResource) Configure(ctx context.Context, req resource.ConfigureRequ
 	r.client = client
 }
 
-// Create crée un nouveau rôle dans Graylog
+// Create creates a new role in Graylog
 func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	// 1. Lire la configuration depuis le plan Terraform
+	// 1. Read the configuration from the Terraform plan
 	var plan roleResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// 2. Convertir le modèle Terraform en structure API
+	// 2. Convert the Terraform model to the API struct
 	permissions, diags := r.extractPermissions(ctx, plan.Permissions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -136,8 +136,8 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 		Permissions: permissions,
 	}
 
-	// 3. Appeler l'API Graylog pour créer le rôle
-	createdRole, err := r.client.CreateRole(role)
+	// 3. Call the Graylog API to create the role
+	createdRole, err := r.client.CreateRole(ctx, role)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error creating role",
@@ -146,24 +146,24 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
-	// 4. Mettre à jour le state avec les valeurs retournées par l'API
+	// 4. Update the state with the values returned by the API
 	plan.ReadOnly = types.BoolValue(createdRole.ReadOnly)
 
-	// 5. Sauvegarder le state
+	// 5. Save the state
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-// Read synchronise le state Terraform avec l'état réel dans Graylog
+// Read syncs the Terraform state with the actual state in Graylog
 func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	// 1. Lire le state actuel
+	// 1. Read the current state
 	var state roleResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// 2. Récupérer le rôle depuis l'API
-	role, err := r.client.GetRole(state.Name.ValueString())
+	// 2. Fetch the role from the API
+	role, err := r.client.GetRole(ctx, state.Name.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading role",
@@ -172,18 +172,18 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
-	// 3. Si le rôle n'existe plus, le retirer du state
+	// 3. If the role no longer exists, remove it from the state
 	if role == nil {
 		resp.State.RemoveResource(ctx)
 		return
 	}
 
-	// 4. Mettre à jour le state avec les valeurs de l'API
+	// 4. Update the state with the API values
 	state.Name = types.StringValue(role.Name)
 	state.Description = types.StringValue(role.Description)
 	state.ReadOnly = types.BoolValue(role.ReadOnly)
 
-	// Convertir les permissions en types.Set
+	// Convert permissions to types.Set
 	permissionsSet, diags := types.SetValueFrom(ctx, types.StringType, role.Permissions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -191,20 +191,20 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	}
 	state.Permissions = permissionsSet
 
-	// 5. Sauvegarder le state
+	// 5. Save the state
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Update met à jour un rôle existant
+// Update updates an existing role
 func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// 1. Lire le plan (nouvelles valeurs) et le state (valeurs actuelles)
+	// 1. Read the plan (new values) and the state (current values)
 	var plan roleResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// 2. Préparer la mise à jour
+	// 2. Prepare the update
 	permissions, diags := r.extractPermissions(ctx, plan.Permissions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -217,8 +217,8 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		Permissions: permissions,
 	}
 
-	// 3. Appeler l'API pour mettre à jour
-	updatedRole, err := r.client.UpdateRole(plan.Name.ValueString(), role)
+	// 3. Call the API to update
+	updatedRole, err := r.client.UpdateRole(ctx, plan.Name.ValueString(), role)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error updating role",
@@ -227,24 +227,24 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	// 4. Mettre à jour le state
+	// 4. Update the state
 	plan.ReadOnly = types.BoolValue(updatedRole.ReadOnly)
 
-	// 5. Sauvegarder
+	// 5. Save
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-// Delete supprime un rôle
+// Delete deletes a role
 func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	// 1. Lire le state pour obtenir le nom du rôle
+	// 1. Read the state to get the role name
 	var state roleResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// 2. Appeler l'API pour supprimer
-	err := r.client.DeleteRole(state.Name.ValueString())
+	// 2. Call the API to delete
+	err := r.client.DeleteRole(ctx, state.Name.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error deleting role",
@@ -253,15 +253,15 @@ func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		return
 	}
 
-	// Le state est automatiquement vidé après Delete
+	// The state is automatically cleared after Delete
 }
 
-// ImportState permet d'importer un rôle existant via `terraform import`
+// ImportState allows importing an existing role via `terraform import`
 func (r *roleResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("name"), req, resp)
 }
 
-// descriptionValue retourne la valeur de la description ou une chaîne vide si nulle
+// descriptionValue returns the description value, or an empty string if null
 func descriptionValue(d types.String) string {
 	if d.IsNull() || d.IsUnknown() {
 		return ""
@@ -269,11 +269,11 @@ func descriptionValue(d types.String) string {
 	return d.ValueString()
 }
 
-// permissionsValidator valide que les permissions ne sont pas vides
+// permissionsValidator validates that permissions are not empty
 type permissionsValidator struct{}
 
 func (v permissionsValidator) Description(ctx context.Context) string {
-	return "Valide que les permissions ne contiennent pas de chaînes vides"
+	return "Validates that permissions don't contain empty strings"
 }
 
 func (v permissionsValidator) MarkdownDescription(ctx context.Context) string {
@@ -295,15 +295,15 @@ func (v permissionsValidator) ValidateSet(ctx context.Context, req validator.Set
 		if p.ValueString() == "" {
 			resp.Diagnostics.AddAttributeError(
 				req.Path,
-				"Permission vide",
-				"Les permissions ne peuvent pas contenir de chaînes vides",
+				"Empty permission",
+				"Permissions cannot contain empty strings",
 			)
 			return
 		}
 	}
 }
 
-// extractPermissions convertit types.Set en []string
+// extractPermissions converts types.Set to []string
 func (r *roleResource) extractPermissions(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
 	var diags diag.Diagnostics
 

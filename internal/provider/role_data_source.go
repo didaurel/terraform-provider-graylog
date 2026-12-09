@@ -1,15 +1,15 @@
-// role_data_source.go - Data source Terraform pour les rôles Graylog
+// role_data_source.go - Terraform data source for Graylog roles
 //
-// Une data source permet de LIRE des données existantes (read-only).
-// Contrairement à une ressource, elle ne crée/modifie/supprime rien.
+// A data source lets you READ existing data (read-only).
+// Unlike a resource, it never creates/updates/deletes anything.
 //
-// Utilisation dans .tf:
+// Usage in .tf:
 //
 //	data "graylog_role" "admin" {
 //	  name = "Admin"
 //	}
 //
-//	# Puis utiliser: data.graylog_role.admin.permissions
+//	# Then use: data.graylog_role.admin.permissions
 package provider
 
 import (
@@ -20,70 +20,70 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"terraform-provider-graylog/internal/client"
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
-// Vérifie que roleDataSource implémente les interfaces requises
+// Ensures roleDataSource implements the required interfaces
 var (
 	_ datasource.DataSource              = &roleDataSource{}
 	_ datasource.DataSourceWithConfigure = &roleDataSource{}
 )
 
-// roleDataSource implémente la data source graylog_role
+// roleDataSource implements the graylog_role data source
 type roleDataSource struct {
 	client *client.GraylogClient
 }
 
-// roleDataSourceModel est le modèle de données pour la data source
+// roleDataSourceModel is the data model for the data source
 type roleDataSourceModel struct {
-	// Name est le critère de recherche (input)
+	// Name is the search criterion (input)
 	Name types.String `tfsdk:"name"`
-	// Les champs suivants sont des outputs (Computed)
+	// The following fields are outputs (Computed)
 	Description types.String `tfsdk:"description"`
 	Permissions types.Set    `tfsdk:"permissions"`
 	ReadOnly    types.Bool   `tfsdk:"read_only"`
 }
 
-// NewRoleDataSource crée une nouvelle instance de la data source
+// NewRoleDataSource creates a new instance of the data source
 func NewRoleDataSource() datasource.DataSource {
 	return &roleDataSource{}
 }
 
-// Metadata définit le nom de la data source
+// Metadata sets the data source's name
 func (d *roleDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	// TypeName sera "graylog_role" (préfixe du provider + "_role")
+	// TypeName will be "graylog_role" (provider prefix + "_role")
 	resp.TypeName = req.ProviderTypeName + "_role"
 }
 
-// Schema définit le schéma de la data source
+// Schema defines the data source's schema
 func (d *roleDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Récupère les informations d'un rôle Graylog existant",
+		Description: "Retrieves information about an existing Graylog role",
 		Attributes: map[string]schema.Attribute{
-			// Input: le nom du rôle à rechercher
+			// Input: the name of the role to look up
 			"name": schema.StringAttribute{
-				Description: "Nom du rôle à rechercher",
+				Description: "Name of the role to look up",
 				Required:    true,
 			},
-			// Outputs: valeurs retournées par l'API
+			// Outputs: values returned by the API
 			"description": schema.StringAttribute{
-				Description: "Description du rôle",
+				Description: "Description of the role",
 				Computed:    true,
 			},
 			"permissions": schema.SetAttribute{
-				Description: "Ensemble des permissions du rôle",
+				Description: "Set of permissions held by the role",
 				Computed:    true,
 				ElementType: types.StringType,
 			},
 			"read_only": schema.BoolAttribute{
-				Description: "Indique si le rôle est en lecture seule (built-in)",
+				Description: "Whether the role is read-only (built-in)",
 				Computed:    true,
 			},
 		},
 	}
 }
 
-// Configure reçoit le client API depuis le provider
+// Configure receives the API client from the provider
 func (d *roleDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
 	if req.ProviderData == nil {
 		return
@@ -101,17 +101,17 @@ func (d *roleDataSource) Configure(ctx context.Context, req datasource.Configure
 	d.client = client
 }
 
-// Read récupère les données du rôle depuis l'API
+// Read fetches the role data from the API
 func (d *roleDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
-	// 1. Lire la configuration (le nom du rôle recherché)
+	// 1. Read the configuration (the role name being looked up)
 	var config roleDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// 2. Appeler l'API pour récupérer le rôle
-	role, err := d.client.GetRole(config.Name.ValueString())
+	// 2. Call the API to fetch the role
+	role, err := d.client.GetRole(ctx, config.Name.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading role",
@@ -120,7 +120,7 @@ func (d *roleDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 		return
 	}
 
-	// 3. Vérifier que le rôle existe
+	// 3. Check that the role exists
 	if role == nil {
 		resp.Diagnostics.AddError(
 			"Role not found",
@@ -129,11 +129,11 @@ func (d *roleDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 		return
 	}
 
-	// 4. Mapper les données de l'API vers le modèle Terraform
+	// 4. Map the API data to the Terraform model
 	config.Description = types.StringValue(role.Description)
 	config.ReadOnly = types.BoolValue(role.ReadOnly)
 
-	// Convertir les permissions en types.Set
+	// Convert permissions to types.Set
 	permissionsSet, diags := types.SetValueFrom(ctx, types.StringType, role.Permissions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -141,6 +141,6 @@ func (d *roleDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 	}
 	config.Permissions = permissionsSet
 
-	// 5. Sauvegarder le state
+	// 5. Save the state
 	resp.Diagnostics.Append(resp.State.Set(ctx, config)...)
 }

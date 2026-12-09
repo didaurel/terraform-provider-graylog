@@ -1,9 +1,9 @@
-// provider.go - Définition du provider Graylog
+// provider.go - Graylog provider definition
 //
-// Ce fichier contient la logique principale du provider:
+// This file contains the provider's core logic:
 // - Configuration (URL, credentials)
-// - Liste des ressources et data sources
-// - Initialisation du client API
+// - List of resources and data sources
+// - API client initialization
 package provider
 
 import (
@@ -15,37 +15,37 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"terraform-provider-graylog/internal/client"
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
-// Vérifie que GraylogProvider implémente l'interface provider.Provider
+// Ensures GraylogProvider implements the provider.Provider interface
 var _ provider.Provider = &GraylogProvider{}
 
-// GraylogProvider définit le provider Terraform pour Graylog
+// GraylogProvider defines the Terraform provider for Graylog
 type GraylogProvider struct {
-	// version est la version du provider, injectée au build
+	// version is the provider version, injected at build time
 	version string
 }
 
-// GraylogProviderModel décrit les données de configuration du provider
-// Ces champs correspondent au bloc "provider" dans le fichier .tf
+// GraylogProviderModel describes the provider configuration data
+// These fields map to the "provider" block in the .tf file
 type GraylogProviderModel struct {
-	// URL de l'API Graylog (ex: https://graylog.example.com/api)
+	// Endpoint is the Graylog API URL (e.g. https://graylog.example.com/api)
 	Endpoint types.String `tfsdk:"endpoint"`
-	// Type d'authentification: "basic" ou "token"
+	// AuthType is the authentication type: "basic" or "token"
 	AuthType types.String `tfsdk:"auth_type"`
-	// Nom d'utilisateur pour l'authentification Basic
+	// Username for Basic authentication
 	Username types.String `tfsdk:"username"`
-	// Mot de passe pour l'authentification Basic
+	// Password for Basic authentication
 	Password types.String `tfsdk:"password"`
-	// Token pour l'authentification par token
+	// Token for token authentication
 	Token types.String `tfsdk:"token"`
-	// Headers personnalisés à ajouter aux requêtes
+	// Headers are custom headers added to every request
 	Headers types.Map `tfsdk:"headers"`
 }
 
-// New crée une nouvelle instance du provider
-// Cette fonction est appelée par main.go
+// New creates a new provider instance
+// This function is called by main.go
 func New(version string) func() provider.Provider {
 	return func() provider.Provider {
 		return &GraylogProvider{
@@ -54,44 +54,44 @@ func New(version string) func() provider.Provider {
 	}
 }
 
-// Metadata retourne les métadonnées du provider (nom)
+// Metadata returns the provider metadata (name)
 func (p *GraylogProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
-	// TypeName est utilisé comme préfixe pour toutes les ressources
-	// Ex: graylog_role, graylog_stream, etc.
+	// TypeName is used as the prefix for all resources
+	// e.g. graylog_role, graylog_stream, etc.
 	resp.TypeName = "graylog"
 	resp.Version = p.version
 }
 
-// Schema définit le schéma de configuration du provider
-// C'est ce que l'utilisateur configure dans le bloc "provider"
+// Schema defines the provider's configuration schema
+// This is what the user configures in the "provider" block
 func (p *GraylogProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Provider Terraform pour gérer les ressources Graylog",
+		Description: "Terraform provider for managing Graylog resources",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
-				Description: "URL de l'API Graylog (ex: https://graylog.example.com/api)",
+				Description: "Graylog API URL (e.g. https://graylog.example.com/api)",
 				Required:    true,
 			},
 			"auth_type": schema.StringAttribute{
-				Description: "Type d'authentification: 'basic' (défaut) ou 'token'",
+				Description: "Authentication type: 'basic' (default) or 'token'",
 				Optional:    true,
 			},
 			"username": schema.StringAttribute{
-				Description: "Nom d'utilisateur pour l'authentification Basic",
+				Description: "Username for Basic authentication",
 				Optional:    true,
 			},
 			"password": schema.StringAttribute{
-				Description: "Mot de passe pour l'authentification Basic",
+				Description: "Password for Basic authentication",
 				Optional:    true,
 				Sensitive:   true,
 			},
 			"token": schema.StringAttribute{
-				Description: "Token pour l'authentification par token (Bearer)",
+				Description: "Token for token authentication (Bearer)",
 				Optional:    true,
 				Sensitive:   true,
 			},
 			"headers": schema.MapAttribute{
-				Description: "Headers personnalisés à ajouter à chaque requête API",
+				Description: "Custom headers added to every API request",
 				Optional:    true,
 				ElementType: types.StringType,
 			},
@@ -99,18 +99,18 @@ func (p *GraylogProvider) Schema(ctx context.Context, req provider.SchemaRequest
 	}
 }
 
-// Configure initialise le provider avec la configuration fournie
-// Cette méthode est appelée une fois au début de l'exécution Terraform
+// Configure initializes the provider with the given configuration
+// This method is called once at the start of a Terraform run
 func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var config GraylogProviderModel
 
-	// Lit la configuration depuis le fichier .tf
+	// Read the configuration from the .tf file
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// Vérifie que les valeurs ne sont pas inconnues (cas des variables non résolues)
+	// Check that the values are not unknown (unresolved variables)
 	if config.Endpoint.IsUnknown() {
 		resp.Diagnostics.AddError(
 			"Unknown Graylog API Endpoint",
@@ -122,16 +122,16 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		return
 	}
 
-	// Détermine le type d'authentification
+	// Determine the authentication type
 	authType := client.AuthTypeBasic
 	if !config.AuthType.IsNull() && config.AuthType.ValueString() != "" {
 		authType = config.AuthType.ValueString()
 	} else if !config.Token.IsNull() && config.Token.ValueString() != "" {
-		// Si token est fourni sans auth_type, on utilise token
+		// If a token is provided without auth_type, use token auth
 		authType = client.AuthTypeToken
 	}
 
-	// Crée le client API Graylog selon le type d'authentification
+	// Create the Graylog API client based on the authentication type
 	var graylogClient *client.GraylogClient
 
 	switch authType {
@@ -139,7 +139,7 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		if config.Token.IsNull() || config.Token.ValueString() == "" {
 			resp.Diagnostics.AddError(
 				"Missing Token",
-				"Le type d'authentification 'token' nécessite un token.",
+				"The 'token' authentication type requires a token.",
 			)
 			return
 		}
@@ -151,14 +151,14 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		if config.Username.IsNull() || config.Username.ValueString() == "" {
 			resp.Diagnostics.AddError(
 				"Missing Username",
-				"Le type d'authentification 'basic' nécessite un username.",
+				"The 'basic' authentication type requires a username.",
 			)
 			return
 		}
 		if config.Password.IsNull() || config.Password.ValueString() == "" {
 			resp.Diagnostics.AddError(
 				"Missing Password",
-				"Le type d'authentification 'basic' nécessite un password.",
+				"The 'basic' authentication type requires a password.",
 			)
 			return
 		}
@@ -169,7 +169,7 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		)
 	}
 
-	// Ajoute les headers personnalisés
+	// Add the custom headers
 	if !config.Headers.IsNull() {
 		headers := make(map[string]string)
 		resp.Diagnostics.Append(config.Headers.ElementsAs(ctx, &headers, false)...)
@@ -181,25 +181,27 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		}
 	}
 
-	// Stocke le client pour qu'il soit disponible dans les ressources et data sources
-	// resp.DataSourceData est passé aux data sources
-	// resp.ResourceData est passé aux ressources
+	// Store the client so it's available to resources and data sources
+	// resp.DataSourceData is passed to data sources
+	// resp.ResourceData is passed to resources
 	resp.DataSourceData = graylogClient
 	resp.ResourceData = graylogClient
 }
 
-// DataSources retourne la liste des data sources disponibles
+// DataSources returns the list of available data sources
 func (p *GraylogProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewRoleDataSource,
 		NewUserDataSource,
+		NewIndexSetDataSource,
 	}
 }
 
-// Resources retourne la liste des ressources disponibles
+// Resources returns the list of available resources
 func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewRoleResource,
 		NewUserResource,
+		NewIndexSetResource,
 	}
 }

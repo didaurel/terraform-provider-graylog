@@ -19,7 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"terraform-provider-graylog/internal/client"
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 // Compile-time interface checks
@@ -36,10 +36,12 @@ type userDataSource struct {
 // userDataSourceModel maps the schema.
 // username is the input (Required), everything else is output (Computed).
 type userDataSourceModel struct {
-	Username types.String `tfsdk:"username"`
-	Email    types.String `tfsdk:"email"`
-	FullName types.String `tfsdk:"full_name"`
-	Roles    types.Set    `tfsdk:"roles"`
+	Username  types.String `tfsdk:"username"`
+	Email     types.String `tfsdk:"email"`
+	FirstName types.String `tfsdk:"first_name"`
+	LastName  types.String `tfsdk:"last_name"`
+	FullName  types.String `tfsdk:"full_name"`
+	Roles     types.Set    `tfsdk:"roles"`
 }
 
 func NewUserDataSource() datasource.DataSource {
@@ -65,8 +67,19 @@ func (d *userDataSource) Schema(ctx context.Context, req datasource.SchemaReques
 				Description: "Email address of the user",
 				Computed:    true,
 			},
+			// Graylog returns first_name/last_name AND a computed full_name
+			// (built server-side, can be the only one set on legacy accounts
+			// such as the built-in "admin" user where first/last are null).
+			"first_name": schema.StringAttribute{
+				Description: "First name of the user",
+				Computed:    true,
+			},
+			"last_name": schema.StringAttribute{
+				Description: "Last name of the user",
+				Computed:    true,
+			},
 			"full_name": schema.StringAttribute{
-				Description: "Full display name of the user",
+				Description: "Full display name of the user (computed by Graylog from first_name/last_name)",
 				Computed:    true,
 			},
 			"roles": schema.SetAttribute{
@@ -106,7 +119,7 @@ func (d *userDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 	}
 
 	// 2. Call the API
-	user, err := d.client.GetUser(config.Username.ValueString())
+	user, err := d.client.GetUser(ctx, config.Username.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading user",
@@ -126,6 +139,8 @@ func (d *userDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 
 	// 4. Map API response to Terraform state
 	config.Email = types.StringValue(user.Email)
+	config.FirstName = types.StringValue(user.FirstName)
+	config.LastName = types.StringValue(user.LastName)
 	config.FullName = types.StringValue(user.FullName)
 
 	rolesSet, diags := types.SetValueFrom(ctx, types.StringType, user.Roles)

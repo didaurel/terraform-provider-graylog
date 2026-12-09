@@ -1,86 +1,86 @@
-# Exemple d'utilisation du provider Graylog
+# Example usage of the Graylog provider
 #
-# Pour tester localement:
-# 1. Compiler le provider: make build
-# 2. Installer le provider: make install
-# 3. Initialiser Terraform: terraform init
-# 4. Appliquer: terraform apply
+# To test locally:
+# 1. Build the provider: make build
+# 2. Install the provider: make install
+# 3. Initialize Terraform: terraform init
+# 4. Apply: terraform apply
 
 terraform {
   required_providers {
     graylog = {
-      # Source locale pour le développement
+      # Local source for development
       source = "registry.terraform.io/local/graylog"
     }
   }
 }
 
-# Configuration du provider
-# Option 1: Authentification Basic (username/password)
+# Provider configuration
+# Option 1: Basic authentication (username/password)
 # provider "graylog" {
 #   endpoint = "https://graylog.example.com/api"
 #   username = "admin"
 #   password = var.graylog_password
 # }
 
-# Option 2: Authentification par Token
+# Option 2: Token authentication
 provider "graylog" {
   endpoint  = var.graylog_endpoint
-  auth_type = var.graylog_auth_type  # "basic" ou "token"
+  auth_type = var.graylog_auth_type  # "basic" or "token"
 
-  # Pour auth Basic
+  # For Basic auth
   username = var.graylog_username
   password = var.graylog_password
 
-  # Pour auth Token
+  # For Token auth
   token = var.graylog_token
 
-  # Headers personnalisés (optionnel)
+  # Custom headers (optional)
   headers = var.graylog_headers
 }
 
-# Variables de configuration
+# Configuration variables
 variable "graylog_endpoint" {
   type        = string
-  description = "URL de l'API Graylog (ex: https://graylog.example.com/api)"
+  description = "Graylog API URL (e.g. https://graylog.example.com/api)"
 }
 
 variable "graylog_auth_type" {
   type        = string
   default     = "basic"
-  description = "Type d'authentification: 'basic' ou 'token'"
+  description = "Authentication type: 'basic' or 'token'"
 }
 
 variable "graylog_username" {
   type        = string
   default     = ""
-  description = "Nom d'utilisateur pour l'authentification Basic"
+  description = "Username for Basic authentication"
 }
 
 variable "graylog_password" {
   type        = string
   sensitive   = true
   default     = ""
-  description = "Mot de passe pour l'authentification Basic"
+  description = "Password for Basic authentication"
 }
 
 variable "graylog_token" {
   type        = string
   sensitive   = true
   default     = ""
-  description = "Token pour l'authentification par token"
+  description = "Token for token authentication"
 }
 
 variable "graylog_headers" {
   type        = map(string)
   default     = {}
-  description = "Headers personnalisés à ajouter aux requêtes"
+  description = "Custom headers added to the requests"
 }
 
-# Création d'un rôle
+# Create a role
 resource "graylog_role" "developers" {
   name        = "Developers"
-  description = "Rôle pour les développeurs - accès en lecture aux streams"
+  description = "Role for developers - read access to streams"
 
   permissions = [
     "streams:read:*",
@@ -90,10 +90,10 @@ resource "graylog_role" "developers" {
   ]
 }
 
-# Autre exemple de rôle
+# Another role example
 resource "graylog_role" "operators" {
   name        = "Operators"
-  description = "Rôle pour les opérateurs - accès étendu"
+  description = "Role for operators - extended access"
 
   permissions = [
     "streams:read:*",
@@ -105,10 +105,10 @@ resource "graylog_role" "operators" {
 }
 
 # ============================================
-# Data Source - Lire un rôle existant
+# Data Source - Read an existing role
 # ============================================
 
-# Récupère les infos du rôle Admin (built-in Graylog)
+# Fetch the Admin role's info (built into Graylog)
 data "graylog_role" "admin" {
   name = "Admin"
 }
@@ -121,7 +121,7 @@ output "developer_role" {
   value = graylog_role.developers.name
 }
 
-# Affiche les permissions du rôle Admin
+# Display the Admin role's permissions
 output "admin_permissions" {
   value = data.graylog_role.admin.permissions
 }

@@ -1,8 +1,15 @@
-// main.go - Point d'entrée du provider Terraform
+// main.go - Terraform provider entry point
 //
-// Ce fichier initialise le provider Terraform et le connecte au framework.
-// Terraform appelle ce binaire comme un plugin RPC.
+// This file initializes the Terraform provider and connects it to the
+// framework. Terraform invokes this binary as an RPC plugin.
 package main
+
+// --provider-name is explicit (instead of relying on tfplugindocs' default,
+// which infers it from the directory name) so doc generation keeps working
+// correctly even if this repo's local directory name doesn't exactly match
+// "terraform-provider-graylog" (e.g. a clone checked out under a different
+// folder name).
+//go:generate go tool tfplugindocs generate --provider-name graylog
 
 import (
 	"context"
@@ -11,29 +18,29 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 
-	"terraform-provider-graylog/internal/provider"
+	"github.com/didaurel/terraform-provider-graylog/internal/provider"
 )
 
-// Version sera définie au moment du build
+// version is set at build time
 var version string = "dev"
 
 func main() {
 	var debug bool
 
-	// Flag pour activer le mode debug (utile pour le développement)
+	// Flag to enable debug mode (useful for development)
 	flag.BoolVar(&debug, "debug", false, "set to true to run the provider with support for debuggers like delve")
 	flag.Parse()
 
-	// Options du serveur provider
+	// Provider server options
 	opts := providerserver.ServeOpts{
-		// Address est l'adresse complète du provider dans le registry Terraform
+		// Address is the provider's full address in the Terraform registry
 		// Format: <hostname>/<namespace>/<type>
 		Address: "registry.terraform.io/local/graylog",
 		Debug:   debug,
 	}
 
-	// Démarre le serveur du provider
-	// Le framework gère toute la communication RPC avec Terraform
+	// Start the provider server
+	// The framework handles all RPC communication with Terraform
 	err := providerserver.Serve(context.Background(), provider.New(version), opts)
 	if err != nil {
 		log.Fatal(err.Error())
