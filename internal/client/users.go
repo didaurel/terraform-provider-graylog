@@ -89,8 +89,17 @@ func (c *GraylogClient) CreateUser(ctx context.Context, user *User) (*User, erro
 // 500 "state should be: hexString has 24 characters" error, because the
 // path segment itself is being validated as a Mongo ObjectId. The same
 // request succeeds (204) once the ID is used instead of the username.
+//
+// This endpoint's request model (Graylog's own ChangeUserRequest, per its
+// Swagger metadata at /api/api-docs/users) has no password field at all —
+// confirmed empirically: a password sent here is silently accepted (204)
+// but never actually changes anything. Password changes have their own
+// dedicated endpoint; see ChangePassword. user.Password is ignored by this
+// method regardless of what the caller sets.
 // Endpoint: PUT /users/{id}
 func (c *GraylogClient) UpdateUser(ctx context.Context, id string, user *User) (*User, error) {
+	user.Password = ""
+
 	jsonData, err := json.Marshal(user)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling JSON: %w", err)
@@ -109,6 +118,41 @@ func (c *GraylogClient) UpdateUser(ctx context.Context, id string, user *User) (
 	// Fetch the updated user to get the full state (by username, which GET
 	// does accept)
 	return c.GetUser(ctx, user.Username)
+}
+
+// changePasswordRequest is the body for ChangePassword. old_password is
+// deliberately omitted: confirmed empirically (create a user, change its
+// password via this endpoint with only "password" set while authenticated
+// as an admin token, then verify the old password now fails and the new
+// one works) that Graylog does not require it when the caller has
+// sufficient privileges — it exists in the model for users changing their
+// own password, which this provider (always acting as an admin/token) is
+// not.
+type changePasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// ChangePassword changes a user's password. This is a separate operation
+// from UpdateUser — Graylog's PUT /users/{id} has no password field (see
+// UpdateUser's doc comment); password changes go through their own
+// endpoint instead.
+// Endpoint: PUT /users/{id}/password
+func (c *GraylogClient) ChangePassword(ctx context.Context, id, password string) error {
+	jsonData, err := json.Marshal(changePasswordRequest{Password: password})
+	if err != nil {
+		return fmt.Errorf("error marshaling JSON: %w", err)
+	}
+
+	resp, err := c.do(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/password", bytes.NewBuffer(jsonData))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return apiError(resp)
+	}
+	return nil
 }
 
 // DeleteUser deletes a user.

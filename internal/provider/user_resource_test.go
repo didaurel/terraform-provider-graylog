@@ -3,11 +3,14 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 func TestAccUserResource(t *testing.T) {
@@ -21,7 +24,7 @@ func TestAccUserResource(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
-				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Jane", "Doe", "1"),
+				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Jane", "Doe", "initial-password-1", "1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "username", username),
 					resource.TestCheckResourceAttr(resourceName, "email", username+"@example.com"),
@@ -29,6 +32,11 @@ func TestAccUserResource(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "last_name", "Doe"),
 					resource.TestCheckResourceAttr(resourceName, "roles.#", "1"),
 					resource.TestCheckNoResourceAttr(resourceName, "password_wo"),
+					// Graylog's PUT /users/{id} silently ignores a password
+					// field (confirmed empirically) — the only real proof a
+					// password took effect is actually authenticating with
+					// it, since the API never echoes it back.
+					testAccCheckUserPasswordWorks(username, "initial-password-1"),
 				),
 			},
 			// ImportState — addressed by "username" (see role_resource_test.go
@@ -46,13 +54,15 @@ func TestAccUserResource(t *testing.T) {
 				ImportStateVerifyIdentifierAttribute: "username",
 				ImportStateVerifyIgnore:              []string{"password_wo", "password_wo_version"},
 			},
-			// Update + Read — also bumps password_wo_version, to exercise
-			// the "write-only value alone can't trigger a diff" trigger
-			// mechanism (the new password itself isn't assertable).
+			// Update + Read — also bumps password_wo_version with a
+			// genuinely different password, to actually exercise the
+			// rotation path (ChangePassword), not just the "write-only
+			// value alone can't trigger a diff" trigger mechanism.
 			{
-				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Janet", "Doe", "2"),
+				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Janet", "Doe", "rotated-password-2", "2"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "first_name", "Janet"),
+					testAccCheckUserPasswordWorks(username, "rotated-password-2"),
 				),
 			},
 		},
@@ -78,7 +88,25 @@ func testAccCheckUserDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccUserResourceConfig(username, firstName, lastName, passwordWOVersion string) string {
+// testAccCheckUserPasswordWorks verifies username can actually
+// authenticate with password via Basic auth — the only real way to
+// confirm a password rotation took effect, since Graylog never returns
+// the password itself to compare against.
+func testAccCheckUserPasswordWorks(username, password string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		c := client.NewGraylogClient(os.Getenv("GRAYLOG_ENDPOINT"), username, password)
+		user, err := c.GetUser(context.Background(), username)
+		if err != nil {
+			return fmt.Errorf("authenticating as %s with the expected password failed: %w", username, err)
+		}
+		if user == nil {
+			return fmt.Errorf("authenticated as %s but GetUser unexpectedly returned nil", username)
+		}
+		return nil
+	}
+}
+
+func testAccUserResourceConfig(username, firstName, lastName, password, passwordWOVersion string) string {
 	return fmt.Sprintf(`
 resource "graylog_role" "test" {
   name        = "%s-role"
@@ -92,10 +120,10 @@ resource "graylog_user" "test" {
   first_name = %q
   last_name  = %q
 
-  password_wo         = "a-strong-test-password-1"
+  password_wo         = %q
   password_wo_version = %q
 
   roles = [graylog_role.test.name]
 }
-`, username, username, username, firstName, lastName, passwordWOVersion)
+`, username, username, username, firstName, lastName, password, passwordWOVersion)
 }

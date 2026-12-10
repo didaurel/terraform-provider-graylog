@@ -253,7 +253,6 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		Email:       plan.Email.ValueString(),
 		FirstName:   plan.FirstName.ValueString(),
 		LastName:    plan.LastName.ValueString(),
-		Password:    config.PasswordWO.ValueString(),
 		Roles:       roles,
 		Permissions: []string{},
 	}
@@ -265,6 +264,22 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 			fmt.Sprintf("Could not update user %s: %s", plan.Username.ValueString(), err),
 		)
 		return
+	}
+
+	// password_wo_version is the only thing that can signal a password
+	// change (a WriteOnly value can't produce a diff by itself) — confirmed
+	// empirically that UpdateUser's PUT /users/{id} silently ignores a
+	// password field, so this is a separate call, and only made when the
+	// version actually changed (not on every update, e.g. an email-only
+	// change shouldn't resend the password).
+	if plan.PasswordWOVersion.ValueString() != state.PasswordWOVersion.ValueString() {
+		if err := r.client.ChangePassword(ctx, state.ID.ValueString(), config.PasswordWO.ValueString()); err != nil {
+			resp.Diagnostics.AddError(
+				"Error changing user password",
+				fmt.Sprintf("Could not change password for user %s: %s", plan.Username.ValueString(), err),
+			)
+			return
+		}
 	}
 
 	r.mapUserToState(ctx, updated, &plan, &resp.Diagnostics)
