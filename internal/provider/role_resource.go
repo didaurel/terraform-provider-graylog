@@ -75,9 +75,15 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			// Computed: Graylog always returns a description (an empty
+			// string if none was set) — without this, leaving description
+			// unset in config causes a "provider produced inconsistent
+			// result" apply failure (found via a real acceptance test on
+			// an analogous field, graylog_extractor's condition_value).
 			"description": schema.StringAttribute{
 				Description: "Description of the role",
 				Optional:    true,
+				Computed:    true,
 			},
 			"permissions": schema.SetAttribute{
 				Description: "Set of permissions (e.g. 'streams:read', 'dashboards:*')",

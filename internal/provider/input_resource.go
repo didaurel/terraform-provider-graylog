@@ -1,0 +1,262 @@
+// input_resource.go - Terraform resource for Graylog inputs
+//
+// Scoped to global inputs only for v1 (every input on this Graylog
+// instance was created global, and a node-specific input would need an
+// extra "node" attribute tying it to one cluster member's opaque node ID
+// — more complexity than warranted for a first pass, same reasoning as
+// index set rotation strategies).
+//
+// "configuration" is a JSON string, not a native schema, because its
+// shape is entirely different per input type (syslog UDP vs GELF HTTP vs
+// AWS inputs share nothing) — see internal/client/inputs.go.
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
+)
+
+// Compile-time interface checks
+var (
+	_ resource.Resource                = &inputResource{}
+	_ resource.ResourceWithConfigure   = &inputResource{}
+	_ resource.ResourceWithImportState = &inputResource{}
+)
+
+// inputResource implements the graylog_input resource
+type inputResource struct {
+	client *client.GraylogClient
+}
+
+// inputResourceModel maps the Terraform schema to Go types.
+type inputResourceModel struct {
+	ID            types.String `tfsdk:"id"`
+	Title         types.String `tfsdk:"title"`
+	Type          types.String `tfsdk:"type"`
+	Configuration types.String `tfsdk:"configuration"`
+	CreatorUserID types.String `tfsdk:"creator_user_id"`
+	CreatedAt     types.String `tfsdk:"created_at"`
+}
+
+// NewInputResource is the constructor called by the provider
+func NewInputResource() resource.Resource {
+	return &inputResource{}
+}
+
+// Metadata sets the resource type name: "graylog_input"
+func (r *inputResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_input"
+}
+
+// Schema defines the attributes available in the .tf file.
+func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Manages a global Graylog input (message intake, e.g. syslog, GELF)",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Description: "Server-assigned input ID",
+				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"title": schema.StringAttribute{
+				Description: "Title of the input",
+				Required:    true,
+			},
+			"type": schema.StringAttribute{
+				Description: "Fully qualified Java class name of the input type (e.g. 'org.graylog2.inputs.gelf.http.GELFHttpInput', 'org.graylog2.inputs.syslog.udp.SyslogUDPInput')",
+				Required:    true,
+				PlanModifiers: []planmodifier.String{
+					// Changing the input type means a fundamentally
+					// different configuration shape; Graylog has no
+					// notion of converting one input type into another.
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"configuration": schema.StringAttribute{
+				Description: "Input-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by input type — see Graylog's input documentation for the type you're using.",
+				Required:    true,
+			},
+			"creator_user_id": schema.StringAttribute{
+				Description: "ID of the user that created the input (computed by Graylog)",
+				Computed:    true,
+			},
+			"created_at": schema.StringAttribute{
+				Description: "Timestamp the input was created at (computed by Graylog)",
+				Computed:    true,
+			},
+		},
+	}
+}
+
+// Configure receives the API client from the provider
+func (r *inputResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+
+	c, ok := req.ProviderData.(*client.GraylogClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected Resource Configure Type",
+			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
+		)
+		return
+	}
+
+	r.client = c
+}
+
+// Create decodes the configuration JSON and calls the API to create the input
+func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan inputResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	configuration, err := decodeInputConfiguration(plan.Configuration.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid configuration", err.Error())
+		return
+	}
+
+	created, err := r.client.CreateInput(ctx, plan.Title.ValueString(), plan.Type.ValueString(), configuration)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error creating input",
+			fmt.Sprintf("Could not create input %s: %s", plan.Title.ValueString(), err),
+		)
+		return
+	}
+
+	diags := r.mapInputToState(created, &plan)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Read fetches the current input from Graylog and updates the Terraform state
+func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state inputResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	input, err := r.client.GetInput(ctx, state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading input",
+			fmt.Sprintf("Could not read input %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
+	if input == nil {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	diags := r.mapInputToState(input, &state)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// Update sends the new attribute values to the API
+func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan inputResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	var state inputResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	configuration, err := decodeInputConfiguration(plan.Configuration.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid configuration", err.Error())
+		return
+	}
+
+	updated, err := r.client.UpdateInput(ctx, state.ID.ValueString(), plan.Title.ValueString(), plan.Type.ValueString(), configuration)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error updating input",
+			fmt.Sprintf("Could not update input %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
+	diags := r.mapInputToState(updated, &plan)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Delete removes the input from Graylog
+func (r *inputResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state inputResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.client.DeleteInput(ctx, state.ID.ValueString()); err != nil {
+		resp.Diagnostics.AddError(
+			"Error deleting input",
+			fmt.Sprintf("Could not delete input %s: %s", state.ID.ValueString(), err),
+		)
+	}
+}
+
+// ImportState allows `terraform import graylog_input.example <id>`
+func (r *inputResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// mapInputToState maps API response fields to the Terraform state model.
+func (r *inputResource) mapInputToState(input *client.Input, model *inputResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	model.ID = types.StringValue(input.ID)
+	model.Title = types.StringValue(input.Title)
+	model.Type = types.StringValue(input.Type)
+	model.CreatorUserID = types.StringValue(input.CreatorUserID)
+	model.CreatedAt = types.StringValue(normalizeTimestamp(input.CreatedAt))
+
+	// Re-encode deterministically (Go's json.Marshal sorts map keys) so
+	// this matches what Terraform's own jsonencode() produces for the same
+	// data, avoiding a perpetual diff between config and state.
+	configJSON, err := json.Marshal(input.Attributes)
+	if err != nil {
+		diags.AddError("Error encoding configuration", err.Error())
+		return diags
+	}
+	model.Configuration = types.StringValue(string(configJSON))
+	return diags
+}
+
+// decodeInputConfiguration parses the "configuration" attribute's JSON
+// string into the map the Graylog API expects.
+func decodeInputConfiguration(raw string) (map[string]interface{}, error) {
+	var configuration map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &configuration); err != nil {
+		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
+	}
+	return configuration, nil
+}

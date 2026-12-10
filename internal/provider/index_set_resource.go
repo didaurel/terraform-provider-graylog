@@ -85,9 +85,13 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 				Description: "Title of the index set",
 				Required:    true,
 			},
+			// Computed: Graylog always returns a description (an empty
+			// string if none was set) — see graylog_role's description for
+			// why this needs Computed too.
 			"description": schema.StringAttribute{
 				Description: "Description of the index set",
 				Optional:    true,
+				Computed:    true,
 			},
 			"index_prefix": schema.StringAttribute{
 				Description: "Prefix for the underlying Elasticsearch/OpenSearch indices (cannot be changed after creation)",

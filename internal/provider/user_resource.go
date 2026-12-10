@@ -104,9 +104,13 @@ func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Required:    true,
 				Sensitive:   true,
 			},
+			// Computed: Graylog always returns a roles array (empty if
+			// none were assigned) — see graylog_role's description for why
+			// this needs Computed too.
 			"roles": schema.SetAttribute{
 				Description: "Set of role names assigned to the user (e.g. 'Admin', 'Reader')",
 				Optional:    true,
+				Computed:    true,
 				ElementType: types.StringType,
 			},
 		},

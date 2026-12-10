@@ -90,9 +90,13 @@ func (r *streamRuleResource) Schema(ctx context.Context, req resource.SchemaRequ
 				Description: "Rule type: 1 = exact match, 2 = regex, 3 = greater than, 4 = smaller than, 5 = field presence, 6 = contains, 7 = always match, 8 = match input",
 				Required:    true,
 			},
+			// Computed: Graylog always returns a value (an empty string if
+			// not applicable to the rule type) — see graylog_role's
+			// description for why this needs Computed too.
 			"value": schema.StringAttribute{
 				Description: "Value to match against (not used for type 5 'field presence' or type 7 'always match')",
 				Optional:    true,
+				Computed:    true,
 			},
 			"inverted": schema.BoolAttribute{
 				Description: "Whether the rule's match result is negated",
@@ -101,6 +105,7 @@ func (r *streamRuleResource) Schema(ctx context.Context, req resource.SchemaRequ
 			"description": schema.StringAttribute{
 				Description: "Description of the rule",
 				Optional:    true,
+				Computed:    true,
 			},
 		},
 	}

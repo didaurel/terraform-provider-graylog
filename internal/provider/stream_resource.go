@@ -79,9 +79,13 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Description: "Title of the stream",
 				Required:    true,
 			},
+			// Computed: Graylog always returns a description (an empty
+			// string if none was set) — see graylog_role's description for
+			// why this needs Computed too.
 			"description": schema.StringAttribute{
 				Description: "Description of the stream",
 				Optional:    true,
+				Computed:    true,
 			},
 			"index_set_id": schema.StringAttribute{
 				Description: "ID of the index set this stream routes messages to (see graylog_index_set)",

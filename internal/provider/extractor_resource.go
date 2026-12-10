@@ -1,0 +1,346 @@
+// extractor_resource.go - Terraform resource for Graylog input extractors
+//
+// Like graylog_stream_rule, an extractor only exists in the context of
+// its parent (here, an input), with its own dedicated endpoints and ID —
+// composite import ID ("input_id/extractor_id"), same reasoning.
+//
+// extractor_config and converters are JSON strings, not native schemas,
+// for the same reason as graylog_input's configuration: their shape is
+// entirely specific to the extractor type.
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
+)
+
+// Compile-time interface checks
+var (
+	_ resource.Resource                = &extractorResource{}
+	_ resource.ResourceWithConfigure   = &extractorResource{}
+	_ resource.ResourceWithImportState = &extractorResource{}
+)
+
+// extractorResource implements the graylog_extractor resource
+type extractorResource struct {
+	client *client.GraylogClient
+}
+
+// extractorResourceModel maps the Terraform schema to Go types.
+type extractorResourceModel struct {
+	ID              types.String `tfsdk:"id"`
+	InputID         types.String `tfsdk:"input_id"`
+	Title           types.String `tfsdk:"title"`
+	Type            types.String `tfsdk:"type"`
+	CursorStrategy  types.String `tfsdk:"cursor_strategy"`
+	SourceField     types.String `tfsdk:"source_field"`
+	TargetField     types.String `tfsdk:"target_field"`
+	ExtractorConfig types.String `tfsdk:"extractor_config"`
+	Converters      types.String `tfsdk:"converters"`
+	ConditionType   types.String `tfsdk:"condition_type"`
+	ConditionValue  types.String `tfsdk:"condition_value"`
+}
+
+// NewExtractorResource is the constructor called by the provider
+func NewExtractorResource() resource.Resource {
+	return &extractorResource{}
+}
+
+// Metadata sets the resource type name: "graylog_extractor"
+func (r *extractorResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_extractor"
+}
+
+// Schema defines the attributes available in the .tf file.
+func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Manages a field extractor on a Graylog input",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Description: "Server-assigned extractor ID (used for import, alongside input_id)",
+				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"input_id": schema.StringAttribute{
+				Description: "ID of the input this extractor runs on (see graylog_input)",
+				Required:    true,
+				PlanModifiers: []planmodifier.String{
+					// An extractor only exists within its input's own
+					// /system/inputs/{id}/extractors/{id} endpoint —
+					// there's no API to move one to a different input.
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"title": schema.StringAttribute{
+				Description: "Title of the extractor",
+				Required:    true,
+			},
+			"type": schema.StringAttribute{
+				Description: "Extractor type (e.g. 'regex', 'grok', 'json', 'substring', 'copy_input')",
+				Required:    true,
+				PlanModifiers: []planmodifier.String{
+					// Changing the extractor algorithm fundamentally
+					// changes extractor_config's required shape.
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"cursor_strategy": schema.StringAttribute{
+				Description: "'copy' (extract into target_field) or 'cut' (move into target_field, removing it from source_field)",
+				Required:    true,
+			},
+			"source_field": schema.StringAttribute{
+				Description: "Message field this extractor reads from",
+				Required:    true,
+			},
+			// Computed for the same reason as converters/condition_value
+			// above: Graylog always returns a value (an empty string if
+			// not applicable to the extractor type).
+			"target_field": schema.StringAttribute{
+				Description: "Message field to write the extracted value to (not used by every extractor type, e.g. 'copy_input')",
+				Optional:    true,
+				Computed:    true,
+			},
+			"extractor_config": schema.StringAttribute{
+				Description: "Extractor-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by extractor type.",
+				Required:    true,
+			},
+			// Computed because Graylog always returns a value here (an
+			// empty "[]" if none were configured) — without Computed,
+			// leaving this unset in config caused a real "provider
+			// produced inconsistent result" apply failure (found via
+			// acceptance testing): plan says null, but the provider always
+			// writes back the server's actual (non-null) array.
+			"converters": schema.StringAttribute{
+				Description: "Converters to apply to the extracted value, as a JSON array (use jsonencode([...])). Defaults to an empty list if omitted.",
+				Optional:    true,
+				Computed:    true,
+			},
+			"condition_type": schema.StringAttribute{
+				Description: "'none', 'string', or 'regex' — whether this extractor only runs when a condition matches",
+				Required:    true,
+			},
+			// Computed for the same reason as converters: Graylog always
+			// returns a value (an empty string if unset).
+			"condition_value": schema.StringAttribute{
+				Description: "Condition to check when condition_type is 'string' or 'regex'",
+				Optional:    true,
+				Computed:    true,
+			},
+		},
+	}
+}
+
+// Configure receives the API client from the provider
+func (r *extractorResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+
+	c, ok := req.ProviderData.(*client.GraylogClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected Resource Configure Type",
+			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
+		)
+		return
+	}
+
+	r.client = c
+}
+
+// Create decodes extractor_config/converters and calls the API to create the extractor
+func (r *extractorResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan extractorResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	writeReq, diags := r.buildWriteRequest(&plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	created, err := r.client.CreateExtractor(ctx, plan.InputID.ValueString(), writeReq)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error creating extractor",
+			fmt.Sprintf("Could not create extractor %s on input %s: %s", plan.Title.ValueString(), plan.InputID.ValueString(), err),
+		)
+		return
+	}
+
+	diags = r.mapExtractorToState(created, plan.InputID.ValueString(), &plan)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Read fetches the current extractor from Graylog and updates the Terraform state
+func (r *extractorResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state extractorResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	extractor, err := r.client.GetExtractor(ctx, state.InputID.ValueString(), state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading extractor",
+			fmt.Sprintf("Could not read extractor %s on input %s: %s", state.ID.ValueString(), state.InputID.ValueString(), err),
+		)
+		return
+	}
+
+	if extractor == nil {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	diags := r.mapExtractorToState(extractor, state.InputID.ValueString(), &state)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// Update sends the new attribute values to the API
+func (r *extractorResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan extractorResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	var state extractorResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	writeReq, diags := r.buildWriteRequest(&plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	updated, err := r.client.UpdateExtractor(ctx, state.InputID.ValueString(), state.ID.ValueString(), writeReq)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error updating extractor",
+			fmt.Sprintf("Could not update extractor %s on input %s: %s", state.ID.ValueString(), state.InputID.ValueString(), err),
+		)
+		return
+	}
+
+	diags = r.mapExtractorToState(updated, state.InputID.ValueString(), &plan)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// Delete removes the extractor from its input
+func (r *extractorResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state extractorResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.client.DeleteExtractor(ctx, state.InputID.ValueString(), state.ID.ValueString()); err != nil {
+		resp.Diagnostics.AddError(
+			"Error deleting extractor",
+			fmt.Sprintf("Could not delete extractor %s on input %s: %s", state.ID.ValueString(), state.InputID.ValueString(), err),
+		)
+	}
+}
+
+// ImportState allows `terraform import graylog_extractor.example <input_id>/<extractor_id>`
+func (r *extractorResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	parts := strings.SplitN(req.ID, "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		resp.Diagnostics.AddError(
+			"Unexpected Import Identifier",
+			fmt.Sprintf("Expected import identifier with format: input_id/extractor_id. Got: %q", req.ID),
+		)
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("input_id"), parts[0])...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
+}
+
+// buildWriteRequest decodes extractor_config/converters JSON and builds
+// the API request body.
+func (r *extractorResource) buildWriteRequest(plan *extractorResourceModel) (*client.ExtractorWriteRequest, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	var config map[string]interface{}
+	if err := json.Unmarshal([]byte(plan.ExtractorConfig.ValueString()), &config); err != nil {
+		diags.AddError("Invalid extractor_config", fmt.Sprintf("extractor_config must be a valid JSON object: %s", err))
+		return nil, diags
+	}
+
+	converters := []map[string]interface{}{}
+	if !plan.Converters.IsNull() && plan.Converters.ValueString() != "" {
+		if err := json.Unmarshal([]byte(plan.Converters.ValueString()), &converters); err != nil {
+			diags.AddError("Invalid converters", fmt.Sprintf("converters must be a valid JSON array: %s", err))
+			return nil, diags
+		}
+	}
+
+	return &client.ExtractorWriteRequest{
+		Title:           plan.Title.ValueString(),
+		ExtractorType:   plan.Type.ValueString(),
+		CursorStrategy:  plan.CursorStrategy.ValueString(),
+		SourceField:     plan.SourceField.ValueString(),
+		TargetField:     plan.TargetField.ValueString(),
+		ExtractorConfig: config,
+		Converters:      converters,
+		ConditionType:   plan.ConditionType.ValueString(),
+		ConditionValue:  plan.ConditionValue.ValueString(),
+	}, diags
+}
+
+// mapExtractorToState maps API response fields to the Terraform state model.
+func (r *extractorResource) mapExtractorToState(extractor *client.Extractor, inputID string, model *extractorResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	model.ID = types.StringValue(extractor.ID)
+	model.InputID = types.StringValue(inputID)
+	model.Title = types.StringValue(extractor.Title)
+	model.Type = types.StringValue(extractor.Type)
+	model.CursorStrategy = types.StringValue(extractor.CursorStrategy)
+	model.SourceField = types.StringValue(extractor.SourceField)
+	model.TargetField = types.StringValue(extractor.TargetField)
+	model.ConditionType = types.StringValue(extractor.ConditionType)
+	model.ConditionValue = types.StringValue(extractor.ConditionValue)
+
+	configJSON, err := json.Marshal(extractor.ExtractorConfig)
+	if err != nil {
+		diags.AddError("Error encoding extractor_config", err.Error())
+		return diags
+	}
+	model.ExtractorConfig = types.StringValue(string(configJSON))
+
+	convertersJSON, err := json.Marshal(extractor.Converters)
+	if err != nil {
+		diags.AddError("Error encoding converters", err.Error())
+		return diags
+	}
+	model.Converters = types.StringValue(string(convertersJSON))
+
+	return diags
+}
