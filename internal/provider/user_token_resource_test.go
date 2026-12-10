@@ -76,7 +76,9 @@ resource "graylog_user" "test" {
   email      = "%[1]s-user@example.com"
   first_name = "Token"
   last_name  = "Tester"
-  password   = "a-strong-test-password-1"
+
+  password_wo         = "a-strong-test-password-1"
+  password_wo_version = "1"
 
   roles = []
 }

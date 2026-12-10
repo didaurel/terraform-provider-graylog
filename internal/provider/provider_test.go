@@ -48,6 +48,8 @@ provider "graylog" {}
 // testAccClient builds a Graylog API client directly, bypassing Terraform
 // entirely — used by each resource test's CheckDestroy function to verify
 // the object is actually gone from the API, not just absent from state.
+// Token auth only, matching testAccPreCheck's requirements; if these tests
+// ever gain a basic-auth path, this needs updating too.
 func testAccClient() *client.GraylogClient {
 	return client.NewGraylogClientWithToken(os.Getenv("GRAYLOG_ENDPOINT"), os.Getenv("GRAYLOG_TOKEN"))
 }

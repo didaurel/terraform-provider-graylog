@@ -18,7 +18,9 @@ resource "graylog_user" "cronjob" {
   email      = "cronjob-bot@example.com"
   first_name = "Cronjob"
   last_name  = "Bot"
-  password   = "a-strong-generated-password"
+
+  password_wo         = "a-strong-generated-password"
+  password_wo_version = "1"
 
   roles = ["Reader"]
 }

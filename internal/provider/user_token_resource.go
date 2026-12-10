@@ -196,6 +196,18 @@ func (r *userTokenResource) Create(ctx context.Context, req resource.CreateReque
 	// confirm created_at/expires_at yet — losing this write would leave
 	// an orphaned secret Terraform no longer knows about, with no way to
 	// recover it (this resource doesn't support import).
+	//
+	// last_access/created_at/expires_at are Computed-only, so they're
+	// still Unknown in plan at this point (nothing has set them yet) — a
+	// state written with Unknown values is invalid and gets rejected by
+	// Terraform/OpenTofu ("Provider returned invalid result object after
+	// apply"), which would defeat the whole point of this early write if
+	// the follow-up lookup below then failed. Null them explicitly; the
+	// normal path overwrites them via mapTokenToState just below, and a
+	// failed lookup leaves them null until the next Read fills them in.
+	plan.LastAccess = types.StringNull()
+	plan.CreatedAt = types.StringNull()
+	plan.ExpiresAt = types.StringNull()
 	plan.ID = types.StringValue(created.ID)
 	plan.Name = types.StringValue(created.Name)
 	plan.Token = types.StringValue(created.Secret)

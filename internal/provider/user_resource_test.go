@@ -21,31 +21,36 @@ func TestAccUserResource(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
-				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Jane", "Doe"),
+				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Jane", "Doe", "1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "username", username),
 					resource.TestCheckResourceAttr(resourceName, "email", username+"@example.com"),
 					resource.TestCheckResourceAttr(resourceName, "first_name", "Jane"),
 					resource.TestCheckResourceAttr(resourceName, "last_name", "Doe"),
 					resource.TestCheckResourceAttr(resourceName, "roles.#", "1"),
+					resource.TestCheckNoResourceAttr(resourceName, "password_wo"),
 				),
 			},
 			// ImportState — addressed by "username" (see role_resource_test.go
 			// for why ImportStateId and ImportStateVerifyIdentifierAttribute
-			// are both required here). password is also write-only (Graylog
-			// never returns it), so it can't be verified against the
-			// imported state either.
+			// are both required here). password_wo is WriteOnly (always null,
+			// so it matches trivially) but password_wo_version is a
+			// Terraform-only trigger the Graylog API never returns, same
+			// category as graylog_index_set's delete_indices_on_destroy —
+			// it can't be verified against the imported state either.
 			{
 				ResourceName:                         resourceName,
 				ImportStateId:                        username,
 				ImportState:                          true,
 				ImportStateVerify:                    true,
 				ImportStateVerifyIdentifierAttribute: "username",
-				ImportStateVerifyIgnore:              []string{"password"},
+				ImportStateVerifyIgnore:              []string{"password_wo", "password_wo_version"},
 			},
-			// Update + Read
+			// Update + Read — also bumps password_wo_version, to exercise
+			// the "write-only value alone can't trigger a diff" trigger
+			// mechanism (the new password itself isn't assertable).
 			{
-				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Janet", "Doe"),
+				Config: testAccProviderConfig() + testAccUserResourceConfig(username, "Janet", "Doe", "2"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "first_name", "Janet"),
 				),
@@ -73,7 +78,7 @@ func testAccCheckUserDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccUserResourceConfig(username, firstName, lastName string) string {
+func testAccUserResourceConfig(username, firstName, lastName, passwordWOVersion string) string {
 	return fmt.Sprintf(`
 resource "graylog_role" "test" {
   name        = "%s-role"
@@ -86,9 +91,11 @@ resource "graylog_user" "test" {
   email      = "%s@example.com"
   first_name = %q
   last_name  = %q
-  password   = "a-strong-test-password-1"
+
+  password_wo         = "a-strong-test-password-1"
+  password_wo_version = %q
 
   roles = [graylog_role.test.name]
 }
-`, username, username, username, firstName, lastName)
+`, username, username, username, firstName, lastName, passwordWOVersion)
 }

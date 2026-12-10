@@ -37,13 +37,14 @@ type userResource struct {
 // userResourceModel maps the Terraform schema to Go types.
 // Each field tagged with `tfsdk` corresponds to an attribute in the .tf file.
 type userResourceModel struct {
-	ID        types.String `tfsdk:"id"`
-	Username  types.String `tfsdk:"username"`
-	Email     types.String `tfsdk:"email"`
-	FirstName types.String `tfsdk:"first_name"`
-	LastName  types.String `tfsdk:"last_name"`
-	Password  types.String `tfsdk:"password"`
-	Roles     types.Set    `tfsdk:"roles"`
+	ID                types.String `tfsdk:"id"`
+	Username          types.String `tfsdk:"username"`
+	Email             types.String `tfsdk:"email"`
+	FirstName         types.String `tfsdk:"first_name"`
+	LastName          types.String `tfsdk:"last_name"`
+	PasswordWO        types.String `tfsdk:"password_wo"`
+	PasswordWOVersion types.String `tfsdk:"password_wo_version"`
+	Roles             types.Set    `tfsdk:"roles"`
 }
 
 // NewUserResource is the constructor called by the provider
@@ -97,12 +98,22 @@ func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Description: "Last name of the user",
 				Required:    true,
 			},
-			// password is Sensitive so Terraform never shows it in plan/state output.
-			// It is also write-only: the API never returns it, so we skip it during Read.
-			"password": schema.StringAttribute{
-				Description: "User password (write-only, never read back from API)",
+			// WriteOnly: the framework never persists this value in plan
+			// or state (requires Terraform/OpenTofu >= 1.11) — a real
+			// improvement over a merely Sensitive string, which still
+			// sits in plaintext in the state file. Since a write-only
+			// value can't produce a diff by itself, password_wo_version
+			// is the attribute that actually triggers Update when the
+			// password changes (bump it to any new value).
+			"password_wo": schema.StringAttribute{
+				Description: "User password. WriteOnly: never stored in plan or state. Bump password_wo_version to apply a new value.",
 				Required:    true,
+				WriteOnly:   true,
 				Sensitive:   true,
+			},
+			"password_wo_version": schema.StringAttribute{
+				Description: "Arbitrary value; change it to signal that password_wo should be re-applied. Required because a write-only value alone never produces a diff.",
+				Required:    true,
 			},
 			// Computed: Graylog always returns a roles array (empty if
 			// none were assigned) — see graylog_role's description for why
@@ -134,6 +145,17 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
+	// password_wo is WriteOnly: the framework nulls it out of Plan (and
+	// State) automatically, so the real value for this specific apply
+	// must be read from Config instead — per HashiCorp's own framework
+	// docs ("write-only argument values should be retrieved from the
+	// configuration instead of the plan").
+	var config userResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	// Convert the roles Set to a plain []string for the API
 	roles, diags := setToStringSlice(ctx, plan.Roles)
 	resp.Diagnostics.Append(diags...)
@@ -146,7 +168,7 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 		Email:     plan.Email.ValueString(),
 		FirstName: plan.FirstName.ValueString(),
 		LastName:  plan.LastName.ValueString(),
-		Password:  plan.Password.ValueString(),
+		Password:  config.PasswordWO.ValueString(),
 		Roles:     roles,
 		// This resource manages authorization via Roles, not Graylog's
 		// legacy direct-permission field — but the server still requires
@@ -163,7 +185,10 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
-	// Update state with API response (password is kept from plan since API never returns it)
+	// Update state with the API response. password_wo is left as-is (the
+	// framework already nulled it in plan; mapUserToState never touches
+	// it) and password_wo_version is a normal attribute that round-trips
+	// from plan automatically.
 	r.mapUserToState(ctx, created, &plan, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -209,6 +234,13 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
+	// See Create: password_wo must come from Config, not Plan.
+	var config userResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	roles, diags := setToStringSlice(ctx, plan.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -221,7 +253,7 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		Email:       plan.Email.ValueString(),
 		FirstName:   plan.FirstName.ValueString(),
 		LastName:    plan.LastName.ValueString(),
-		Password:    plan.Password.ValueString(),
+		Password:    config.PasswordWO.ValueString(),
 		Roles:       roles,
 		Permissions: []string{},
 	}
@@ -262,7 +294,9 @@ func (r *userResource) ImportState(ctx context.Context, req resource.ImportState
 }
 
 // mapUserToState maps API response fields to the Terraform state model.
-// Password is intentionally skipped because the API never returns it.
+// password_wo/password_wo_version are intentionally untouched: the API
+// never returns the password, and the framework already handles nulling
+// password_wo out of state on its own.
 func (r *userResource) mapUserToState(ctx context.Context, user *client.User, model *userResourceModel, diags *diag.Diagnostics) {
 	model.ID = types.StringValue(user.ID)
 	model.Username = types.StringValue(user.Username)

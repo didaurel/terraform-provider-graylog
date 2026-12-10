@@ -18,7 +18,11 @@ resource "graylog_user" "jdoe" {
   email      = "jdoe@example.com"
   first_name = "Jane"
   last_name  = "Doe"
-  password   = var.jdoe_password
+
+  # WriteOnly: never stored in plan or state (requires Terraform/OpenTofu
+  # >= 1.11). Bump password_wo_version whenever the password should change.
+  password_wo         = var.jdoe_password
+  password_wo_version = "1"
 
   roles = ["Reader"]
 }
@@ -26,6 +30,7 @@ resource "graylog_user" "jdoe" {
 variable "jdoe_password" {
   type      = string
   sensitive = true
+  ephemeral = true
 }
 ```
 
@@ -34,10 +39,13 @@ variable "jdoe_password" {
 
 ### Required
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
 - `email` (String) Email address of the user
 - `first_name` (String) First name of the user
 - `last_name` (String) Last name of the user
-- `password` (String, Sensitive) User password (write-only, never read back from API)
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) User password. WriteOnly: never stored in plan or state. Bump password_wo_version to apply a new value.
+- `password_wo_version` (String) Arbitrary value; change it to signal that password_wo should be re-applied. Required because a write-only value alone never produces a diff.
 - `username` (String) Unique username (cannot be changed after creation)
 
 ### Optional

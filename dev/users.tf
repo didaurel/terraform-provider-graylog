@@ -8,7 +8,9 @@ resource "graylog_user" "jdoe" {
   email      = "jdoe@example.com"
   first_name = "Jane"
   last_name  = "Doe"
-  password   = var.jdoe_password
+
+  password_wo         = var.jdoe_password
+  password_wo_version = "1"
 
   roles = [
     graylog_role.developers.name,
@@ -18,6 +20,7 @@ resource "graylog_user" "jdoe" {
 variable "jdoe_password" {
   type        = string
   sensitive   = true
+  ephemeral   = true
   description = "Password for the jdoe user"
 }
 
