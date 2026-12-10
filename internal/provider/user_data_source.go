@@ -93,20 +93,11 @@ func (d *userDataSource) Schema(ctx context.Context, req datasource.SchemaReques
 
 // Configure receives the API client from the provider
 func (d *userDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Data Source")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		d.client = c
 	}
-
-	c, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Data Source Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	d.client = c
 }
 
 // Read calls the Graylog API and maps the response to the Terraform state

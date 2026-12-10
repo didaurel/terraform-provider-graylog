@@ -12,6 +12,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 // testAccProtoV6ProviderFactories registers the provider under the name
@@ -32,14 +34,20 @@ func testAccPreCheck(t *testing.T) {
 	}
 }
 
-// testAccProviderConfig generates the "provider" HCL block from
-// environment variables — prefix every test step's config with this.
+// testAccProviderConfig generates the "provider" HCL block — prefix every
+// test step's config with this. Left empty on purpose: the provider reads
+// GRAYLOG_ENDPOINT/GRAYLOG_TOKEN from the environment itself (see
+// provider.go's Configure), so acceptance tests never need to inline
+// secrets into HCL.
 func testAccProviderConfig() string {
 	return `
-provider "graylog" {
-  endpoint  = "` + os.Getenv("GRAYLOG_ENDPOINT") + `"
-  auth_type = "token"
-  token     = "` + os.Getenv("GRAYLOG_TOKEN") + `"
-}
+provider "graylog" {}
 `
+}
+
+// testAccClient builds a Graylog API client directly, bypassing Terraform
+// entirely — used by each resource test's CheckDestroy function to verify
+// the object is actually gone from the API, not just absent from state.
+func testAccClient() *client.GraylogClient {
+	return client.NewGraylogClientWithToken(os.Getenv("GRAYLOG_ENDPOINT"), os.Getenv("GRAYLOG_TOKEN"))
 }

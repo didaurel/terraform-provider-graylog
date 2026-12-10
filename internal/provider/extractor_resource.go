@@ -146,20 +146,11 @@ func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaReque
 
 // Configure receives the API client from the provider
 func (r *extractorResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
 	}
-
-	c, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	r.client = c
 }
 
 // Create decodes extractor_config/converters and calls the API to create the extractor

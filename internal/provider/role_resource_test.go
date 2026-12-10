@@ -1,19 +1,23 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func TestAccRoleResource(t *testing.T) {
 	resourceName := "graylog_role.test"
-	roleName := "tf-acc-test-role"
+	roleName := acctest.RandomWithPrefix("tf-acc-role")
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckRoleDestroy,
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
@@ -48,10 +52,26 @@ func TestAccRoleResource(t *testing.T) {
 				),
 			},
 		},
-		// Destroy is checked automatically at the end of the test run (the
-		// framework re-plans after destroy and expects the resource to be
-		// gone from the API).
 	})
+}
+
+// testAccCheckRoleDestroy verifies every graylog_role in the test's final
+// state is actually gone from Graylog, not just absent from Terraform
+// state — Terraform's own post-destroy replan only confirms the latter.
+func testAccCheckRoleDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_role" {
+			continue
+		}
+		role, err := testAccClient().GetRole(context.Background(), rs.Primary.Attributes["name"])
+		if err != nil {
+			return fmt.Errorf("error checking role %s was destroyed: %w", rs.Primary.Attributes["name"], err)
+		}
+		if role != nil {
+			return fmt.Errorf("role %s still exists in Graylog", rs.Primary.Attributes["name"])
+		}
+	}
+	return nil
 }
 
 func testAccRoleResourceConfig(name, description string, permissions []string) string {

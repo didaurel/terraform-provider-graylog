@@ -9,10 +9,12 @@ package provider
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -69,24 +71,27 @@ func (p *GraylogProvider) Schema(ctx context.Context, req provider.SchemaRequest
 		Description: "Terraform provider for managing Graylog resources",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
-				Description: "Graylog API URL (e.g. https://graylog.example.com/api)",
-				Required:    true,
-			},
-			"auth_type": schema.StringAttribute{
-				Description: "Authentication type: 'basic' (default) or 'token'",
+				Description: "Graylog API URL (e.g. https://graylog.example.com/api). Can also be set via the GRAYLOG_ENDPOINT environment variable.",
 				Optional:    true,
 			},
+			"auth_type": schema.StringAttribute{
+				Description: "Authentication type: 'basic' (default) or 'token'. Inferred as 'token' if a token is set (via 'token' or GRAYLOG_TOKEN) and auth_type is left unset.",
+				Optional:    true,
+				Validators: []validator.String{
+					stringvalidator.OneOf(client.AuthTypeBasic, client.AuthTypeToken),
+				},
+			},
 			"username": schema.StringAttribute{
-				Description: "Username for Basic authentication",
+				Description: "Username for Basic authentication. Can also be set via the GRAYLOG_USERNAME environment variable.",
 				Optional:    true,
 			},
 			"password": schema.StringAttribute{
-				Description: "Password for Basic authentication",
+				Description: "Password for Basic authentication. Can also be set via the GRAYLOG_PASSWORD environment variable.",
 				Optional:    true,
 				Sensitive:   true,
 			},
 			"token": schema.StringAttribute{
-				Description: "Token for token authentication (Bearer)",
+				Description: "Token for token authentication. Can also be set via the GRAYLOG_TOKEN environment variable.",
 				Optional:    true,
 				Sensitive:   true,
 			},
@@ -122,12 +127,27 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		return
 	}
 
+	// Every connection/credential attribute can also come from an
+	// environment variable, the standard Terraform provider convention —
+	// this also means acceptance tests don't need secrets inlined in HCL.
+	endpoint := stringOrEnv(config.Endpoint, "GRAYLOG_ENDPOINT")
+	if endpoint == "" {
+		resp.Diagnostics.AddError(
+			"Missing Endpoint",
+			"The provider requires an API endpoint, set either via the 'endpoint' attribute or the GRAYLOG_ENDPOINT environment variable.",
+		)
+		return
+	}
+	token := stringOrEnv(config.Token, "GRAYLOG_TOKEN")
+	username := stringOrEnv(config.Username, "GRAYLOG_USERNAME")
+	password := stringOrEnv(config.Password, "GRAYLOG_PASSWORD")
+
 	// Determine the authentication type
 	authType := client.AuthTypeBasic
 	if !config.AuthType.IsNull() && config.AuthType.ValueString() != "" {
 		authType = config.AuthType.ValueString()
-	} else if !config.Token.IsNull() && config.Token.ValueString() != "" {
-		// If a token is provided without auth_type, use token auth
+	} else if token != "" {
+		// If a token is available (config or env) without auth_type, use token auth
 		authType = client.AuthTypeToken
 	}
 
@@ -136,37 +156,30 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 
 	switch authType {
 	case client.AuthTypeToken:
-		if config.Token.IsNull() || config.Token.ValueString() == "" {
+		if token == "" {
 			resp.Diagnostics.AddError(
 				"Missing Token",
-				"The 'token' authentication type requires a token.",
+				"The 'token' authentication type requires a token, set either via the 'token' attribute or the GRAYLOG_TOKEN environment variable.",
 			)
 			return
 		}
-		graylogClient = client.NewGraylogClientWithToken(
-			config.Endpoint.ValueString(),
-			config.Token.ValueString(),
-		)
+		graylogClient = client.NewGraylogClientWithToken(endpoint, token)
 	default:
-		if config.Username.IsNull() || config.Username.ValueString() == "" {
+		if username == "" {
 			resp.Diagnostics.AddError(
 				"Missing Username",
-				"The 'basic' authentication type requires a username.",
+				"The 'basic' authentication type requires a username, set either via the 'username' attribute or the GRAYLOG_USERNAME environment variable.",
 			)
 			return
 		}
-		if config.Password.IsNull() || config.Password.ValueString() == "" {
+		if password == "" {
 			resp.Diagnostics.AddError(
 				"Missing Password",
-				"The 'basic' authentication type requires a password.",
+				"The 'basic' authentication type requires a password, set either via the 'password' attribute or the GRAYLOG_PASSWORD environment variable.",
 			)
 			return
 		}
-		graylogClient = client.NewGraylogClient(
-			config.Endpoint.ValueString(),
-			config.Username.ValueString(),
-			config.Password.ValueString(),
-		)
+		graylogClient = client.NewGraylogClient(endpoint, username, password)
 	}
 
 	// Add the custom headers
@@ -208,5 +221,6 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewStreamRuleResource,
 		NewInputResource,
 		NewExtractorResource,
+		NewUserTokenResource,
 	}
 }

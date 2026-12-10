@@ -103,20 +103,11 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 
 // Configure receives the API client from the provider
 func (r *inputResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
 	}
-
-	c, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	r.client = c
 }
 
 // Create decodes the configuration JSON and calls the API to create the input

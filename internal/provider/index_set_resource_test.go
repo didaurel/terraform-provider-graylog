@@ -1,20 +1,24 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func TestAccIndexSetResource(t *testing.T) {
 	resourceName := "graylog_index_set.test"
-	title := "tf-acc-test-index-set"
-	prefix := "tf-acc-test-index"
+	title := acctest.RandomWithPrefix("tf-acc-index-set")
+	prefix := acctest.RandomWithPrefix("tf-acc-index")
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckIndexSetDestroy,
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
@@ -48,6 +52,25 @@ func TestAccIndexSetResource(t *testing.T) {
 			},
 		},
 	})
+}
+
+// testAccCheckIndexSetDestroy verifies every graylog_index_set in the
+// test's final state is actually gone from Graylog, not just absent from
+// Terraform state.
+func testAccCheckIndexSetDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_index_set" {
+			continue
+		}
+		indexSet, err := testAccClient().GetIndexSet(context.Background(), rs.Primary.Attributes["id"])
+		if err != nil {
+			return fmt.Errorf("error checking index set %s was destroyed: %w", rs.Primary.Attributes["id"], err)
+		}
+		if indexSet != nil {
+			return fmt.Errorf("index set %s still exists in Graylog", rs.Primary.Attributes["id"])
+		}
+	}
+	return nil
 }
 
 func testAccIndexSetResourceConfig(title, prefix, description string, maxNumberOfIndices int) string {

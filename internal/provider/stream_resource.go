@@ -16,11 +16,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -94,6 +96,9 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"matching_type": schema.StringAttribute{
 				Description: "How stream rules combine: 'AND' or 'OR'",
 				Required:    true,
+				Validators: []validator.String{
+					stringvalidator.OneOf("AND", "OR"),
+				},
 			},
 			"remove_matches_from_default_stream": schema.BoolAttribute{
 				Description: "Whether messages matching this stream are removed from the default stream",
@@ -125,20 +130,11 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 
 // Configure receives the API client from the provider
 func (r *streamResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
 	}
-
-	c, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	r.client = c
 }
 
 // Create builds a Stream from the plan, creates it, and activates it

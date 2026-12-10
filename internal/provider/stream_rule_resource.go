@@ -15,11 +15,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -89,6 +91,9 @@ func (r *streamRuleResource) Schema(ctx context.Context, req resource.SchemaRequ
 			"type": schema.Int64Attribute{
 				Description: "Rule type: 1 = exact match, 2 = regex, 3 = greater than, 4 = smaller than, 5 = field presence, 6 = contains, 7 = always match, 8 = match input",
 				Required:    true,
+				Validators: []validator.Int64{
+					int64validator.Between(1, 8),
+				},
 			},
 			// Computed: Graylog always returns a value (an empty string if
 			// not applicable to the rule type) — see graylog_role's
@@ -113,20 +118,11 @@ func (r *streamRuleResource) Schema(ctx context.Context, req resource.SchemaRequ
 
 // Configure receives the API client from the provider
 func (r *streamRuleResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
 	}
-
-	c, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	r.client = c
 }
 
 // Create builds a StreamRule from the plan and calls the API to create it

@@ -1,23 +1,27 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func TestAccStreamRuleResource(t *testing.T) {
 	resourceName := "graylog_stream_rule.test"
+	base := acctest.RandomWithPrefix("tf-acc-stream-rule")
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckStreamRuleDestroy,
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
-				Config: testAccProviderConfig() + testAccStreamRuleResourceConfig("facility", 1, "audit", false, "Created by an acceptance test"),
+				Config: testAccProviderConfig() + testAccStreamRuleResourceConfig(base, "facility", 1, "audit", false, "Created by an acceptance test"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "field", "facility"),
 					resource.TestCheckResourceAttr(resourceName, "type", "1"),
@@ -37,7 +41,7 @@ func TestAccStreamRuleResource(t *testing.T) {
 			},
 			// Update + Read
 			{
-				Config: testAccProviderConfig() + testAccStreamRuleResourceConfig("facility", 1, "updated", true, "Updated description"),
+				Config: testAccProviderConfig() + testAccStreamRuleResourceConfig(base, "facility", 1, "updated", true, "Updated description"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "value", "updated"),
 					resource.TestCheckResourceAttr(resourceName, "inverted", "true"),
@@ -60,13 +64,32 @@ func testAccStreamRuleImportStateIDFunc(resourceName string) resource.ImportStat
 	}
 }
 
-func testAccStreamRuleResourceConfig(field string, ruleType int, value string, inverted bool, description string) string {
+// testAccCheckStreamRuleDestroy verifies every graylog_stream_rule in the
+// test's final state is actually gone from Graylog, not just absent from
+// Terraform state.
+func testAccCheckStreamRuleDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_stream_rule" {
+			continue
+		}
+		rule, err := testAccClient().GetStreamRule(context.Background(), rs.Primary.Attributes["stream_id"], rs.Primary.Attributes["id"])
+		if err != nil {
+			return fmt.Errorf("error checking stream rule %s was destroyed: %w", rs.Primary.Attributes["id"], err)
+		}
+		if rule != nil {
+			return fmt.Errorf("stream rule %s still exists in Graylog", rs.Primary.Attributes["id"])
+		}
+	}
+	return nil
+}
+
+func testAccStreamRuleResourceConfig(base, field string, ruleType int, value string, inverted bool, description string) string {
 	return fmt.Sprintf(`
 resource "graylog_index_set" "test" {
-  title       = "tf-acc-test-stream-rule-index-set"
+  title       = "%[1]s-index-set"
   description = "Index set used by the stream rule acceptance test"
 
-  index_prefix   = "tf-acc-test-stream-rule-index"
+  index_prefix   = "%[1]s-index"
   shards         = 1
   replicas       = 0
   index_analyzer = "standard"
@@ -79,7 +102,7 @@ resource "graylog_index_set" "test" {
 }
 
 resource "graylog_stream" "test" {
-  title       = "tf-acc-test-stream-rule-stream"
+  title       = "%[1]s-stream"
   description = "Stream used by the stream rule acceptance test"
 
   index_set_id                       = graylog_index_set.test.id
@@ -90,11 +113,11 @@ resource "graylog_stream" "test" {
 resource "graylog_stream_rule" "test" {
   stream_id = graylog_stream.test.id
 
-  field       = %q
-  type        = %d
-  value       = %q
-  inverted    = %t
-  description = %q
+  field       = %[2]q
+  type        = %[3]d
+  value       = %[4]q
+  inverted    = %[5]t
+  description = %[6]q
 }
-`, field, ruleType, value, inverted, description)
+`, base, field, ruleType, value, inverted, description)
 }

@@ -1,19 +1,23 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func TestAccStreamResource(t *testing.T) {
 	resourceName := "graylog_stream.test"
-	title := "tf-acc-test-stream"
+	title := acctest.RandomWithPrefix("tf-acc-stream")
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckStreamDestroy,
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
@@ -44,13 +48,32 @@ func TestAccStreamResource(t *testing.T) {
 	})
 }
 
+// testAccCheckStreamDestroy verifies every graylog_stream in the test's
+// final state is actually gone from Graylog, not just absent from
+// Terraform state.
+func testAccCheckStreamDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_stream" {
+			continue
+		}
+		stream, err := testAccClient().GetStream(context.Background(), rs.Primary.Attributes["id"])
+		if err != nil {
+			return fmt.Errorf("error checking stream %s was destroyed: %w", rs.Primary.Attributes["id"], err)
+		}
+		if stream != nil {
+			return fmt.Errorf("stream %s still exists in Graylog", rs.Primary.Attributes["id"])
+		}
+	}
+	return nil
+}
+
 func testAccStreamResourceConfig(title, description string) string {
 	return fmt.Sprintf(`
 resource "graylog_index_set" "test" {
-  title       = "tf-acc-test-stream-index-set"
+  title       = "%[1]s-index-set"
   description = "Index set used by the stream acceptance test"
 
-  index_prefix   = "tf-acc-test-stream-index"
+  index_prefix   = "%[1]s-index"
   shards         = 1
   replicas       = 0
   index_analyzer = "standard"
@@ -63,8 +86,8 @@ resource "graylog_index_set" "test" {
 }
 
 resource "graylog_stream" "test" {
-  title       = %q
-  description = %q
+  title       = %[1]q
+  description = %[2]q
 
   index_set_id                       = graylog_index_set.test.id
   matching_type                      = "AND"

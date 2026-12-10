@@ -103,21 +103,11 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 
 // Configure receives the API client from the provider
 func (r *roleResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	// The client is passed via req.ProviderData (set in provider.Configure)
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
 	}
-
-	client, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	r.client = client
 }
 
 // Create creates a new role in Graylog

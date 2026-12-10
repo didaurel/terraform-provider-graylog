@@ -1,25 +1,33 @@
 package provider
 
 import (
+	"context"
 	"fmt"
+	"math/rand"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func TestAccExtractorResource(t *testing.T) {
 	resourceName := "graylog_extractor.test"
+	base := acctest.RandomWithPrefix("tf-acc-extractor")
+	port := 20000 + rand.Intn(10000)
+	title := base
+	updatedTitle := base + "-updated"
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckExtractorDestroy,
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
-				Config: testAccProviderConfig() + testAccExtractorResourceConfig("tf-acc-test-extractor"),
+				Config: testAccProviderConfig() + testAccExtractorResourceConfig(base, title, port),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "title", "tf-acc-test-extractor"),
+					resource.TestCheckResourceAttr(resourceName, "title", title),
 					resource.TestCheckResourceAttr(resourceName, "type", "regex"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttrSet(resourceName, "input_id"),
@@ -35,9 +43,9 @@ func TestAccExtractorResource(t *testing.T) {
 			},
 			// Update + Read
 			{
-				Config: testAccProviderConfig() + testAccExtractorResourceConfig("tf-acc-test-extractor-updated"),
+				Config: testAccProviderConfig() + testAccExtractorResourceConfig(base, updatedTitle, port),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "title", "tf-acc-test-extractor-updated"),
+					resource.TestCheckResourceAttr(resourceName, "title", updatedTitle),
 				),
 			},
 		},
@@ -56,15 +64,34 @@ func testAccExtractorImportStateIDFunc(resourceName string) resource.ImportState
 	}
 }
 
-func testAccExtractorResourceConfig(title string) string {
+// testAccCheckExtractorDestroy verifies every graylog_extractor in the
+// test's final state is actually gone from Graylog, not just absent from
+// Terraform state.
+func testAccCheckExtractorDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_extractor" {
+			continue
+		}
+		extractor, err := testAccClient().GetExtractor(context.Background(), rs.Primary.Attributes["input_id"], rs.Primary.Attributes["id"])
+		if err != nil {
+			return fmt.Errorf("error checking extractor %s was destroyed: %w", rs.Primary.Attributes["id"], err)
+		}
+		if extractor != nil {
+			return fmt.Errorf("extractor %s still exists in Graylog", rs.Primary.Attributes["id"])
+		}
+	}
+	return nil
+}
+
+func testAccExtractorResourceConfig(base, title string, port int) string {
 	return fmt.Sprintf(`
 resource "graylog_input" "test" {
-  title = "tf-acc-test-extractor-input"
+  title = "%[1]s-input"
   type  = "org.graylog2.inputs.gelf.http.GELFHttpInput"
 
   configuration = jsonencode({
     bind_address     = "0.0.0.0"
-    port             = 12204
+    port             = %[3]d
     recv_buffer_size = 262144
   })
 }
@@ -72,7 +99,7 @@ resource "graylog_input" "test" {
 resource "graylog_extractor" "test" {
   input_id = graylog_input.test.id
 
-  title           = %q
+  title           = %[2]q
   type            = "regex"
   cursor_strategy = "copy"
   source_field    = "message"
@@ -84,5 +111,5 @@ resource "graylog_extractor" "test" {
 
   condition_type = "none"
 }
-`, title)
+`, base, title, port)
 }

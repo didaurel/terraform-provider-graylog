@@ -6,6 +6,10 @@
 #   make test     - Run unit tests
 #   make testacc  - Run acceptance tests (requires Graylog)
 
+# No C compiler on this dev workspace, and a static binary is what we want
+# for a provider anyway — every target below needs this, not just build.
+export CGO_ENABLED=0
+
 # Variables
 BINARY_NAME=terraform-provider-graylog
 VERSION=0.1.0
@@ -18,10 +22,8 @@ INSTALL_DIR=~/.terraform.d/plugins/registry.terraform.io/local/graylog/$(VERSION
 .PHONY: build install clean test testacc fmt lint deps docs help
 
 # Build the provider
-# CGO_ENABLED=0: no C compiler available on the dev workspace, and a static
-# binary is what we want for a provider anyway.
 build:
-	CGO_ENABLED=0 go build -ldflags "-X main.version=$(VERSION)" -o $(BINARY_NAME)
+	go build -ldflags "-X main.version=$(VERSION)" -o $(BINARY_NAME)
 
 # Install the provider locally for manual testing
 install: build
@@ -35,14 +37,14 @@ clean:
 
 # Run unit tests
 test:
-	CGO_ENABLED=0 go test -v ./...
+	go test -v ./...
 
 # Run acceptance tests (requires a real Graylog instance)
 # Required environment variables:
 #   GRAYLOG_ENDPOINT - Graylog API URL (e.g. https://graylog.example.com/api)
 #   GRAYLOG_TOKEN    - API token (used via token auth, see client.NewGraylogClientWithToken)
 testacc:
-	CGO_ENABLED=0 TF_ACC=1 go test -v ./... -timeout 120m
+	TF_ACC=1 go test -v ./... -timeout 120m
 
 # Format the Go code
 fmt:

@@ -10,13 +10,14 @@ package provider
 import (
 	"context"
 	"fmt"
-	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -103,10 +104,16 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 			"shards": schema.Int64Attribute{
 				Description: "Number of shards per index",
 				Required:    true,
+				Validators: []validator.Int64{
+					int64validator.AtLeast(1),
+				},
 			},
 			"replicas": schema.Int64Attribute{
 				Description: "Number of replicas per index",
 				Required:    true,
+				Validators: []validator.Int64{
+					int64validator.AtLeast(0),
+				},
 			},
 			"index_analyzer": schema.StringAttribute{
 				Description: "Analyzer used for the indices (e.g. 'standard')",
@@ -154,20 +161,11 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 
 // Configure receives the API client from the provider
 func (r *indexSetResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
 	}
-
-	c, ok := req.ProviderData.(*client.GraylogClient)
-	if !ok {
-		resp.Diagnostics.AddError(
-			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *client.GraylogClient, got: %T", req.ProviderData),
-		)
-		return
-	}
-
-	r.client = c
 }
 
 // Create builds an IndexSet from the plan and calls the API to create it
@@ -309,22 +307,4 @@ func (r *indexSetResource) mapIndexSetToState(indexSet *client.IndexSet, model *
 	model.Writable = types.BoolValue(indexSet.Writable)
 	model.CanBeDefault = types.BoolValue(indexSet.CanBeDefault)
 	model.CreationDate = types.StringValue(normalizeTimestamp(indexSet.CreationDate))
-}
-
-// normalizeTimestamp truncates a Graylog timestamp to millisecond precision
-// and re-formats it with a fixed (non-trimmed) number of fractional digits.
-//
-// Real bug found via acceptance testing: Graylog returns creation_date with
-// nanosecond precision right after CreateIndexSet (e.g.
-// "2026-12-09T11:59:17.385405948Z") but only millisecond precision on a
-// later GetIndexSet (e.g. "2026-12-09T11:59:17.385Z") — presumably because
-// it's stored as a millisecond-precision date internally. Without this,
-// every refresh after create would show a spurious diff on creation_date.
-// Falls back to the raw string if it doesn't parse as a timestamp.
-func normalizeTimestamp(raw string) string {
-	t, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return raw
-	}
-	return t.Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000Z07:00")
 }
