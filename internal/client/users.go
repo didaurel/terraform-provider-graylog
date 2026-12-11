@@ -175,6 +175,11 @@ func (c *GraylogClient) DeleteUser(ctx context.Context, username string) error {
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the user is already gone — treat as success (see
+	// DeleteInput for why).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}

@@ -148,6 +148,11 @@ func (c *GraylogClient) DeleteExtractor(ctx context.Context, inputID, extractorI
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the extractor (or its parent input) is already gone —
+	// treat as success (see DeleteInput for why).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}

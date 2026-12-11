@@ -106,6 +106,11 @@ func (c *GraylogClient) DeleteRole(ctx context.Context, name string) error {
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the role is already gone — treat as success (see
+	// DeleteInput for why).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	// 204 No Content = deletion succeeded
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)

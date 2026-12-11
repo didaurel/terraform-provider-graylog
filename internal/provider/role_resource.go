@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -93,9 +94,15 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 					permissionsValidator{},
 				},
 			},
+			// UseStateForUnknown: this never changes after creation, so
+			// there's no reason for every subsequent plan to show it as
+			// "(known after apply)".
 			"read_only": schema.BoolAttribute{
 				Description: "Whether the role is read-only (computed by Graylog)",
 				Computed:    true, // Computed = value set by the provider, not the user
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}

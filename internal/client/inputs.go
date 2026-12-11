@@ -140,6 +140,14 @@ func (c *GraylogClient) DeleteInput(ctx context.Context, id string) error {
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the desired end state (the input doesn't exist) is
+	// already reached — e.g. it was deleted outside Terraform between
+	// plan and apply. Treating that as an error would leave the resource
+	// stuck in state forever requiring a manual `state rm` (same
+	// convention as e.g. the AWS provider's deletes).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}

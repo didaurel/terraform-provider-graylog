@@ -144,6 +144,11 @@ func (c *GraylogClient) RevokeToken(ctx context.Context, userID, idOrToken strin
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the token (or its parent user) is already gone — treat
+	// as success (see DeleteInput for why).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}

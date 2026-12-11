@@ -108,13 +108,22 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Description: "Whether the stream is paused (computed by Graylog; this provider always activates streams it creates)",
 				Computed:    true,
 			},
+			// UseStateForUnknown: neither of these ever changes after
+			// creation, so there's no reason for every subsequent plan to
+			// show them as "(known after apply)".
 			"creator_user_id": schema.StringAttribute{
 				Description: "ID of the user that created the stream (computed by Graylog)",
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"created_at": schema.StringAttribute{
 				Description: "Timestamp the stream was created at (computed by Graylog)",
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"is_default": schema.BoolAttribute{
 				Description: "Whether this is Graylog's built-in default stream (computed by Graylog)",

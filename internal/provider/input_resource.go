@@ -89,12 +89,23 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Description: "Input-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by input type — see Graylog's input documentation for the type you're using.",
 				Required:    true,
 			},
+			// UseStateForUnknown: creator never changes after creation.
 			"creator_user_id": schema.StringAttribute{
 				Description: "ID of the user that created the input (computed by Graylog)",
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
+			// No UseStateForUnknown here, unlike graylog_index_set/
+			// graylog_stream's created_at — confirmed via a real
+			// acceptance test failure ("Provider produced inconsistent
+			// result after apply") that Graylog re-stamps created_at on
+			// every PUT /system/inputs/{id}, even though the input's ID
+			// doesn't change. Not a generic "created_at never changes"
+			// rule; this endpoint specifically touches it on update.
 			"created_at": schema.StringAttribute{
-				Description: "Timestamp the input was created at (computed by Graylog)",
+				Description: "Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)",
 				Computed:    true,
 			},
 		},

@@ -126,6 +126,11 @@ func (c *GraylogClient) DeleteStreamRule(ctx context.Context, streamID, ruleID s
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the rule (or its parent stream) is already gone — treat
+	// as success (see DeleteInput for why).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}

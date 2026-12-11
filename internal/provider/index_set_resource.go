@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -147,13 +148,23 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 				Description: "Whether the index set accepts writes (always true for index sets created by this provider)",
 				Computed:    true,
 			},
+			// UseStateForUnknown: this never changes after creation, so
+			// there's no reason for every subsequent plan to show it as
+			// "(known after apply)" — unlike e.g. "writable"/"default",
+			// which genuinely can change out from under Terraform.
 			"can_be_default": schema.BoolAttribute{
 				Description: "Whether this index set is eligible to become the default (computed by Graylog)",
 				Computed:    true,
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"creation_date": schema.StringAttribute{
 				Description: "Timestamp the index set was created at (computed by Graylog)",
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}

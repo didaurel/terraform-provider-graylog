@@ -195,6 +195,11 @@ func (c *GraylogClient) DeleteStream(ctx context.Context, id string) error {
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the stream is already gone — treat as success (see
+	// DeleteInput for why).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}

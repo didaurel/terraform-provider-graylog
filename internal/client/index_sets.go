@@ -235,6 +235,13 @@ func (c *GraylogClient) DeleteIndexSet(ctx context.Context, id string, deleteInd
 	}
 	defer resp.Body.Close()
 
+	// A 404 means the index set is already gone — treat as success (see
+	// DeleteInput for why). Holds even with deleteIndices=true: if the
+	// index set itself is already gone, there is nothing left to delete
+	// either way.
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		return apiError(resp)
 	}
