@@ -278,7 +278,12 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 				"Error changing user password",
 				fmt.Sprintf("Could not change password for user %s: %s", plan.Username.ValueString(), err),
 			)
-			return
+			// The user-detail update above already succeeded — fall
+			// through and persist that (adding an error diagnostic
+			// doesn't prevent a partial State.Set), but keep the OLD
+			// password_wo_version so only the password rotation, not the
+			// whole update, gets retried on the next apply.
+			plan.PasswordWOVersion = state.PasswordWOVersion
 		}
 	}
 

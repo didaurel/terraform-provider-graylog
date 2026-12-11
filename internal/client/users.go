@@ -98,9 +98,13 @@ func (c *GraylogClient) CreateUser(ctx context.Context, user *User) (*User, erro
 // method regardless of what the caller sets.
 // Endpoint: PUT /users/{id}
 func (c *GraylogClient) UpdateUser(ctx context.Context, id string, user *User) (*User, error) {
-	user.Password = ""
+	// Copy rather than mutate the caller's struct — a client method
+	// silently changing the object passed to it would be a surprising
+	// side effect for anyone calling this later.
+	body := *user
+	body.Password = ""
 
-	jsonData, err := json.Marshal(user)
+	jsonData, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling JSON: %w", err)
 	}
