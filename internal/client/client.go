@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -40,6 +41,14 @@ type GraylogClient struct {
 	Headers map[string]string
 	// HTTPClient is the reusable HTTP client
 	HTTPClient *http.Client
+	// inputTypeCache memoizes GetInputType by input type name: it's called
+	// on every graylog_input Read/ModifyPlan, but a type's field metadata
+	// (which keys are is_encrypted) is static for the lifetime of a
+	// Graylog version — no reason to hit the API again for the same type.
+	// A sync.Map's zero value is ready to use, so no constructor change
+	// is needed. A nil cached value (type not found) is cached too, to
+	// avoid repeating a 404 on every call just as much as a hit.
+	inputTypeCache sync.Map
 }
 
 // NewGraylogClient creates a new Graylog client using Basic authentication

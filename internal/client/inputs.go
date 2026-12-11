@@ -90,8 +90,19 @@ func (d *InputTypeDefinition) EncryptedFieldNames() map[string]bool {
 // plugin-provided type not installed on this instance) rather than
 // erroring, since callers treat "no metadata" as "no known encrypted
 // fields" rather than a hard failure.
+//
+// Memoized per input type on the client (inputTypeCache): this is called
+// on every graylog_input Read and ModifyPlan, but a type's field metadata
+// is static for the life of a Graylog version, so there's no reason to
+// repeat the request for the same type across every resource instance of
+// that type, every single plan/apply.
 // Endpoint: GET /system/inputs/types/{type}
 func (c *GraylogClient) GetInputType(ctx context.Context, inputType string) (*InputTypeDefinition, error) {
+	if cached, ok := c.inputTypeCache.Load(inputType); ok {
+		def, _ := cached.(*InputTypeDefinition)
+		return def, nil
+	}
+
 	resp, err := c.do(ctx, http.MethodGet, "/system/inputs/types/"+url.PathEscape(inputType), nil)
 	if err != nil {
 		return nil, err
@@ -99,6 +110,7 @@ func (c *GraylogClient) GetInputType(ctx context.Context, inputType string) (*In
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
+		c.inputTypeCache.Store(inputType, (*InputTypeDefinition)(nil))
 		return nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -109,6 +121,7 @@ func (c *GraylogClient) GetInputType(ctx context.Context, inputType string) (*In
 	if err := json.NewDecoder(resp.Body).Decode(&def); err != nil {
 		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
+	c.inputTypeCache.Store(inputType, &def)
 	return &def, nil
 }
 

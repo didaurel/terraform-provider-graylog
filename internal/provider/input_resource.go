@@ -17,6 +17,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -30,9 +31,11 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource                = &inputResource{}
-	_ resource.ResourceWithConfigure   = &inputResource{}
-	_ resource.ResourceWithImportState = &inputResource{}
+	_ resource.Resource                     = &inputResource{}
+	_ resource.ResourceWithConfigure        = &inputResource{}
+	_ resource.ResourceWithImportState      = &inputResource{}
+	_ resource.ResourceWithModifyPlan       = &inputResource{}
+	_ resource.ResourceWithConfigValidators = &inputResource{}
 )
 
 // inputResource implements the graylog_input resource
@@ -135,6 +138,19 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Computed:    true,
 			},
 		},
+	}
+}
+
+// ConfigValidators requires secret_configuration_version whenever
+// secret_configuration is set — without a version to bump, a later
+// rotation of the secret's value would have no way to trigger an Update
+// at all (a WriteOnly attribute never produces a diff by itself).
+func (r *inputResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{
+		resourcevalidator.RequiredTogether(
+			path.MatchRoot("secret_configuration"),
+			path.MatchRoot("secret_configuration_version"),
+		),
 	}
 }
 
@@ -243,9 +259,18 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
 	}
-	if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
-		resp.Diagnostics.AddError("Invalid secret_configuration", err.Error())
-		return
+	// Only merge (and resend) the secret when secret_configuration_version
+	// actually changed — same gating as graylog_user's password_wo/
+	// ChangePassword. Confirmed empirically that omitting an unchanged
+	// encrypted field from the PUT body leaves Graylog's existing value
+	// in place (see mergeSecretConfiguration's doc comment), so there's
+	// no need to resend and have Graylog re-encrypt the secret on every
+	// update that only touches an unrelated public field.
+	if plan.SecretConfigurationVersion.ValueString() != state.SecretConfigurationVersion.ValueString() {
+		if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+			resp.Diagnostics.AddError("Invalid secret_configuration", err.Error())
+			return
+		}
 	}
 
 	updated, err := r.client.UpdateInput(ctx, state.ID.ValueString(), plan.Title.ValueString(), plan.Type.ValueString(), configuration)
@@ -281,6 +306,94 @@ func (r *inputResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 // ImportState allows `terraform import graylog_input.example <id>`
 func (r *inputResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// ModifyPlan catches a secret/encrypted key placed in "configuration"
+// instead of "secret_configuration" at plan time, rather than letting it
+// fail later as a confusing "Provider produced inconsistent result after
+// apply" (the key would silently vanish from configuration on the
+// following Read, since mapInputToState drops every is_encrypted key).
+// It also warns if a key is set in both attributes, since
+// secret_configuration silently wins today with no indication the
+// configuration copy is ignored.
+//
+// Reads everything from req.Config, not req.Plan: Type/Configuration are
+// identical in both here (Required, no plan modifiers), but
+// secret_configuration (WriteOnly) only ever has a real value in Config —
+// using Config for all three keeps this one consistent read instead of
+// two.
+func (r *inputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Destroy: no plan to validate.
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	// Provider not configured yet (e.g. a `terraform validate` run with
+	// no credentials available) — can't call the API to look up which
+	// fields are encrypted.
+	if r.client == nil {
+		return
+	}
+
+	var config inputResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Type/configuration may still be unknown if derived from another
+	// resource's computed output; nothing to validate yet in that case —
+	// this same check runs again once they're known. Configuration is
+	// Required, so Null here means an incomplete config that
+	// ValidateConfig/Create will already reject on its own.
+	if config.Type.IsUnknown() || config.Configuration.IsUnknown() || config.Configuration.IsNull() {
+		return
+	}
+
+	encryptedKeys, diags := r.encryptedFieldNames(ctx, config.Type.ValueString())
+	resp.Diagnostics.Append(diags...)
+	if diags.HasError() || len(encryptedKeys) == 0 {
+		return
+	}
+
+	public, err := decodeInputConfiguration(config.Configuration.ValueString())
+	if err != nil {
+		// Create/Update will already surface this error themselves.
+		return
+	}
+
+	for k := range public {
+		if encryptedKeys[k] {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("configuration"),
+				"Encrypted field in configuration",
+				fmt.Sprintf(
+					"%q is an encrypted field for input type %s: move it to secret_configuration (and set secret_configuration_version) so it is never stored in plan or state.",
+					k, config.Type.ValueString(),
+				),
+			)
+		}
+	}
+
+	if config.SecretConfiguration.IsNull() || config.SecretConfiguration.IsUnknown() || config.SecretConfiguration.ValueString() == "" {
+		return
+	}
+	secretValues, err := decodeInputConfiguration(config.SecretConfiguration.ValueString())
+	if err != nil {
+		// Create/Update will already surface this error themselves.
+		return
+	}
+	for k := range secretValues {
+		if _, ok := public[k]; ok {
+			resp.Diagnostics.AddAttributeWarning(
+				path.Root("secret_configuration"),
+				"Key set in both configuration and secret_configuration",
+				fmt.Sprintf(
+					"%q is set in both configuration and secret_configuration; the secret_configuration value is sent to Graylog and the configuration value is ignored.",
+					k,
+				),
+			)
+		}
+	}
 }
 
 // mapInputToState maps API response fields to the Terraform state model.
@@ -349,10 +462,15 @@ func (r *inputResource) encryptedFieldNames(ctx context.Context, inputType strin
 }
 
 // mergeSecretConfiguration decodes secret (if set) and merges its keys
-// into configuration. Graylog's PUT/POST replace the whole configuration
-// object (not a partial patch), so the secret keys must be included in
-// every Create/Update request regardless of whether
-// secret_configuration_version actually changed this time.
+// into configuration, so its values are actually sent to Graylog instead
+// of being silently dropped. Create always calls this when
+// secret_configuration is set (there's no prior state to compare
+// against); Update calls it only when secret_configuration_version
+// changed (see Update) — both are safe, since omitting an encrypted key
+// from the request does not clear it: confirmed empirically (2026-12-11)
+// that Graylog preserves an existing encrypted value server-side when a
+// PUT's "configuration" doesn't include that key, even though the rest of
+// the object is otherwise fully replaced.
 func mergeSecretConfiguration(configuration map[string]interface{}, secret jsontypes.Normalized) error {
 	if secret.IsNull() || secret.ValueString() == "" {
 		return nil

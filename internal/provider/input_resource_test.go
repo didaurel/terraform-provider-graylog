@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -98,6 +99,50 @@ func TestAccInputResourceWithSecretField(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccInputResourceSecretKeyInConfiguration proves ModifyPlan catches a
+// secret/encrypted key placed in "configuration" instead of
+// "secret_configuration" at plan time, rather than letting it apply and
+// fail later as a confusing "Provider produced inconsistent result after
+// apply" once Read drops the key from configuration.
+func TestAccInputResourceSecretKeyInConfiguration(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-input-misplaced-secret")
+	port := 20000 + rand.Intn(10000)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckInputDestroy,
+		Steps: []resource.TestStep{
+			// PlanOnly proves the error arrives at plan time, before the
+			// input is ever created — the entire point of ModifyPlan over
+			// letting this fail inside Create/Update.
+			{
+				Config:      testAccProviderConfig() + testAccInputResourceSecretKeyInConfigurationConfig(title, port),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`"tls_key_password" is an encrypted field`),
+			},
+		},
+	})
+}
+
+func testAccInputResourceSecretKeyInConfigurationConfig(title string, port int) string {
+	return fmt.Sprintf(`
+resource "graylog_input" "misplaced_secret" {
+  title = %q
+  type  = "org.graylog2.inputs.gelf.tcp.GELFTCPInput"
+
+  configuration = jsonencode({
+    bind_address      = "0.0.0.0"
+    port              = %d
+    tls_enable        = true
+    tls_cert_file     = "/etc/graylog/cert.pem"
+    tls_key_file      = "/etc/graylog/key.pem"
+    tls_key_password  = "should-be-in-secret-configuration-instead"
+  })
+}
+`, title, port)
 }
 
 // testAccCheckConfigurationExcludesKey verifies the "configuration"
