@@ -11,6 +11,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -115,11 +116,46 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		return
 	}
 
-	// Check that the values are not unknown (unresolved variables)
+	// Check that the values are not unknown (unresolved variables, e.g.
+	// derived from a resource that hasn't been created yet). Every
+	// connection attribute needs this, not just endpoint: an unknown
+	// value's ValueString() is "" like a genuinely-unset one, so without
+	// this check stringOrEnv below would silently fall through to the
+	// environment variable, or to a misleading "Missing Token"/"Missing
+	// Password" error that doesn't mention the real cause.
 	if config.Endpoint.IsUnknown() {
-		resp.Diagnostics.AddError(
+		resp.Diagnostics.AddAttributeError(
+			path.Root("endpoint"),
 			"Unknown Graylog API Endpoint",
 			"The provider cannot create the Graylog API client as there is an unknown configuration value for the API endpoint.",
+		)
+	}
+	if config.AuthType.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("auth_type"),
+			"Unknown Graylog Auth Type",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for auth_type.",
+		)
+	}
+	if config.Username.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("username"),
+			"Unknown Graylog Username",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for username.",
+		)
+	}
+	if config.Password.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("password"),
+			"Unknown Graylog Password",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for password.",
+		)
+	}
+	if config.Token.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("token"),
+			"Unknown Graylog Token",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for token.",
 		)
 	}
 

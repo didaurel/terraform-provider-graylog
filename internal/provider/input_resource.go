@@ -108,7 +108,7 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 			// triggers Update when a secret changes. Leave both unset
 			// for input types with no secret fields.
 			"secret_configuration": schema.StringAttribute{
-				Description: "Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change.",
+				Description: "Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change. Removing a key here does not clear it in Graylog: an encrypted field omitted from an update is left unchanged server-side (confirmed empirically), so it stays stored, unused, rather than being erased.",
 				CustomType:  jsontypes.NormalizedType{},
 				Optional:    true,
 				WriteOnly:   true,

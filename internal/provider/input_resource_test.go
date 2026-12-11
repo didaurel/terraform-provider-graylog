@@ -145,6 +145,56 @@ resource "graylog_input" "misplaced_secret" {
 `, title, port)
 }
 
+// TestAccInputResourceDuplicateSecretKey proves a key present in both
+// "configuration" and "secret_configuration" only produces a warning, not
+// an error — the plan must still succeed. There's no public API in
+// terraform-plugin-testing to assert on a specific warning's text (and
+// ConfigPlanChecks can't be combined with PlanOnly — it has no apply
+// phase to check at), so PlanOnly with no ExpectError is the available
+// proof: if this warning were ever accidentally turned into an error,
+// this test would start failing.
+func TestAccInputResourceDuplicateSecretKey(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-input-dup-secret")
+	port := 20000 + rand.Intn(10000)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckInputDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config:   testAccProviderConfig() + testAccInputResourceDuplicateSecretKeyConfig(title, port),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func testAccInputResourceDuplicateSecretKeyConfig(title string, port int) string {
+	return fmt.Sprintf(`
+resource "graylog_input" "dup_secret" {
+  title = %q
+  type  = "org.graylog2.inputs.gelf.tcp.GELFTCPInput"
+
+  configuration = jsonencode({
+    bind_address  = "0.0.0.0"
+    port          = %d
+    tls_enable    = true
+    tls_cert_file = "/etc/graylog/cert.pem"
+    tls_key_file  = "/etc/graylog/key.pem"
+  })
+
+  // "port" is not an encrypted field, so this only exercises the
+  // duplicate-key warning, not the misplaced-encrypted-key error.
+  secret_configuration = jsonencode({
+    tls_key_password = "tf-acc-test-secret-password"
+    port              = %d
+  })
+  secret_configuration_version = "1"
+}
+`, title, port, port)
+}
+
 // testAccCheckConfigurationExcludesKey verifies the "configuration"
 // attribute's JSON does not contain key — proving secret fields are
 // excluded from it entirely, not merely tolerated.
