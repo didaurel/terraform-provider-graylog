@@ -130,18 +130,32 @@ func (c *GraylogClient) ListIndexSets(ctx context.Context) ([]IndexSet, error) {
 }
 
 // GetIndexSetByTitle finds an index set by its title. Returns nil (no
-// error) if no index set has that title.
+// error) if no index set has that title, and an error if more than one
+// does — Graylog does not enforce index set titles to be unique, so
+// silently returning the first match would risk wiring a data source
+// consumer to the wrong index set's ID without any indication something's
+// off.
 func (c *GraylogClient) GetIndexSetByTitle(ctx context.Context, title string) (*IndexSet, error) {
 	indexSets, err := c.ListIndexSets(ctx)
 	if err != nil {
 		return nil, err
 	}
+
+	var matches []IndexSet
 	for i := range indexSets {
 		if indexSets[i].Title == title {
-			return &indexSets[i], nil
+			matches = append(matches, indexSets[i])
 		}
 	}
-	return nil, nil
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d index sets match title %q, use id instead", len(matches), title)
+	}
 }
 
 // GetIndexSet retrieves an index set by ID

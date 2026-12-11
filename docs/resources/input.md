@@ -38,7 +38,7 @@ resource "graylog_input" "gelf_http" {
 
 ### Read-Only
 
-- `created_at` (String) Timestamp the input was created at (computed by Graylog)
+- `created_at` (String) Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)
 - `creator_user_id` (String) ID of the user that created the input (computed by Graylog)
 - `id` (String) Server-assigned input ID
 

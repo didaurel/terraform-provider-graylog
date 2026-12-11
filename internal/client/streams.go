@@ -98,18 +98,31 @@ func (c *GraylogClient) ListStreams(ctx context.Context) ([]Stream, error) {
 }
 
 // GetStreamByTitle finds a stream by its title. Returns nil (no error) if
-// no stream has that title.
+// no stream has that title, and an error if more than one does — Graylog
+// does not enforce stream titles to be unique, so silently returning the
+// first match would risk wiring a data source consumer to the wrong
+// stream's ID without any indication something's off.
 func (c *GraylogClient) GetStreamByTitle(ctx context.Context, title string) (*Stream, error) {
 	streams, err := c.ListStreams(ctx)
 	if err != nil {
 		return nil, err
 	}
+
+	var matches []Stream
 	for i := range streams {
 		if streams[i].Title == title {
-			return &streams[i], nil
+			matches = append(matches, streams[i])
 		}
 	}
-	return nil, nil
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d streams match title %q, use id instead", len(matches), title)
+	}
 }
 
 // CreateStream creates a new stream, resumes it (see package doc comment),

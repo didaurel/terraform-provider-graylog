@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -41,12 +42,12 @@ type inputResource struct {
 
 // inputResourceModel maps the Terraform schema to Go types.
 type inputResourceModel struct {
-	ID            types.String `tfsdk:"id"`
-	Title         types.String `tfsdk:"title"`
-	Type          types.String `tfsdk:"type"`
-	Configuration types.String `tfsdk:"configuration"`
-	CreatorUserID types.String `tfsdk:"creator_user_id"`
-	CreatedAt     types.String `tfsdk:"created_at"`
+	ID            types.String         `tfsdk:"id"`
+	Title         types.String         `tfsdk:"title"`
+	Type          types.String         `tfsdk:"type"`
+	Configuration jsontypes.Normalized `tfsdk:"configuration"`
+	CreatorUserID types.String         `tfsdk:"creator_user_id"`
+	CreatedAt     types.String         `tfsdk:"created_at"`
 }
 
 // NewInputResource is the constructor called by the provider
@@ -85,8 +86,14 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			// CustomType: jsontypes.NormalizedType compares JSON by content
+			// (ignoring key order/whitespace) rather than by raw text —
+			// without it, a user writing JSON via heredoc/file() instead
+			// of jsonencode() would see a perpetual diff on every plan
+			// even when nothing meaningfully changed.
 			"configuration": schema.StringAttribute{
 				Description: "Input-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by input type — see Graylog's input documentation for the type you're using.",
+				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 			},
 			// UseStateForUnknown: creator never changes after creation.
@@ -241,16 +248,72 @@ func (r *inputResource) mapInputToState(input *client.Input, model *inputResourc
 	model.CreatorUserID = types.StringValue(input.CreatorUserID)
 	model.CreatedAt = types.StringValue(normalizeTimestamp(input.CreatedAt))
 
-	// Re-encode deterministically (Go's json.Marshal sorts map keys) so
-	// this matches what Terraform's own jsonencode() produces for the same
-	// data, avoiding a perpetual diff between config and state.
-	configJSON, err := json.Marshal(input.Attributes)
+	// Secret fields (is_encrypted: true in /system/inputs/types/{type},
+	// e.g. GELF TCP's tls_key_password) never come back as the plaintext
+	// the user configured — confirmed empirically: Graylog returns
+	// {"encrypted_value": "...", "salt": "..."}, and the salt differs on
+	// every re-encryption even when the underlying secret is unchanged.
+	// Left as-is, this would show a permanent diff (or force a pointless
+	// Update) on every plan. model.Configuration still holds whatever was
+	// already intended for this apply at this point — the plan's value in
+	// Create/Update, the prior state's in Read — so it's the right
+	// fallback for any key Graylog returns in its encrypted shape.
+	attributes := input.Attributes
+	if !model.Configuration.IsNull() && !model.Configuration.IsUnknown() {
+		var currentConfig map[string]interface{}
+		if err := json.Unmarshal([]byte(model.Configuration.ValueString()), &currentConfig); err == nil {
+			attributes = preserveEncryptedConfigValues(input.Attributes, currentConfig)
+		}
+	}
+
+	configJSON, err := json.Marshal(attributes)
 	if err != nil {
 		diags.AddError("Error encoding configuration", err.Error())
 		return diags
 	}
-	model.Configuration = types.StringValue(string(configJSON))
+	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
+}
+
+// isEncryptedFieldValue reports whether v looks like Graylog's
+// encrypted-field representation (see mapInputToState's doc comment).
+//
+// Graylog uses at least two different shapes for the same field depending
+// on which endpoint returns it — confirmed empirically: GET /system/inputs
+// (list) returns {"encrypted_value": "...", "salt": "..."}, but
+// GET /system/inputs/{id} (single — what CreateInput/Read actually use)
+// returns {"is_set": true} instead. Both are treated as the marker.
+func isEncryptedFieldValue(v interface{}) bool {
+	m, ok := v.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	if _, ok := m["encrypted_value"]; ok {
+		return true
+	}
+	_, ok = m["is_set"]
+	return ok
+}
+
+// preserveEncryptedConfigValues replaces any encrypted-field value in
+// apiAttributes with the corresponding value from currentConfig, so secret
+// fields never show a permanent diff between what the user configured and
+// the opaque blob Graylog returns. A key with no corresponding entry in
+// currentConfig (e.g. right after `terraform import`, which has nothing to
+// fall back to) is left as Graylog returned it — a known limitation for
+// secret fields on a freshly imported input.
+func preserveEncryptedConfigValues(apiAttributes, currentConfig map[string]interface{}) map[string]interface{} {
+	result := make(map[string]interface{}, len(apiAttributes))
+	for k, v := range apiAttributes {
+		if isEncryptedFieldValue(v) {
+			if existing, ok := currentConfig[k]; ok {
+				result[k] = existing
+				continue
+			}
+		}
+		result[k] = v
+	}
+	return result
 }
 
 // decodeInputConfiguration parses the "configuration" attribute's JSON

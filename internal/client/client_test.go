@@ -142,3 +142,49 @@ func TestPathEscaping(t *testing.T) {
 		t.Errorf("request path = %q, want %q (name should be escaped)", gotPath, want)
 	}
 }
+
+// TestGetStreamByTitleAmbiguous verifies that two streams sharing a title
+// (Graylog does not enforce stream titles to be unique) produces an error
+// instead of silently returning the first match — a wrong, unannounced ID
+// would risk wiring a data source consumer to the wrong stream entirely.
+func TestGetStreamByTitleAmbiguous(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"streams":[
+			{"id":"stream-1","title":"Firewall","index_set_id":"idx-1"},
+			{"id":"stream-2","title":"Firewall","index_set_id":"idx-1"}
+		],"total":2}`))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	stream, err := c.GetStreamByTitle(context.Background(), "Firewall")
+	if err == nil {
+		t.Fatalf("expected an error for an ambiguous title, got stream: %+v", stream)
+	}
+	if !strings.Contains(err.Error(), "2") || !strings.Contains(err.Error(), "Firewall") {
+		t.Errorf("error %q should mention the match count and the title", err.Error())
+	}
+}
+
+// TestGetIndexSetByTitleAmbiguous mirrors TestGetStreamByTitleAmbiguous
+// for index sets, which have the same non-unique-title property.
+func TestGetIndexSetByTitleAmbiguous(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"index_sets":[
+			{"id":"idx-1","title":"Default","index_prefix":"a"},
+			{"id":"idx-2","title":"Default","index_prefix":"b"}
+		],"total":2}`))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	indexSet, err := c.GetIndexSetByTitle(context.Background(), "Default")
+	if err == nil {
+		t.Fatalf("expected an error for an ambiguous title, got index set: %+v", indexSet)
+	}
+	if !strings.Contains(err.Error(), "2") || !strings.Contains(err.Error(), "Default") {
+		t.Errorf("error %q should mention the match count and the title", err.Error())
+	}
+}

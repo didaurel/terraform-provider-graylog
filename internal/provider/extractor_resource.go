@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -40,17 +41,17 @@ type extractorResource struct {
 
 // extractorResourceModel maps the Terraform schema to Go types.
 type extractorResourceModel struct {
-	ID              types.String `tfsdk:"id"`
-	InputID         types.String `tfsdk:"input_id"`
-	Title           types.String `tfsdk:"title"`
-	Type            types.String `tfsdk:"type"`
-	CursorStrategy  types.String `tfsdk:"cursor_strategy"`
-	SourceField     types.String `tfsdk:"source_field"`
-	TargetField     types.String `tfsdk:"target_field"`
-	ExtractorConfig types.String `tfsdk:"extractor_config"`
-	Converters      types.String `tfsdk:"converters"`
-	ConditionType   types.String `tfsdk:"condition_type"`
-	ConditionValue  types.String `tfsdk:"condition_value"`
+	ID              types.String         `tfsdk:"id"`
+	InputID         types.String         `tfsdk:"input_id"`
+	Title           types.String         `tfsdk:"title"`
+	Type            types.String         `tfsdk:"type"`
+	CursorStrategy  types.String         `tfsdk:"cursor_strategy"`
+	SourceField     types.String         `tfsdk:"source_field"`
+	TargetField     types.String         `tfsdk:"target_field"`
+	ExtractorConfig jsontypes.Normalized `tfsdk:"extractor_config"`
+	Converters      jsontypes.Normalized `tfsdk:"converters"`
+	ConditionType   types.String         `tfsdk:"condition_type"`
+	ConditionValue  types.String         `tfsdk:"condition_value"`
 }
 
 // NewExtractorResource is the constructor called by the provider
@@ -114,8 +115,12 @@ func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaReque
 				Optional:    true,
 				Computed:    true,
 			},
+			// CustomType: jsontypes.NormalizedType compares JSON by content
+			// (ignoring key order/whitespace), not raw text — see
+			// graylog_input's "configuration" for why this matters.
 			"extractor_config": schema.StringAttribute{
 				Description: "Extractor-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by extractor type.",
+				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 			},
 			// Computed because Graylog always returns a value here (an
@@ -126,6 +131,7 @@ func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaReque
 			// writes back the server's actual (non-null) array.
 			"converters": schema.StringAttribute{
 				Description: "Converters to apply to the extracted value, as a JSON array (use jsonencode([...])). Defaults to an empty list if omitted.",
+				CustomType:  jsontypes.NormalizedType{},
 				Optional:    true,
 				Computed:    true,
 			},
@@ -324,14 +330,14 @@ func (r *extractorResource) mapExtractorToState(extractor *client.Extractor, inp
 		diags.AddError("Error encoding extractor_config", err.Error())
 		return diags
 	}
-	model.ExtractorConfig = types.StringValue(string(configJSON))
+	model.ExtractorConfig = jsontypes.NewNormalizedValue(string(configJSON))
 
 	convertersJSON, err := json.Marshal(extractor.Converters)
 	if err != nil {
 		diags.AddError("Error encoding converters", err.Error())
 		return diags
 	}
-	model.Converters = types.StringValue(string(convertersJSON))
+	model.Converters = jsontypes.NewNormalizedValue(string(convertersJSON))
 
 	return diags
 }
