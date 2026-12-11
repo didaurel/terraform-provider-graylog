@@ -152,7 +152,9 @@ resource "graylog_input" "misplaced_secret" {
 // ConfigPlanChecks can't be combined with PlanOnly — it has no apply
 // phase to check at), so PlanOnly with no ExpectError is the available
 // proof: if this warning were ever accidentally turned into an error,
-// this test would start failing.
+// this test would start failing. ExpectNonEmptyPlan is unrelated to that
+// proof — it's just acknowledging this is a fresh resource's create
+// plan, not an idempotency check.
 func TestAccInputResourceDuplicateSecretKey(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-input-dup-secret")
 	port := 20000 + rand.Intn(10000)
@@ -165,6 +167,13 @@ func TestAccInputResourceDuplicateSecretKey(t *testing.T) {
 			{
 				Config:   testAccProviderConfig() + testAccInputResourceDuplicateSecretKeyConfig(title, port),
 				PlanOnly: true,
+				// This is a fresh resource, not a no-op refresh: the plan
+				// is naturally non-empty (one create action). What's
+				// actually being proven here is that a duplicate key only
+				// warns rather than erroring — ExpectNonEmptyPlan just
+				// acknowledges the plan has a change so PlanOnly doesn't
+				// also fail on that.
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})
