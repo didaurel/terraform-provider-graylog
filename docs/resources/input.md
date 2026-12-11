@@ -70,7 +70,7 @@ variable "tls_key_password" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `secret_configuration` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change.
+- `secret_configuration` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change. Removing a key here does not clear it in Graylog: an encrypted field omitted from an update is left unchanged server-side (confirmed empirically), so it stays stored, unused, rather than being erased.
 - `secret_configuration_version` (String) Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.
 
 ### Read-Only
