@@ -167,6 +167,56 @@ func TestGetStreamByTitleAmbiguous(t *testing.T) {
 	}
 }
 
+// TestGetInputTypeEncryptedFieldNames verifies EncryptedFieldNames only
+// picks up fields with is_encrypted: true from a real-shaped response
+// (modeled on GELF TCP's actual /system/inputs/types/{type} output).
+func TestGetInputTypeEncryptedFieldNames(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{
+			"type": "org.graylog2.inputs.gelf.tcp.GELFTCPInput",
+			"requested_configuration": {
+				"bind_address": {"is_encrypted": false},
+				"tls_key_password": {"is_encrypted": true}
+			}
+		}`))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	def, err := c.GetInputType(context.Background(), "org.graylog2.inputs.gelf.tcp.GELFTCPInput")
+	if err != nil {
+		t.Fatalf("GetInputType returned an unexpected error: %v", err)
+	}
+
+	names := def.EncryptedFieldNames()
+	if !names["tls_key_password"] {
+		t.Errorf("expected tls_key_password to be reported as encrypted, got: %+v", names)
+	}
+	if names["bind_address"] {
+		t.Errorf("expected bind_address to NOT be reported as encrypted, got: %+v", names)
+	}
+}
+
+// TestGetInputTypeNotFound verifies a 404 is reported as (nil, nil) —
+// callers treat a missing/unknown input type as "no known encrypted
+// fields" rather than an error.
+func TestGetInputTypeNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	def, err := c.GetInputType(context.Background(), "does.not.Exist")
+	if err != nil {
+		t.Fatalf("expected no error for 404, got: %v", err)
+	}
+	if def != nil {
+		t.Errorf("expected nil definition for 404, got: %+v", def)
+	}
+}
+
 // TestGetIndexSetByTitleAmbiguous mirrors TestGetStreamByTitleAmbiguous
 // for index sets, which have the same non-unique-title property.
 func TestGetIndexSetByTitleAmbiguous(t *testing.T) {

@@ -1,13 +1,17 @@
 // stream_data_source.go - Terraform data source for Graylog streams
 //
-// A data source is read-only. Looked up by title (human-readable), unlike
-// the resource, which is addressed by Graylog's opaque ID.
+// A data source is read-only. Looked up by title OR id — title alone is
+// ambiguous, since Graylog does not enforce stream titles to be unique
+// (see GetStreamByTitle's doc comment); id is the only way to look up a
+// specific stream unambiguously when titles collide.
 //
 // Usage in .tf:
 //
 //	data "graylog_stream" "default" {
 //	  title = "Default Stream"
 //	}
+//
+//	# or: data "graylog_stream" "default" { id = "..." }
 //
 //	# Then use: data.graylog_stream.default.id
 package provider
@@ -16,8 +20,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/datasourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -25,8 +31,9 @@ import (
 
 // Compile-time interface checks
 var (
-	_ datasource.DataSource              = &streamDataSource{}
-	_ datasource.DataSourceWithConfigure = &streamDataSource{}
+	_ datasource.DataSource                     = &streamDataSource{}
+	_ datasource.DataSourceWithConfigure        = &streamDataSource{}
+	_ datasource.DataSourceWithConfigValidators = &streamDataSource{}
 )
 
 // streamDataSource implements the graylog_stream data source
@@ -35,7 +42,9 @@ type streamDataSource struct {
 }
 
 // streamDataSourceModel maps the schema.
-// title is the input (Required), everything else is output (Computed).
+// title and id are both Optional+Computed (ExactlyOneOf, see
+// ConfigValidators): either one on its own is enough to find the stream,
+// and whichever wasn't given is filled in from the result.
 type streamDataSourceModel struct {
 	ID                             types.String `tfsdk:"id"`
 	Title                          types.String `tfsdk:"title"`
@@ -56,18 +65,32 @@ func (d *streamDataSource) Metadata(ctx context.Context, req datasource.Metadata
 	resp.TypeName = req.ProviderTypeName + "_stream"
 }
 
-// Schema defines the attributes.
-// Only title is Required (the lookup key), the rest are Computed.
+// ConfigValidators requires exactly one of title/id — looking up by title
+// alone can be ambiguous (Graylog doesn't enforce uniqueness), so id is
+// the unambiguous alternative rather than just a read-only output.
+func (d *streamDataSource) ConfigValidators(ctx context.Context) []datasource.ConfigValidator {
+	return []datasource.ConfigValidator{
+		datasourcevalidator.ExactlyOneOf(
+			path.MatchRoot("title"),
+			path.MatchRoot("id"),
+		),
+	}
+}
+
+// Schema defines the attributes. title/id are both Optional+Computed (see
+// ConfigValidators for why), the rest are Computed-only outputs.
 func (d *streamDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Fetches information about an existing Graylog stream, looked up by title",
+		Description: "Fetches information about an existing Graylog stream, looked up by title or id",
 		Attributes: map[string]schema.Attribute{
 			"title": schema.StringAttribute{
-				Description: "Title of the stream to look up",
-				Required:    true,
+				Description: "Title of the stream to look up. Ambiguous if more than one stream shares this title (Graylog doesn't enforce uniqueness) — use id instead in that case.",
+				Optional:    true,
+				Computed:    true,
 			},
 			"id": schema.StringAttribute{
-				Description: "Server-assigned stream ID",
+				Description: "Server-assigned stream ID — the unambiguous alternative to title.",
+				Optional:    true,
 				Computed:    true,
 			},
 			"description": schema.StringAttribute{
@@ -115,11 +138,21 @@ func (d *streamDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		return
 	}
 
-	stream, err := d.client.GetStreamByTitle(ctx, config.Title.ValueString())
+	var stream *client.Stream
+	var err error
+	var lookupDescription string
+
+	if !config.ID.IsNull() {
+		lookupDescription = fmt.Sprintf("id %q", config.ID.ValueString())
+		stream, err = d.client.GetStream(ctx, config.ID.ValueString())
+	} else {
+		lookupDescription = fmt.Sprintf("title %q", config.Title.ValueString())
+		stream, err = d.client.GetStreamByTitle(ctx, config.Title.ValueString())
+	}
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading stream",
-			fmt.Sprintf("Could not read stream %q: %s", config.Title.ValueString(), err),
+			fmt.Sprintf("Could not read stream with %s: %s", lookupDescription, err),
 		)
 		return
 	}
@@ -127,12 +160,13 @@ func (d *streamDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	if stream == nil {
 		resp.Diagnostics.AddError(
 			"Stream not found",
-			fmt.Sprintf("Stream %q does not exist in Graylog", config.Title.ValueString()),
+			fmt.Sprintf("No stream with %s exists in Graylog", lookupDescription),
 		)
 		return
 	}
 
 	config.ID = types.StringValue(stream.ID)
+	config.Title = types.StringValue(stream.Title)
 	config.Description = types.StringValue(stream.Description)
 	config.IndexSetID = types.StringValue(stream.IndexSetID)
 	config.MatchingType = types.StringValue(stream.MatchingType)

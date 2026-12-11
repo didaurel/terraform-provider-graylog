@@ -49,6 +49,69 @@ type inputWriteResponse struct {
 	ID string `json:"id"`
 }
 
+// InputTypeField is one configuration field's metadata, as returned by
+// GET /system/inputs/types/{type}. Only IsEncrypted is used by this
+// provider (see GetInputType), but the field names match Graylog's own
+// JSON for clarity if more are needed later.
+type InputTypeField struct {
+	IsEncrypted bool `json:"is_encrypted"`
+}
+
+// InputTypeDefinition describes a Graylog input type's configuration
+// fields — fetched to authoritatively tell which configuration keys are
+// secret (is_encrypted: true), since Graylog's actual API responses for
+// an encrypted value's current state are not a reliable way to tell on
+// their own (see EncryptedFieldNames' doc comment).
+type InputTypeDefinition struct {
+	Type                   string                    `json:"type"`
+	RequestedConfiguration map[string]InputTypeField `json:"requested_configuration"`
+}
+
+// EncryptedFieldNames returns the set of configuration keys that are
+// secret (is_encrypted: true) for this input type — the authoritative
+// source for "is this field a secret", confirmed empirically to matter:
+// Graylog represents an already-set encrypted value differently depending
+// on which endpoint returns it (GET /system/inputs/{id}'s single-object
+// response uses {"is_set": true}, GET /system/inputs' list response uses
+// {"encrypted_value": "...", "salt": "..."} instead), so detecting "is
+// this an encrypted field" from the value's shape alone is fragile.
+func (d *InputTypeDefinition) EncryptedFieldNames() map[string]bool {
+	names := make(map[string]bool, len(d.RequestedConfiguration))
+	for key, field := range d.RequestedConfiguration {
+		if field.IsEncrypted {
+			names[key] = true
+		}
+	}
+	return names
+}
+
+// GetInputType retrieves an input type's configuration field metadata.
+// Returns nil (no error) if the type doesn't exist (e.g. a typo, or a
+// plugin-provided type not installed on this instance) rather than
+// erroring, since callers treat "no metadata" as "no known encrypted
+// fields" rather than a hard failure.
+// Endpoint: GET /system/inputs/types/{type}
+func (c *GraylogClient) GetInputType(ctx context.Context, inputType string) (*InputTypeDefinition, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/inputs/types/"+url.PathEscape(inputType), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var def InputTypeDefinition
+	if err := json.NewDecoder(resp.Body).Decode(&def); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return &def, nil
+}
+
 // GetInput retrieves an input by ID
 // Endpoint: GET /system/inputs/{id}
 func (c *GraylogClient) GetInput(ctx context.Context, id string) (*Input, error) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -49,15 +49,16 @@ func TestAccInputResource(t *testing.T) {
 	})
 }
 
-// TestAccInputResourceWithSecretField proves the fix for Graylog's
-// encrypted-field representation (see mapInputToState/
-// preserveEncryptedConfigValues): without it, a GELF TCP input with
+// TestAccInputResourceWithSecretField proves the secret_configuration
+// split works end-to-end: without it, a GELF TCP input with
 // tls_key_password set would show a non-empty plan on every single
-// refresh, since Graylog never returns the plaintext (and the encrypted
-// blob's salt changes on every re-encryption, confirmed empirically
-// against this exact input type). ExpectEmptyPlan is the actual proof —
-// a resource.TestCheckResourceAttr on "configuration" can't usefully
-// assert "no diff" the way a plan check can.
+// refresh, since Graylog never returns the plaintext (and its encrypted
+// representation isn't even consistent across endpoints — confirmed
+// empirically). ExpectEmptyPlan is the actual proof — a
+// resource.TestCheckResourceAttr on "configuration" can't usefully assert
+// "no diff" the way a plan check can. Also proves configuration itself
+// never contains the secret key, and that bumping
+// secret_configuration_version to rotate the secret applies cleanly.
 func TestAccInputResourceWithSecretField(t *testing.T) {
 	resourceName := "graylog_input.secret_test"
 	title := acctest.RandomWithPrefix("tf-acc-input-secret")
@@ -69,9 +70,25 @@ func TestAccInputResourceWithSecretField(t *testing.T) {
 		CheckDestroy:             testAccCheckInputDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccProviderConfig() + testAccInputResourceWithSecretConfig(title, port),
+				Config: testAccProviderConfig() + testAccInputResourceWithSecretConfig(title, port, "tf-acc-test-secret-password", "1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
+					testAccCheckConfigurationExcludesKey(resourceName, "tls_key_password"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			// Rotating the secret (new value + bumped version) should
+			// apply cleanly and still leave an empty plan afterward.
+			{
+				Config: testAccProviderConfig() + testAccInputResourceWithSecretConfig(title, port, "tf-acc-test-secret-password-2", "2"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
+					testAccCheckConfigurationExcludesKey(resourceName, "tls_key_password"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{
@@ -83,62 +100,43 @@ func TestAccInputResourceWithSecretField(t *testing.T) {
 	})
 }
 
-func testAccInputResourceWithSecretConfig(title string, port int) string {
+// testAccCheckConfigurationExcludesKey verifies the "configuration"
+// attribute's JSON does not contain key — proving secret fields are
+// excluded from it entirely, not merely tolerated.
+func testAccCheckConfigurationExcludesKey(resourceName, key string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource not found: %s", resourceName)
+		}
+		configuration := rs.Primary.Attributes["configuration"]
+		if strings.Contains(configuration, key) {
+			return fmt.Errorf("configuration unexpectedly contains %q: %s", key, configuration)
+		}
+		return nil
+	}
+}
+
+func testAccInputResourceWithSecretConfig(title string, port int, secretPassword, secretVersion string) string {
 	return fmt.Sprintf(`
 resource "graylog_input" "secret_test" {
   title = %q
   type  = "org.graylog2.inputs.gelf.tcp.GELFTCPInput"
 
   configuration = jsonencode({
-    bind_address     = "0.0.0.0"
-    port             = %d
-    tls_enable       = true
-    tls_cert_file    = "/etc/graylog/cert.pem"
-    tls_key_file     = "/etc/graylog/key.pem"
-    tls_key_password = "tf-acc-test-secret-password"
+    bind_address  = "0.0.0.0"
+    port          = %d
+    tls_enable    = true
+    tls_cert_file = "/etc/graylog/cert.pem"
+    tls_key_file  = "/etc/graylog/key.pem"
   })
+
+  secret_configuration = jsonencode({
+    tls_key_password = %q
+  })
+  secret_configuration_version = %q
 }
-`, title, port)
-}
-
-// TestPreserveEncryptedConfigValues is a plain unit test (no API/Terraform
-// involved) for the helper mapInputToState relies on. Covers both of
-// Graylog's encrypted-field shapes (confirmed empirically to differ by
-// endpoint: {"encrypted_value",...} from the list endpoint, {"is_set":true}
-// from the single-object endpoint CreateInput/Read actually use), a
-// non-secret key being left as the API returned it, and a secret key with
-// nothing to fall back to (e.g. right after import) also left as-is.
-func TestPreserveEncryptedConfigValues(t *testing.T) {
-	apiAttributes := map[string]interface{}{
-		"bind_address": "0.0.0.0",
-		"tls_key_password": map[string]interface{}{
-			"is_set": true,
-		},
-		"tls_client_cert_password": map[string]interface{}{
-			"encrypted_value": "other-ciphertext",
-			"salt":            "othersalt",
-		},
-	}
-	currentConfig := map[string]interface{}{
-		"bind_address":     "127.0.0.1", // intentionally different; should be ignored
-		"tls_key_password": "the-real-password",
-		// tls_client_cert_password deliberately absent, simulating import
-	}
-
-	got := preserveEncryptedConfigValues(apiAttributes, currentConfig)
-
-	want := map[string]interface{}{
-		"bind_address":     "0.0.0.0",           // non-secret: API's value wins
-		"tls_key_password": "the-real-password", // secret ("is_set" shape): fall back to current config
-		"tls_client_cert_password": map[string]interface{}{ // secret ("encrypted_value" shape) with no fallback: left as-is
-			"encrypted_value": "other-ciphertext",
-			"salt":            "othersalt",
-		},
-	}
-
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("preserveEncryptedConfigValues() = %#v, want %#v", got, want)
-	}
+`, title, port, secretPassword, secretVersion)
 }
 
 // testAccCheckInputDestroy verifies every graylog_input in the test's

@@ -42,12 +42,14 @@ type inputResource struct {
 
 // inputResourceModel maps the Terraform schema to Go types.
 type inputResourceModel struct {
-	ID            types.String         `tfsdk:"id"`
-	Title         types.String         `tfsdk:"title"`
-	Type          types.String         `tfsdk:"type"`
-	Configuration jsontypes.Normalized `tfsdk:"configuration"`
-	CreatorUserID types.String         `tfsdk:"creator_user_id"`
-	CreatedAt     types.String         `tfsdk:"created_at"`
+	ID                         types.String         `tfsdk:"id"`
+	Title                      types.String         `tfsdk:"title"`
+	Type                       types.String         `tfsdk:"type"`
+	Configuration              jsontypes.Normalized `tfsdk:"configuration"`
+	SecretConfiguration        jsontypes.Normalized `tfsdk:"secret_configuration"`
+	SecretConfigurationVersion types.String         `tfsdk:"secret_configuration_version"`
+	CreatorUserID              types.String         `tfsdk:"creator_user_id"`
+	CreatedAt                  types.String         `tfsdk:"created_at"`
 }
 
 // NewInputResource is the constructor called by the provider
@@ -92,9 +94,26 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 			// of jsonencode() would see a perpetual diff on every plan
 			// even when nothing meaningfully changed.
 			"configuration": schema.StringAttribute{
-				Description: "Input-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by input type — see Graylog's input documentation for the type you're using.",
+				Description: "Input-type-specific configuration, as a JSON object (use jsonencode(...)), excluding any secret/encrypted fields (is_encrypted: true per Graylog's /system/inputs/types/{type}) — put those in secret_configuration instead. Keys vary entirely by input type — see Graylog's input documentation for the type you're using.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
+			},
+			// WriteOnly, same idiom as graylog_user's password_wo: never
+			// persisted in plan or state (requires Terraform/OpenTofu
+			// >= 1.11). A write-only value can't produce a diff by
+			// itself, so secret_configuration_version is what actually
+			// triggers Update when a secret changes. Leave both unset
+			// for input types with no secret fields.
+			"secret_configuration": schema.StringAttribute{
+				Description: "Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change.",
+				CustomType:  jsontypes.NormalizedType{},
+				Optional:    true,
+				WriteOnly:   true,
+				Sensitive:   true,
+			},
+			"secret_configuration_version": schema.StringAttribute{
+				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
+				Optional:    true,
 			},
 			// UseStateForUnknown: creator never changes after creation.
 			"creator_user_id": schema.StringAttribute{
@@ -128,7 +147,8 @@ func (r *inputResource) Configure(ctx context.Context, req resource.ConfigureReq
 	}
 }
 
-// Create decodes the configuration JSON and calls the API to create the input
+// Create decodes the configuration JSON (merged with secret_configuration)
+// and calls the API to create the input.
 func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan inputResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -136,9 +156,23 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
+	// secret_configuration is WriteOnly: the framework nulls it out of
+	// Plan (and State) automatically, so the real value for this apply
+	// must come from Config instead — same reasoning as graylog_user's
+	// password_wo.
+	var config inputResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	configuration, err := decodeInputConfiguration(plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
+		return
+	}
+	if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+		resp.Diagnostics.AddError("Invalid secret_configuration", err.Error())
 		return
 	}
 
@@ -151,7 +185,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	diags := r.mapInputToState(created, &plan)
+	diags := r.mapInputToState(ctx, created, &plan)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -178,7 +212,7 @@ func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 
-	diags := r.mapInputToState(input, &state)
+	diags := r.mapInputToState(ctx, input, &state)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -197,9 +231,20 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
+	// See Create: secret_configuration must come from Config, not Plan.
+	var config inputResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	configuration, err := decodeInputConfiguration(plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
+		return
+	}
+	if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+		resp.Diagnostics.AddError("Invalid secret_configuration", err.Error())
 		return
 	}
 
@@ -212,7 +257,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	diags := r.mapInputToState(updated, &plan)
+	diags := r.mapInputToState(ctx, updated, &plan)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -239,7 +284,11 @@ func (r *inputResource) ImportState(ctx context.Context, req resource.ImportStat
 }
 
 // mapInputToState maps API response fields to the Terraform state model.
-func (r *inputResource) mapInputToState(input *client.Input, model *inputResourceModel) diag.Diagnostics {
+// secret_configuration/secret_configuration_version are intentionally
+// untouched: the framework already handles nulling secret_configuration
+// out of state on its own (WriteOnly), and the version is a normal
+// attribute that round-trips from plan automatically.
+func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input, model *inputResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	model.ID = types.StringValue(input.ID)
@@ -248,25 +297,27 @@ func (r *inputResource) mapInputToState(input *client.Input, model *inputResourc
 	model.CreatorUserID = types.StringValue(input.CreatorUserID)
 	model.CreatedAt = types.StringValue(normalizeTimestamp(input.CreatedAt))
 
-	// Secret fields (is_encrypted: true in /system/inputs/types/{type},
-	// e.g. GELF TCP's tls_key_password) never come back as the plaintext
-	// the user configured — confirmed empirically: Graylog returns
-	// {"encrypted_value": "...", "salt": "..."}, and the salt differs on
-	// every re-encryption even when the underlying secret is unchanged.
-	// Left as-is, this would show a permanent diff (or force a pointless
-	// Update) on every plan. model.Configuration still holds whatever was
-	// already intended for this apply at this point — the plan's value in
-	// Create/Update, the prior state's in Read — so it's the right
-	// fallback for any key Graylog returns in its encrypted shape.
-	attributes := input.Attributes
-	if !model.Configuration.IsNull() && !model.Configuration.IsUnknown() {
-		var currentConfig map[string]interface{}
-		if err := json.Unmarshal([]byte(model.Configuration.ValueString()), &currentConfig); err == nil {
-			attributes = preserveEncryptedConfigValues(input.Attributes, currentConfig)
-		}
+	// configuration only ever holds the non-secret keys: anything
+	// is_encrypted (per the input type's own metadata — the authoritative
+	// source, see EncryptedFieldNames' doc comment) is dropped entirely
+	// here rather than echoed back in any form, since secret_configuration
+	// (WriteOnly) is the only place a secret key's value is ever allowed
+	// to exist in Terraform's world.
+	encryptedKeys, encDiags := r.encryptedFieldNames(ctx, input.Type)
+	diags.Append(encDiags...)
+	if diags.HasError() {
+		return diags
 	}
 
-	configJSON, err := json.Marshal(attributes)
+	public := make(map[string]interface{}, len(input.Attributes))
+	for k, v := range input.Attributes {
+		if encryptedKeys[k] {
+			continue
+		}
+		public[k] = v
+	}
+
+	configJSON, err := json.Marshal(public)
 	if err != nil {
 		diags.AddError("Error encoding configuration", err.Error())
 		return diags
@@ -275,45 +326,46 @@ func (r *inputResource) mapInputToState(input *client.Input, model *inputResourc
 	return diags
 }
 
-// isEncryptedFieldValue reports whether v looks like Graylog's
-// encrypted-field representation (see mapInputToState's doc comment).
-//
-// Graylog uses at least two different shapes for the same field depending
-// on which endpoint returns it — confirmed empirically: GET /system/inputs
-// (list) returns {"encrypted_value": "...", "salt": "..."}, but
-// GET /system/inputs/{id} (single — what CreateInput/Read actually use)
-// returns {"is_set": true} instead. Both are treated as the marker.
-func isEncryptedFieldValue(v interface{}) bool {
-	m, ok := v.(map[string]interface{})
-	if !ok {
-		return false
+// encryptedFieldNames fetches the input type's configuration metadata and
+// returns the set of keys that are secret (is_encrypted: true). A type
+// Graylog doesn't recognize (e.g. a plugin not installed on this
+// instance) is treated as "no known encrypted fields" rather than an
+// error — there's nothing more specific to say or do about it.
+func (r *inputResource) encryptedFieldNames(ctx context.Context, inputType string) (map[string]bool, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	def, err := r.client.GetInputType(ctx, inputType)
+	if err != nil {
+		diags.AddError(
+			"Error reading input type metadata",
+			fmt.Sprintf("Could not determine which configuration keys are encrypted for input type %s: %s", inputType, err),
+		)
+		return nil, diags
 	}
-	if _, ok := m["encrypted_value"]; ok {
-		return true
+	if def == nil {
+		return map[string]bool{}, diags
 	}
-	_, ok = m["is_set"]
-	return ok
+	return def.EncryptedFieldNames(), diags
 }
 
-// preserveEncryptedConfigValues replaces any encrypted-field value in
-// apiAttributes with the corresponding value from currentConfig, so secret
-// fields never show a permanent diff between what the user configured and
-// the opaque blob Graylog returns. A key with no corresponding entry in
-// currentConfig (e.g. right after `terraform import`, which has nothing to
-// fall back to) is left as Graylog returned it — a known limitation for
-// secret fields on a freshly imported input.
-func preserveEncryptedConfigValues(apiAttributes, currentConfig map[string]interface{}) map[string]interface{} {
-	result := make(map[string]interface{}, len(apiAttributes))
-	for k, v := range apiAttributes {
-		if isEncryptedFieldValue(v) {
-			if existing, ok := currentConfig[k]; ok {
-				result[k] = existing
-				continue
-			}
-		}
-		result[k] = v
+// mergeSecretConfiguration decodes secret (if set) and merges its keys
+// into configuration. Graylog's PUT/POST replace the whole configuration
+// object (not a partial patch), so the secret keys must be included in
+// every Create/Update request regardless of whether
+// secret_configuration_version actually changed this time.
+func mergeSecretConfiguration(configuration map[string]interface{}, secret jsontypes.Normalized) error {
+	if secret.IsNull() || secret.ValueString() == "" {
+		return nil
 	}
-	return result
+
+	var secretValues map[string]interface{}
+	if err := json.Unmarshal([]byte(secret.ValueString()), &secretValues); err != nil {
+		return fmt.Errorf("secret_configuration must be a valid JSON object: %w", err)
+	}
+	for k, v := range secretValues {
+		configuration[k] = v
+	}
+	return nil
 }
 
 // decodeInputConfiguration parses the "configuration" attribute's JSON
