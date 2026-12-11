@@ -1,0 +1,250 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+)
+
+func TestAccEventNotificationResource(t *testing.T) {
+	resourceName := "graylog_event_notification.test"
+	title := acctest.RandomWithPrefix("tf-acc-notif")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			// Create + Read
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceConfig(title, "https://example.invalid/webhook"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttr(resourceName, "type", "http-notification-v1"),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+			},
+			// ImportState
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			// Update + Read
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceConfig(title, "https://example.invalid/webhook-updated"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+			},
+		},
+	})
+}
+
+// TestAccEventNotificationResourceWithSecretField proves the
+// secret_config split works end-to-end, same proof structure as
+// graylog_input's TestAccInputResourceWithSecretField: ExpectEmptyPlan
+// after each apply shows there's no perpetual diff from a secret Graylog
+// never echoes back in plain form, config never contains the secret key,
+// and rotating the secret (new value, same version — since this
+// notification type's Update unconditionally resends secret_config,
+// unlike graylog_input) still applies cleanly.
+func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
+	resourceName := "graylog_event_notification.secret_test"
+	title := acctest.RandomWithPrefix("tf-acc-notif-secret")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceWithSecretConfig(title, "tf-acc-test-user:tf-acc-test-pass", "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckNoResourceAttr(resourceName, "secret_config"),
+					testAccCheckConfigExcludesKey(resourceName, "basic_auth"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			// Rotating the secret value without bumping the version:
+			// Update always resends secret_config here, so this must
+			// still apply correctly (the opposite of what graylog_input
+			// would do, where an unchanged version means the secret is
+			// never resent and the old value sticks server-side).
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceWithSecretConfig(title, "tf-acc-test-user:tf-acc-test-pass-2", "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(resourceName, "secret_config"),
+					testAccCheckConfigExcludesKey(resourceName, "basic_auth"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		},
+	})
+}
+
+// TestAccEventNotificationResourceSecretKeyInConfig mirrors
+// TestAccInputResourceSecretKeyInConfiguration: proves ModifyPlan catches
+// a secret key placed in "config" instead of "secret_config" before the
+// notification is ever created.
+func TestAccEventNotificationResourceSecretKeyInConfig(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-notif-misplaced-secret")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccProviderConfig() + testAccEventNotificationResourceSecretKeyInConfigConfig(title),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`"basic_auth" is a secret field`),
+			},
+		},
+	})
+}
+
+// TestAccEventNotificationResourceDuplicateSecretKey mirrors
+// TestAccInputResourceDuplicateSecretKey: a key present in both "config"
+// and "secret_config" only warns, it doesn't error the plan.
+func TestAccEventNotificationResourceDuplicateSecretKey(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-notif-dup-secret")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config:             testAccProviderConfig() + testAccEventNotificationResourceDuplicateSecretKeyConfig(title),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
+}
+
+func testAccCheckConfigExcludesKey(resourceName, key string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource not found: %s", resourceName)
+		}
+		config := rs.Primary.Attributes["config"]
+		if strings.Contains(config, key) {
+			return fmt.Errorf("config unexpectedly contains %q: %s", key, config)
+		}
+		return nil
+	}
+}
+
+func testAccCheckEventNotificationDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_event_notification" {
+			continue
+		}
+		notification, err := testAccClient().GetEventNotification(context.Background(), rs.Primary.Attributes["id"])
+		if err != nil {
+			return fmt.Errorf("error checking event notification %s was destroyed: %w", rs.Primary.Attributes["id"], err)
+		}
+		if notification != nil {
+			return fmt.Errorf("event notification %s still exists in Graylog", rs.Primary.Attributes["id"])
+		}
+	}
+	return nil
+}
+
+func testAccEventNotificationResourceConfig(title, webhookURL string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "test" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url                    = %q
+    api_key_as_header      = false
+    api_key                = ""
+    skip_tls_verification  = false
+  })
+}
+`, title, webhookURL)
+}
+
+func testAccEventNotificationResourceWithSecretConfig(title, basicAuth, version string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "secret_test" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url                   = "https://example.invalid/webhook"
+    api_key_as_header     = false
+    api_key               = ""
+    skip_tls_verification = false
+  })
+
+  secret_config = jsonencode({
+    basic_auth = %q
+  })
+  secret_config_version = %q
+}
+`, title, basicAuth, version)
+}
+
+func testAccEventNotificationResourceSecretKeyInConfigConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "misplaced_secret" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url                   = "https://example.invalid/webhook"
+    api_key_as_header     = false
+    api_key               = ""
+    skip_tls_verification = false
+    basic_auth            = "should-be-in-secret-config-instead"
+  })
+}
+`, title)
+}
+
+func testAccEventNotificationResourceDuplicateSecretKeyConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "dup_secret" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url                   = "https://example.invalid/webhook"
+    api_key_as_header     = false
+    api_key               = "duplicated-not-encrypted-value"
+    skip_tls_verification = false
+  })
+
+  // "api_key" is not a secret field (per NotificationSecretKeys), so this
+  // only exercises the duplicate-key warning, not the misplaced-secret
+  // error.
+  secret_config = jsonencode({
+    basic_auth = "tf-acc-test-user:tf-acc-test-pass"
+    api_key    = "duplicated-not-encrypted-value"
+  })
+  secret_config_version = "1"
+}
+`, title)
+}
