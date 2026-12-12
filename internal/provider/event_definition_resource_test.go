@@ -1,0 +1,170 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+)
+
+func TestAccEventDefinitionResource(t *testing.T) {
+	resourceName := "graylog_event_definition.test"
+	title := acctest.RandomWithPrefix("tf-acc-eventdef")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventDefinitionDestroy,
+		Steps: []resource.TestStep{
+			// Create + Read
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 2, "ENABLED"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttr(resourceName, "type", "aggregation-v1"),
+					resource.TestCheckResourceAttr(resourceName, "state", "ENABLED"),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			// ImportState
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			// Update (priority + state toggle to DISABLED)
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 3, "DISABLED"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "priority", "3"),
+					resource.TestCheckResourceAttr(resourceName, "state", "DISABLED"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		},
+	})
+}
+
+// TestAccEventDefinitionResourceWithNotification proves a
+// graylog_event_notification can be attached by ID, and that config's
+// extra, Graylog-injected default keys (filters, query_parameters,
+// conditions, stream_categories, cron_* — confirmed empirically to be
+// echoed back even though this test never sets them) don't produce a
+// perpetual diff — the entire point of filterConfigToKnownKeys.
+func TestAccEventDefinitionResourceWithNotification(t *testing.T) {
+	eventDefResourceName := "graylog_event_definition.with_notification"
+	title := acctest.RandomWithPrefix("tf-acc-eventdef-notif")
+	notifTitle := acctest.RandomWithPrefix("tf-acc-eventdef-notif-target")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventDefinitionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceWithNotificationConfig(title, notifTitle),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(eventDefResourceName, "title", title),
+					resource.TestCheckResourceAttr(eventDefResourceName, "notifications.#", "1"),
+					resource.TestCheckResourceAttrPair(eventDefResourceName, "notifications.0.notification_id", "graylog_event_notification.target", "id"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		},
+	})
+}
+
+func testAccCheckEventDefinitionDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_event_definition" {
+			continue
+		}
+		def, err := testAccClient().GetEventDefinition(context.Background(), rs.Primary.Attributes["id"])
+		if err != nil {
+			return fmt.Errorf("error checking event definition %s was destroyed: %w", rs.Primary.Attributes["id"], err)
+		}
+		if def != nil {
+			return fmt.Errorf("event definition %s still exists in Graylog", rs.Primary.Attributes["id"])
+		}
+	}
+	return nil
+}
+
+func testAccEventDefinitionResourceConfig(title string, priority int, state string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_definition" "test" {
+  title    = %q
+  priority = %d
+  state    = %q
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query            = ""
+    streams          = []
+    group_by         = []
+    series           = []
+    search_within_ms = 60000
+    execute_every_ms = 60000
+    event_limit      = 100
+  })
+
+  notifications = []
+}
+`, title, priority, state)
+}
+
+func testAccEventDefinitionResourceWithNotificationConfig(title, notifTitle string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "target" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url                   = "https://example.invalid/webhook"
+    api_key_as_header     = false
+    api_key               = ""
+    skip_tls_verification = false
+  })
+}
+
+resource "graylog_event_definition" "with_notification" {
+  title    = %q
+  priority = 2
+  state    = "DISABLED"
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query            = ""
+    streams          = []
+    group_by         = []
+    series           = []
+    search_within_ms = 60000
+    execute_every_ms = 60000
+    event_limit      = 100
+  })
+
+  notifications = [
+    {
+      notification_id = graylog_event_notification.target.id
+    }
+  ]
+}
+`, notifTitle, title)
+}
