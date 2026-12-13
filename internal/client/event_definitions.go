@@ -83,28 +83,50 @@ type createEventDefinitionRequest struct {
 }
 
 // eventDefinitionConfigKeys lists, per processor type, the config keys
-// this provider manages — the ones Graylog actually requires on create.
-// A type NOT in this map is passed through unfiltered (every key the
+// this provider manages — the ones Graylog actually requires on create,
+// plus "conditions" (needed for a real threshold alert — see below). A
+// type NOT in this map is passed through unfiltered (every key the
 // response returns becomes part of state as-is): this registry only
 // exists because aggregation-v1 specifically echoes back several extra
 // keys with harmless defaults even when a request never set them
-// (filters, query_parameters, conditions, stream_categories,
-// use_cron_scheduling, cron_expression, cron_timezone — confirmed
-// empirically, 2026-12-11: a 7-key request came back with 15 keys).
-// Mapping every echoed key verbatim into state would create a permanent
-// diff against a user's intentionally minimal config, and those extra
-// keys' own shapes haven't been verified against this provider yet —
-// same "only claim what's been checked" reasoning as
-// NotificationSecretKeys. A key the registry doesn't recognize for a
-// registered type is rejected at Create/Update time (see
-// event_definition_resource.go) rather than silently dropped on Read,
-// so a value the user explicitly set is never thrown away unannounced.
+// (filters, query_parameters, stream_categories, use_cron_scheduling,
+// cron_expression, cron_timezone — confirmed empirically, 2026-12-11: a
+// 7-key request came back with 15 keys). Mapping every echoed key
+// verbatim into state would create a permanent diff against a user's
+// intentionally minimal config, and those extra keys' own shapes haven't
+// been verified against this provider yet — same "only claim what's
+// been checked" reasoning as NotificationSecretKeys. A key the registry
+// doesn't recognize for a registered type is rejected at Create/Update
+// time (see event_definition_resource.go) rather than silently dropped
+// on Read, so a value the user explicitly set is never thrown away
+// unannounced.
+//
+// "series" and "conditions" are both opaque JSON as far as this
+// provider is concerned — their *sub*-shape isn't modeled in Go, it's
+// whatever JSON the user writes into the "config" attribute's string.
+// Confirmed empirically, 2026-12-12, against this Graylog instance:
+//   - a series entry is {"type": "<fn>", "id": "<ref-name>", "field":
+//     "<field>"} — "field" is omittable (null) for "count", required
+//     for the others. Valid "type" values come from
+//     GET /events/entity_types's "aggregation_functions": avg, card,
+//     count, max, min, stddev, sum, sumofsquares, variance, percentage,
+//     percentile, latest.
+//   - a non-empty "series" MUST be paired with "conditions" or Create
+//     is rejected ("Aggregation with series must also contain
+//     conditions") — an empty "conditions": {} does NOT satisfy this;
+//     it needs a real "expression" tree: {"expression": {"expr": ">",
+//     "left": {"expr": "number-ref", "ref": "<series id>"}, "right":
+//     {"expr": "number", "value": 0}}}. Only ">" with a "number-ref"/
+//     "number" pair has been verified; other operators (<, >=, <=, ==)
+//     and boolean combinators (&&, ||) are presumed symmetric but
+//     unconfirmed.
 var eventDefinitionConfigKeys = map[string]map[string]bool{
 	"aggregation-v1": {
 		"query":            true,
 		"streams":          true,
 		"group_by":         true,
 		"series":           true,
+		"conditions":       true,
 		"search_within_ms": true,
 		"execute_every_ms": true,
 		"event_limit":      true,

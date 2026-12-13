@@ -15,17 +15,17 @@ resource "graylog_event_notification" "webhook" {
 # before assuming another processor type (correlation-v1, sigma-v1, ...)
 # is available or shares this same config shape.
 #
-# This is a minimal, empirically-verified aggregation-v1 config: an
-# empty query/group_by/series matches on every run, which is enough to
-# prove out the resource end-to-end (query, streams, group_by, series,
-# search_within_ms, execute_every_ms, event_limit are the fields Graylog
-# requires). A real threshold alert needs "series" (which metric to
-# compute) and "conditions" (the threshold expression) filled in with a
-# real shape — that hasn't been verified against this provider's own
-# Graylog instance yet, so it's deliberately left out here rather than
-# guessed. Check your Graylog instance's behavior via curl (create one
-# through the Graylog UI, then GET it back) before writing that config
-# by hand.
+# A real threshold alert: fire when more than 100 matching messages
+# occur within the search window. "series" names a metric (valid "type"
+# values come from GET /events/entity_types's "aggregation_functions":
+# avg, card, count, max, min, stddev, sum, sumofsquares, variance,
+# percentage, percentile, latest — "field" is required for all but
+# "count"), and "conditions" is a comparison expression referencing that
+# series by its "id" via "number-ref". Only the ">" operator with a
+# "number-ref"/"number" pair has been verified against this provider's
+# Graylog instance; other operators (<, >=, <=, ==) and boolean
+# combinators (&&, ||) are presumed symmetric but unconfirmed, so check
+# your own instance via curl before relying on them.
 resource "graylog_event_definition" "example" {
   title    = "Example event definition"
   priority = 2 # 1 (low) to 3 (high)
@@ -33,10 +33,29 @@ resource "graylog_event_definition" "example" {
   type     = "aggregation-v1"
 
   config = jsonencode({
-    query            = ""
-    streams          = [] # empty = search across all streams
-    group_by         = []
-    series           = []
+    query    = "level:ERROR"
+    streams  = [] # empty = search across all streams
+    group_by = []
+    series = [
+      {
+        type  = "count"
+        id    = "error-count"
+        field = null
+      }
+    ]
+    conditions = {
+      expression = {
+        expr = ">"
+        left = {
+          expr = "number-ref"
+          ref  = "error-count"
+        }
+        right = {
+          expr  = "number"
+          value = 100
+        }
+      }
+    }
     search_within_ms = 300000 # 5 minutes
     execute_every_ms = 60000  # check every minute
     event_limit      = 100

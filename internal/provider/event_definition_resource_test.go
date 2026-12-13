@@ -61,9 +61,9 @@ func TestAccEventDefinitionResource(t *testing.T) {
 // TestAccEventDefinitionResourceWithNotification proves a
 // graylog_event_notification can be attached by ID, and that config's
 // extra, Graylog-injected default keys (filters, query_parameters,
-// conditions, stream_categories, cron_* — confirmed empirically to be
-// echoed back even though this test never sets them) don't produce a
-// perpetual diff — the entire point of filterConfigToKnownKeys.
+// stream_categories, cron_* — confirmed empirically to be echoed back
+// even though this test never sets them) don't produce a perpetual
+// diff — the entire point of filterConfigToKnownKeys.
 func TestAccEventDefinitionResourceWithNotification(t *testing.T) {
 	eventDefResourceName := "graylog_event_definition.with_notification"
 	title := acctest.RandomWithPrefix("tf-acc-eventdef-notif")
@@ -86,6 +86,42 @@ func TestAccEventDefinitionResourceWithNotification(t *testing.T) {
 						plancheck.ExpectEmptyPlan(),
 					},
 				},
+			},
+		},
+	})
+}
+
+// TestAccEventDefinitionResourceWithThreshold proves a real threshold
+// alert round-trips cleanly: a non-empty "series" (naming a metric via
+// its registered aggregation_functions type) paired with a "conditions"
+// expression referencing that series by id via "number-ref" — both
+// confirmed empirically, 2026-12-12, to be accepted and echoed back
+// verbatim (no server-injected padding on these two keys specifically).
+func TestAccEventDefinitionResourceWithThreshold(t *testing.T) {
+	resourceName := "graylog_event_definition.threshold"
+	title := acctest.RandomWithPrefix("tf-acc-eventdef-threshold")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventDefinitionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceThresholdConfig(title),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
 			},
 		},
 	})
@@ -128,6 +164,48 @@ resource "graylog_event_definition" "test" {
   notifications = []
 }
 `, title, priority, state)
+}
+
+func testAccEventDefinitionResourceThresholdConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_definition" "threshold" {
+  title    = %q
+  priority = 2
+  state    = "DISABLED"
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query    = ""
+    streams  = []
+    group_by = []
+    series = [
+      {
+        type  = "count"
+        id    = "error-count"
+        field = null
+      }
+    ]
+    conditions = {
+      expression = {
+        expr = ">"
+        left = {
+          expr = "number-ref"
+          ref  = "error-count"
+        }
+        right = {
+          expr  = "number"
+          value = 100
+        }
+      }
+    }
+    search_within_ms = 60000
+    execute_every_ms = 60000
+    event_limit      = 100
+  })
+
+  notifications = []
+}
+`, title)
 }
 
 func testAccEventDefinitionResourceWithNotificationConfig(title, notifTitle string) string {
