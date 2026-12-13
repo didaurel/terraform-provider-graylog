@@ -43,28 +43,38 @@
 //
 // Graylog echoes back several "config" keys with harmless defaults for
 // aggregation-v1 even when a request never set them (confirmed
-// empirically, 2026-12-11: a 7-key request came back with 15 keys) — see
-// client.EventDefinitionConfigKeys' doc comment for the registry this
-// resource uses to both validate incoming config (reject an
-// unrecognized key loudly, at apply time, rather than silently drop it
-// later) and filter the response before writing it to state.
+// empirically, 2026-12-11: a 7-key request came back with 15 keys).
+// Mapping every echoed key verbatim into state would create a
+// permanent diff against a user's intentionally minimal config, so
+// Read/Create/Update filter the response down to referenceConfigKeys
+// (below) before writing "config" to state — but deliberately NOT
+// down to a fixed, restrictive allowlist: see referenceConfigKeys and
+// client.EventDefinitionConfigKeys' doc comment for why (short
+// version: an earlier version of this file used a static registry as
+// both an allowlist AND a validator, which worked but was needlessly
+// restrictive — a user legitimately could not set a real
+// aggregation-v1 field this provider's own tests never happened to
+// exercise, and a key with a non-null default, like
+// use_cron_scheduling, needed its own separate default-tracking map
+// just to avoid a false diff for the common case, yet still produced
+// one for a user who wrote its default value explicitly). Graylog
+// itself already rejects a genuinely unknown config key with a loud
+// 400 (confirmed empirically for aggregation-v1 too, 2026-12-13), so
+// this provider doesn't need to validate that independently.
 //
-// An earlier version of this resource tried to filter the response using
-// the keys already present in the model (plan on Create/Update, prior
-// state on Read) instead of a fixed per-type registry. That broke on
-// `terraform import`: ImportStatePassthroughID only sets "id" before
-// Read runs, so there is no prior config to use as a reference at all —
-// decoding an empty string as JSON errored ("unexpected end of JSON
-// input"). A static registry has no such dependency and behaves
-// identically across Create/Update/Read/Import.
+// An earlier version of this resource also tried the model-based
+// approach without a fallback at all. That broke on `terraform
+// import`: ImportStatePassthroughID only sets "id" before Read runs,
+// so there is no prior config to use as a reference — decoding an
+// empty string as JSON errored ("unexpected end of JSON input").
+// referenceConfigKeys' fallback to client.EventDefinitionConfigKeys
+// when there's no model to read is what fixes that.
 package provider
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -72,7 +82,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -142,9 +155,10 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 				Required:    true,
 			},
 			"description": schema.StringAttribute{
-				Description: "Description of the event definition",
+				Description: "Description of the event definition. Defaults to \"\".",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 			},
 			"type": schema.StringAttribute{
 				Description: "Processor type (e.g. 'aggregation-v1'). See GET /events/entity_types on your Graylog instance for the full, version-specific list — verify before assuming a type from Graylog's documentation actually exists on your version (filter-v1 was removed in favor of aggregation-v1, for example). Graylog nests this inside the config object on the wire; it's a separate attribute here for the same ergonomic reasons as graylog_event_notification's type.",
@@ -154,7 +168,7 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 				},
 			},
 			"config": schema.StringAttribute{
-				Description: "Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type. Only aggregation-v1 has been verified against a real Graylog instance as of this writing — see internal/client/event_definitions.go.",
+				Description: "Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type; check GET /events/entity_types on your Graylog instance. Only aggregation-v1 is verified against a real instance as of this writing: query, streams, group_by, series, conditions, search_within_ms, execute_every_ms, event_limit, use_cron_scheduling, cron_expression, cron_timezone (filters/query_parameters/stream_categories also exist on this type but their sub-shape isn't verified here).",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 			},
@@ -166,11 +180,13 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 				Description: "Whether this event definition represents an alert (vs. a plain, non-alerting event). Defaults to true, the typical case for a definition that fires notifications.",
 				Optional:    true,
 				Computed:    true,
+				Default:     booldefault.StaticBool(true),
 			},
 			"state": schema.StringAttribute{
 				Description: "Whether the definition is scheduled to actually run: 'ENABLED' or 'DISABLED'. Defaults to 'ENABLED'. Confirmed empirically that Graylog controls this via a query parameter on create/update, not a body field — this provider handles that translation.",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString("ENABLED"),
 				Validators: []validator.String{
 					stringvalidator.OneOf("ENABLED", "DISABLED"),
 				},
@@ -179,11 +195,13 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 				Description: "Minimum time (ms) between two notifications for the same event key. Defaults to 0 (no grace period).",
 				Optional:    true,
 				Computed:    true,
+				Default:     int64default.StaticInt64(0),
 			},
 			"notification_backlog_size": schema.Int64Attribute{
 				Description: "Number of messages to include as context in a firing notification. Defaults to 0.",
 				Optional:    true,
 				Computed:    true,
+				Default:     int64default.StaticInt64(0),
 			},
 			"notifications": schema.ListNestedAttribute{
 				Description: "Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use an empty list for none — this attribute is Required (not Optional+Computed) because Terraform's Unknown plan value for an unset Optional+Computed list attribute can't be represented in this provider's plain-Go-slice model type; see this file's top comment.",
@@ -224,7 +242,7 @@ func (r *eventDefinitionResource) Create(ctx context.Context, req resource.Creat
 		return
 	}
 
-	configMap, err := decodeAndValidateEventDefinitionConfig(plan.Config.ValueString(), plan.Type.ValueString())
+	configMap, err := decodeEventDefinitionConfig(plan.Config.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid config", err.Error())
 		return
@@ -241,7 +259,7 @@ func (r *eventDefinitionResource) Create(ctx context.Context, req resource.Creat
 		Title:       plan.Title.ValueString(),
 		Description: descriptionValue(plan.Description),
 		Priority:    plan.Priority.ValueInt64(),
-		Alert:       boolValue(plan.Alert, true),
+		Alert:       plan.Alert.ValueBool(),
 		KeySpec:     []string{},
 		NotificationSettings: client.EventDefinitionNotificationSettings{
 			GracePeriodMs: plan.NotificationGracePeriodMs.ValueInt64(),
@@ -307,7 +325,7 @@ func (r *eventDefinitionResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
-	configMap, err := decodeAndValidateEventDefinitionConfig(plan.Config.ValueString(), plan.Type.ValueString())
+	configMap, err := decodeEventDefinitionConfig(plan.Config.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid config", err.Error())
 		return
@@ -324,7 +342,7 @@ func (r *eventDefinitionResource) Update(ctx context.Context, req resource.Updat
 		Title:       plan.Title.ValueString(),
 		Description: descriptionValue(plan.Description),
 		Priority:    plan.Priority.ValueInt64(),
-		Alert:       boolValue(plan.Alert, true),
+		Alert:       plan.Alert.ValueBool(),
 		KeySpec:     []string{},
 		NotificationSettings: client.EventDefinitionNotificationSettings{
 			GracePeriodMs: plan.NotificationGracePeriodMs.ValueInt64(),
@@ -372,18 +390,26 @@ func (r *eventDefinitionResource) ImportState(ctx context.Context, req resource.
 // scheduleFromState translates the "state" attribute into the
 // "schedule" query param CreateEventDefinition/UpdateEventDefinition
 // expect — confirmed empirically that Graylog controls ENABLED/DISABLED
-// this way, not via a body field. A null/unset state defaults to true
-// (ENABLED), matching the schema's documented default.
+// this way, not via a body field. "state" always has a known value by
+// the time this runs (Default: stringdefault.StaticString("ENABLED")),
+// so there's no null case to handle here.
 func scheduleFromState(state types.String) bool {
 	return state.ValueString() != "DISABLED"
 }
 
 // mapEventDefinitionToState maps API response fields to the Terraform
-// state model, filtering "config" down to client.EventDefinitionConfigKeys'
-// registry for the response's own type — see that function's doc
-// comment, and this file's top comment, for why.
+// state model, filtering "config" down to referenceConfigKeys (see
+// that function's doc comment, and this file's top comment, for why).
+// model.Config is read BEFORE being overwritten below, as the
+// reference for that filtering: on Create/Update, model is the plan
+// (so the reference is whatever the user just applied); on a plain
+// Read, model is the prior state (so the reference is whatever was
+// already there); on the first Read after `terraform import`, it's
+// null (ImportStatePassthroughID only ever sets "id"), which is
+// exactly the case referenceConfigKeys' own fallback exists for.
 func mapEventDefinitionToState(definition *client.EventDefinition, model *eventDefinitionResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+	reference := model.Config
 
 	model.ID = types.StringValue(definition.ID)
 	model.Title = types.StringValue(definition.Title)
@@ -404,7 +430,7 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	processorType, _ := definition.Config["type"].(string)
 	model.Type = types.StringValue(processorType)
 
-	filtered := filterConfigToKnownKeys(definition.Config, processorType)
+	filtered := filterConfigToReferenceKeys(definition.Config, reference, processorType)
 	configJSON, err := json.Marshal(filtered)
 	if err != nil {
 		diags.AddError("Error encoding config", err.Error())
@@ -414,33 +440,49 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	return diags
 }
 
-// filterConfigToKnownKeys returns a copy of full containing only the
-// keys client.EventDefinitionConfigKeys manages for processorType, or
-// full unchanged if that type isn't registered at all. A key present
-// but JSON-null (confirmed empirically, 2026-12-12: Graylog returns
-// "conditions": null whenever "series" is empty, even though the
-// request never mentioned "conditions" at all) is also dropped, and so
-// is a key whose value equals its registered non-null default (see
-// client.EventDefinitionConfigKeyDefault's doc comment —
-// "use_cron_scheduling" defaults to false, not null) — otherwise a
-// config that never set that key would gain a server-injected default
-// value that doesn't match the user's own config, the same
-// permanent-diff problem this filter exists to avoid.
-func filterConfigToKnownKeys(full map[string]interface{}, processorType string) map[string]interface{} {
-	knownKeys, ok := client.EventDefinitionConfigKeys(processorType)
+// referenceConfigKeys returns the set of config keys to keep when
+// filtering an API response into state, and whether any restriction
+// applies at all. It prefers the caller's own reference — whatever is
+// actually in "model" (the just-applied plan on Create/Update, or the
+// prior state on a plain Read) — over the static fallback registry:
+// see client.EventDefinitionConfigKeys' doc comment for why that's
+// deliberate (almost every real config key becomes usable this way,
+// not just the ones this provider's own tests happen to exercise).
+// The static registry only kicks in when there is no model to read at
+// all — `terraform import`'s first Read, before any state exists.
+func referenceConfigKeys(model jsontypes.Normalized, processorType string) (map[string]bool, bool) {
+	if !model.IsNull() && !model.IsUnknown() && model.ValueString() != "" {
+		var decoded map[string]interface{}
+		if err := json.Unmarshal([]byte(model.ValueString()), &decoded); err == nil {
+			keys := make(map[string]bool, len(decoded))
+			for k := range decoded {
+				keys[k] = true
+			}
+			return keys, true
+		}
+	}
+	return client.EventDefinitionConfigKeys(processorType)
+}
+
+// filterConfigToReferenceKeys returns a copy of full containing only
+// the keys referenceConfigKeys selects for reference/processorType, or
+// full unchanged if nothing restricts this processorType at all (an
+// unregistered type with no reference to read either). A key present
+// but JSON-null is also dropped — a reference key with a null response
+// value is Graylog's own padding default (e.g. "conditions" when
+// "series" is empty), never something the user's own config could
+// have produced, since the reference itself came from decoding that
+// same config/state JSON.
+func filterConfigToReferenceKeys(full map[string]interface{}, reference jsontypes.Normalized, processorType string) map[string]interface{} {
+	refKeys, ok := referenceConfigKeys(reference, processorType)
 	if !ok {
 		return full
 	}
-	filtered := make(map[string]interface{}, len(knownKeys))
-	for k := range knownKeys {
-		v, ok := full[k]
-		if !ok || v == nil {
-			continue
+	filtered := make(map[string]interface{}, len(refKeys))
+	for k := range refKeys {
+		if v, ok := full[k]; ok && v != nil {
+			filtered[k] = v
 		}
-		if def, hasDefault := client.EventDefinitionConfigKeyDefault(processorType, k); hasDefault && v == def {
-			continue
-		}
-		filtered[k] = v
 	}
 	return filtered
 }
@@ -483,61 +525,12 @@ func notificationHandlersToModel(handlers []client.EventDefinitionNotificationHa
 	return models, diags
 }
 
-// boolValue returns b's value, or def if b is null/unknown.
-func boolValue(b types.Bool, def bool) bool {
-	if b.IsNull() || b.IsUnknown() {
-		return def
-	}
-	return b.ValueBool()
-}
-
 // decodeEventDefinitionConfig parses a "config"/"notification_parameters"
 // JSON string attribute into the map the Graylog API expects.
 func decodeEventDefinitionConfig(raw string) (map[string]interface{}, error) {
 	var decoded map[string]interface{}
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 		return nil, fmt.Errorf("value must be a valid JSON object: %w", err)
-	}
-	return decoded, nil
-}
-
-// decodeAndValidateEventDefinitionConfig is decodeEventDefinitionConfig
-// plus a check against client.EventDefinitionConfigKeys' registry for a
-// registered processor type: rejecting an unsupported key here, loudly,
-// at Create/Update time, is what lets filterConfigToKnownKeys silently
-// drop anything not in that registry when mapping a response back to
-// state — a value the user explicitly set is never thrown away
-// unannounced (see this file's top comment). An unregistered type isn't
-// validated at all, same "don't restrict what hasn't been verified"
-// reasoning as the registry itself.
-func decodeAndValidateEventDefinitionConfig(raw, processorType string) (map[string]interface{}, error) {
-	decoded, err := decodeEventDefinitionConfig(raw)
-	if err != nil {
-		return nil, err
-	}
-
-	knownKeys, ok := client.EventDefinitionConfigKeys(processorType)
-	if !ok {
-		return decoded, nil
-	}
-
-	var unsupported []string
-	for k := range decoded {
-		if !knownKeys[k] {
-			unsupported = append(unsupported, k)
-		}
-	}
-	if len(unsupported) > 0 {
-		sort.Strings(unsupported)
-		supported := make([]string, 0, len(knownKeys))
-		for k := range knownKeys {
-			supported = append(supported, k)
-		}
-		sort.Strings(supported)
-		return nil, fmt.Errorf(
-			"config key(s) %s are not supported by this provider for processor type %s (supported: %s)",
-			strings.Join(unsupported, ", "), processorType, strings.Join(supported, ", "),
-		)
 	}
 	return decoded, nil
 }

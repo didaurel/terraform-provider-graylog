@@ -120,7 +120,7 @@ resource "graylog_event_definition" "cron_example" {
 
 ### Required
 
-- `config` (String) Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type. Only aggregation-v1 has been verified against a real Graylog instance as of this writing — see internal/client/event_definitions.go.
+- `config` (String) Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type; check GET /events/entity_types on your Graylog instance. Only aggregation-v1 is verified against a real instance as of this writing: query, streams, group_by, series, conditions, search_within_ms, execute_every_ms, event_limit, use_cron_scheduling, cron_expression, cron_timezone (filters/query_parameters/stream_categories also exist on this type but their sub-shape isn't verified here).
 - `notifications` (Attributes List) Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use an empty list for none — this attribute is Required (not Optional+Computed) because Terraform's Unknown plan value for an unset Optional+Computed list attribute can't be represented in this provider's plain-Go-slice model type; see this file's top comment. (see [below for nested schema](#nestedatt--notifications))
 - `priority` (Number) Event priority. Observed valid values in practice: 1 (low) to 3 (high), matching Graylog's UI — not independently range-validated here.
 - `title` (String) Title of the event definition
@@ -129,7 +129,7 @@ resource "graylog_event_definition" "cron_example" {
 ### Optional
 
 - `alert` (Boolean) Whether this event definition represents an alert (vs. a plain, non-alerting event). Defaults to true, the typical case for a definition that fires notifications.
-- `description` (String) Description of the event definition
+- `description` (String) Description of the event definition. Defaults to "".
 - `notification_backlog_size` (Number) Number of messages to include as context in a firing notification. Defaults to 0.
 - `notification_grace_period_ms` (Number) Minimum time (ms) between two notifications for the same event key. Defaults to 0 (no grace period).
 - `state` (String) Whether the definition is scheduled to actually run: 'ENABLED' or 'DISABLED'. Defaults to 'ENABLED'. Confirmed empirically that Graylog controls this via a query parameter on create/update, not a body field — this provider handles that translation.

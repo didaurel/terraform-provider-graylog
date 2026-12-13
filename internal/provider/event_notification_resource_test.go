@@ -144,10 +144,10 @@ func TestAccEventNotificationResourceDuplicateSecretKey(t *testing.T) {
 // notification type (email-notification-v1) round-trips cleanly:
 // Graylog pads a minimal request's response back with ~25 extra
 // server-default keys (confirmed empirically, 2026-12-13 — see
-// NotificationConfigKeys' doc comment), and filterNotificationConfigToKnownKeys
-// must filter all of them out or this would produce a permanent diff,
-// the same class of bug fixed for graylog_event_definition's
-// aggregation-v1 padding.
+// client.NotificationConfigKeys' doc comment), and
+// filterNotificationConfigToReferenceKeys must filter all of them out
+// or this would produce a permanent diff, the same class of bug fixed
+// for graylog_event_definition's aggregation-v1 padding.
 func TestAccEventNotificationResourceEmailType(t *testing.T) {
 	resourceName := "graylog_event_notification.email_test"
 	title := acctest.RandomWithPrefix("tf-acc-notif-email")
@@ -170,10 +170,20 @@ func TestAccEventNotificationResourceEmailType(t *testing.T) {
 					},
 				},
 			},
+			// "config" is excluded from the comparison: an import's
+			// first Read has no model to reference (see
+			// notificationReferenceKeys' doc comment), so it falls
+			// back to client.NotificationConfigKeys' full key list
+			// (~29 fields for email-notification-v1) rather than this
+			// resource's own single-field config — producing extra
+			// keys that don't match the pre-import state, even though
+			// both are functionally equivalent and the next real
+			// apply reconciles them to the user's actual config.
 			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"config"},
 			},
 		},
 	})

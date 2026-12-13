@@ -49,7 +49,7 @@ resource "graylog_stream" "audit_logs" {
 
 ### Optional
 
-- `description` (String) Description of the stream
+- `description` (String) Description of the stream. Defaults to "".
 
 ### Read-Only
 

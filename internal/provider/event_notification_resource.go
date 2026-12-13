@@ -20,17 +20,22 @@
 // A second, separate registry (NotificationConfigKeys) exists for a
 // different problem: some notification types' responses pad a minimal
 // request back with extra keys at server-side defaults (confirmed for
-// email-notification-v1 — see that registry's doc comment), which would
-// otherwise create a permanent diff. Only types known to do this need
-// an entry; see filterNotificationConfigToKnownKeys and
-// decodeAndValidateNotificationConfig below.
+// email-notification-v1 — see that registry's doc comment), which
+// would otherwise create a permanent diff. filterNotificationConfigToReferenceKeys
+// filters the response against whatever the caller's own config/state
+// already has, falling back to that registry only when there's
+// nothing to reference at all (an import's first Read) — see that
+// function's doc comment and client.NotificationConfigKeys' for why
+// it's a fallback, not a restrictive allowlist: Graylog itself already
+// rejects a genuinely unknown config key (confirmed empirically for
+// both http-notification-v1 and email-notification-v1), so this
+// provider doesn't validate that independently.
 package provider
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
@@ -39,6 +44,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -100,9 +106,10 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 			// string if none was set) — same reasoning/pattern as
 			// graylog_role's description.
 			"description": schema.StringAttribute{
-				Description: "Description of the notification",
+				Description: "Description of the notification. Defaults to \"\".",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 			},
 			"type": schema.StringAttribute{
 				Description: "Notification type (e.g. 'http-notification-v1'). Unlike graylog_input, Graylog nests this inside the config object on the wire; it's a separate attribute here for the same ergonomic reasons as graylog_input's type.",
@@ -120,7 +127,7 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 				},
 			},
 			"config": schema.StringAttribute{
-				Description: "Notification-type-specific configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above) and any secret/encrypted fields — put those in secret_config instead. Keys vary entirely by notification type. As of this writing only http-notification-v1's secret fields (basic_auth, api_secret) are known to this provider — see NotificationSecretKeys in internal/client/notifications.go.",
+				Description: "Notification-type-specific configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above) and any secret/encrypted fields — put those in secret_config instead. Keys vary entirely by notification type; check Graylog's own event notification documentation for the type you're using. As of this writing this provider knows the secret fields of two types: http-notification-v1 (basic_auth, api_secret) and email-notification-v1 (none — it has no secret fields at all). Any other type works too, just without ModifyPlan's misplaced-secret-field protection until its secret fields (if any) are added.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 			},
@@ -187,7 +194,7 @@ func (r *eventNotificationResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 
-	notifConfig, err := decodeAndValidateNotificationConfig(plan.Config.ValueString(), plan.Type.ValueString())
+	notifConfig, err := decodeNotificationConfig(plan.Config.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid config", err.Error())
 		return
@@ -264,7 +271,7 @@ func (r *eventNotificationResource) Update(ctx context.Context, req resource.Upd
 		return
 	}
 
-	notifConfig, err := decodeAndValidateNotificationConfig(plan.Config.ValueString(), plan.Type.ValueString())
+	notifConfig, err := decodeNotificationConfig(plan.Config.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid config", err.Error())
 		return
@@ -387,9 +394,14 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 
 // mapNotificationToState maps API response fields to the Terraform state
 // model. secret_config/secret_config_version are intentionally untouched
-// — same reasoning as graylog_input's mapInputToState.
+// — same reasoning as graylog_input's mapInputToState. model.Config is
+// read BEFORE being overwritten below, as the reference
+// filterNotificationConfigToReferenceKeys filters the response
+// against — see that function's doc comment, and this file's top
+// comment, for why.
 func mapNotificationToState(notification *client.EventNotification, model *eventNotificationResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+	reference := model.Config
 
 	model.ID = types.StringValue(notification.ID)
 	model.Title = types.StringValue(notification.Title)
@@ -406,7 +418,7 @@ func mapNotificationToState(notification *client.EventNotification, model *event
 		}
 		public[k] = v
 	}
-	public = filterNotificationConfigToKnownKeys(public, notifType)
+	public = filterNotificationConfigToReferenceKeys(public, reference, notifType)
 
 	configJSON, err := json.Marshal(public)
 	if err != nil {
@@ -447,58 +459,41 @@ func decodeNotificationConfig(raw string) (map[string]interface{}, error) {
 	return decoded, nil
 }
 
-// decodeAndValidateNotificationConfig is decodeNotificationConfig plus a
-// check against client.NotificationConfigKeys' registry for a
-// registered notification type — same reasoning and same contract as
-// event_definition_resource.go's decodeAndValidateEventDefinitionConfig:
-// rejecting an unsupported key here, loudly, at Create/Update time is
-// what lets filterNotificationConfigToKnownKeys silently drop anything
-// not in that registry when mapping a response back to state. An
-// unregistered type isn't validated at all.
-func decodeAndValidateNotificationConfig(raw, notificationType string) (map[string]interface{}, error) {
-	decoded, err := decodeNotificationConfig(raw)
-	if err != nil {
-		return nil, err
-	}
-
-	knownKeys, ok := client.NotificationConfigKeys(notificationType)
-	if !ok {
-		return decoded, nil
-	}
-
-	var unsupported []string
-	for k := range decoded {
-		if !knownKeys[k] {
-			unsupported = append(unsupported, k)
+// notificationReferenceKeys returns the set of config keys to keep
+// when filtering an API response into state, and whether any
+// restriction applies at all — same contract and same reasoning as
+// event_definition_resource.go's referenceConfigKeys: prefer the
+// caller's own reference (plan on Create/Update, prior state on a
+// plain Read) over the static client.NotificationConfigKeys fallback,
+// which only matters when there's no model to read from at all (an
+// import's first Read).
+func notificationReferenceKeys(model jsontypes.Normalized, notificationType string) (map[string]bool, bool) {
+	if !model.IsNull() && !model.IsUnknown() && model.ValueString() != "" {
+		var decoded map[string]interface{}
+		if err := json.Unmarshal([]byte(model.ValueString()), &decoded); err == nil {
+			keys := make(map[string]bool, len(decoded))
+			for k := range decoded {
+				keys[k] = true
+			}
+			return keys, true
 		}
 	}
-	if len(unsupported) > 0 {
-		sort.Strings(unsupported)
-		supported := make([]string, 0, len(knownKeys))
-		for k := range knownKeys {
-			supported = append(supported, k)
-		}
-		sort.Strings(supported)
-		return nil, fmt.Errorf(
-			"config key(s) %v are not supported for notification type %s; supported keys are %v",
-			unsupported, notificationType, supported,
-		)
-	}
-	return decoded, nil
+	return client.NotificationConfigKeys(notificationType)
 }
 
-// filterNotificationConfigToKnownKeys returns a copy of full containing
-// only the keys client.NotificationConfigKeys manages for
-// notificationType, or full unchanged if that type isn't registered at
-// all. A key present but JSON-null is also dropped — same reasoning as
-// event_definition_resource.go's filterConfigToKnownKeys.
-func filterNotificationConfigToKnownKeys(full map[string]interface{}, notificationType string) map[string]interface{} {
-	knownKeys, ok := client.NotificationConfigKeys(notificationType)
+// filterNotificationConfigToReferenceKeys returns a copy of full
+// containing only the keys notificationReferenceKeys selects for
+// reference/notificationType, or full unchanged if nothing restricts
+// this notificationType at all. A key present but JSON-null is also
+// dropped — same reasoning as event_definition_resource.go's
+// filterConfigToReferenceKeys.
+func filterNotificationConfigToReferenceKeys(full map[string]interface{}, reference jsontypes.Normalized, notificationType string) map[string]interface{} {
+	refKeys, ok := notificationReferenceKeys(reference, notificationType)
 	if !ok {
 		return full
 	}
-	filtered := make(map[string]interface{}, len(knownKeys))
-	for k := range knownKeys {
+	filtered := make(map[string]interface{}, len(refKeys))
+	for k := range refKeys {
 		if v, ok := full[k]; ok && v != nil {
 			filtered[k] = v
 		}

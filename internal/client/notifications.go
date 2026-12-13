@@ -68,35 +68,63 @@ var notificationSecretKeys = map[string]map[string]bool{
 	"email-notification-v1": {},
 }
 
-// notificationConfigKeys lists, per notification type, the config keys
-// this provider manages — same "only claim what's been checked"
-// reasoning and same mechanism as event_definitions.go's
-// eventDefinitionConfigKeys, needed for exactly the same reason:
-// confirmed empirically, 2026-12-13, that email-notification-v1's
-// response pads a minimal request back with ~25 extra keys at their
-// Java-side defaults (sender, reply_to, subject, body_template,
-// html_body_template, user_recipients, time_zone,
-// lookup_recipient_emails, recipients_lut_name/key,
-// lookup_sender_email, sender_lut_name/key, lookup_reply_to_email,
-// reply_to_lut_name/key, single_email, cc_users, cc_emails,
-// lookup_cc_emails, cc_emails_lut_name/key, bcc_users, bcc_emails,
-// lookup_bcc_emails, bcc_emails_lut_name/key,
-// include_event_procedure — several of them null). Mapping all of that
-// into state verbatim would create a permanent diff against a user's
-// intentionally minimal config, exactly like aggregation-v1's padding
-// did for graylog_event_definition. A type NOT in this map is passed
-// through unfiltered. http-notification-v1 doesn't need an entry: its
-// full field set is small enough that every test config here already
-// sets all of it, so there's no padding to filter.
+// notificationConfigKeys lists, per notification type, Graylog's
+// COMPLETE set of config keys — same mechanism, and same reasoning for
+// why it's a fallback rather than a restrictive allowlist, as
+// event_definitions.go's eventDefinitionConfigKeys (read that doc
+// comment first). email-notification-v1's full list below was
+// discovered the same way as aggregation-v1's: a deliberately bogus
+// config key, read off the resulting "Unable to map property X. Known
+// properties include: ..." 400 error, confirmed empirically,
+// 2026-12-13. http-notification-v1's list is simply its whole known
+// field set (url/api_key_as_header/api_key/skip_tls_verification —
+// basic_auth/api_secret are secrets, stripped before this fallback
+// ever runs, see mapNotificationToState) — registered mainly so
+// `terraform import` behaves the same way for it as for any other
+// type, even though no padding has actually been observed for it.
 var notificationConfigKeys = map[string]map[string]bool{
+	"http-notification-v1": {
+		"url":                   true,
+		"api_key_as_header":     true,
+		"api_key":               true,
+		"skip_tls_verification": true,
+	},
 	"email-notification-v1": {
-		"email_recipients": true,
+		"email_recipients":        true,
+		"user_recipients":         true,
+		"subject":                 true,
+		"sender":                  true,
+		"reply_to":                true,
+		"body_template":           true,
+		"html_body_template":      true,
+		"time_zone":               true,
+		"single_email":            true,
+		"cc_users":                true,
+		"cc_emails":               true,
+		"bcc_users":               true,
+		"bcc_emails":              true,
+		"include_event_procedure": true,
+		"lookup_recipient_emails": true,
+		"recipients_lut_name":     true,
+		"recipients_lut_key":      true,
+		"lookup_sender_email":     true,
+		"sender_lut_name":         true,
+		"sender_lut_key":          true,
+		"lookup_reply_to_email":   true,
+		"reply_to_lut_name":       true,
+		"reply_to_lut_key":        true,
+		"lookup_cc_emails":        true,
+		"cc_emails_lut_name":      true,
+		"cc_emails_lut_key":       true,
+		"lookup_bcc_emails":       true,
+		"bcc_emails_lut_name":     true,
+		"bcc_emails_lut_key":      true,
 	},
 }
 
-// NotificationConfigKeys returns the set of config keys this provider
-// manages for a notification type, and whether that type is registered
-// at all — same contract as EventDefinitionConfigKeys.
+// NotificationConfigKeys returns the fallback set of config keys for a
+// notification type (see notificationConfigKeys' doc comment), and
+// whether that type is registered at all.
 func NotificationConfigKeys(notificationType string) (map[string]bool, bool) {
 	keys, ok := notificationConfigKeys[notificationType]
 	return keys, ok

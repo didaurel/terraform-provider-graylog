@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -82,9 +83,10 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 			// result" apply failure (found via a real acceptance test on
 			// an analogous field, graylog_extractor's condition_value).
 			"description": schema.StringAttribute{
-				Description: "Description of the role",
+				Description: "Description of the role. Defaults to \"\".",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 			},
 			"permissions": schema.SetAttribute{
 				Description: "Set of permissions (e.g. 'streams:read', 'dashboards:*')",

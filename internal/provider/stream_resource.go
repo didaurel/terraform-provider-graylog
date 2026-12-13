@@ -21,6 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -85,9 +86,10 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			// string if none was set) — see graylog_role's description for
 			// why this needs Computed too.
 			"description": schema.StringAttribute{
-				Description: "Description of the stream",
+				Description: "Description of the stream. Defaults to \"\".",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 			},
 			"index_set_id": schema.StringAttribute{
 				Description: "ID of the index set this stream routes messages to (see graylog_index_set)",

@@ -36,7 +36,7 @@ resource "graylog_role" "developers" {
 
 ### Optional
 
-- `description` (String) Description of the role
+- `description` (String) Description of the role. Defaults to "".
 
 ### Read-Only
 

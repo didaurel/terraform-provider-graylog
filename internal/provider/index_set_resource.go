@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -91,9 +92,10 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 			// string if none was set) — see graylog_role's description for
 			// why this needs Computed too.
 			"description": schema.StringAttribute{
-				Description: "Description of the index set",
+				Description: "Description of the index set. Defaults to \"\".",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 			},
 			"index_prefix": schema.StringAttribute{
 				Description: "Prefix for the underlying Elasticsearch/OpenSearch indices (cannot be changed after creation)",

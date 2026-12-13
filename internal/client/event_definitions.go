@@ -82,29 +82,45 @@ type createEventDefinitionRequest struct {
 	Entity EventDefinition `json:"entity"`
 }
 
-// eventDefinitionConfigKeys lists, per processor type, the config keys
-// this provider manages — the ones Graylog actually requires on create,
-// plus "conditions" (needed for a real threshold alert — see below). A
-// type NOT in this map is passed through unfiltered (every key the
-// response returns becomes part of state as-is): this registry only
-// exists because aggregation-v1 specifically echoes back several extra
-// keys with harmless defaults even when a request never set them
-// (filters, query_parameters, stream_categories, use_cron_scheduling,
-// cron_expression, cron_timezone — confirmed empirically, 2026-12-11: a
-// 7-key request came back with 15 keys). Mapping every echoed key
-// verbatim into state would create a permanent diff against a user's
-// intentionally minimal config, and those extra keys' own shapes haven't
-// been verified against this provider yet — same "only claim what's
-// been checked" reasoning as NotificationSecretKeys. A key the registry
-// doesn't recognize for a registered type is rejected at Create/Update
-// time (see event_definition_resource.go) rather than silently dropped
-// on Read, so a value the user explicitly set is never thrown away
-// unannounced.
+// eventDefinitionConfigKeys lists, per processor type, Graylog's
+// COMPLETE set of config keys — confirmed empirically, 2026-12-13, via
+// a deliberately bogus key ("Unable to map property X. Known
+// properties include: ..."), the same discovery trick used for
+// email-notification-v1's full field list in notifications.go.
 //
-// "series" and "conditions" are both opaque JSON as far as this
-// provider is concerned — their *sub*-shape isn't modeled in Go, it's
-// whatever JSON the user writes into the "config" attribute's string.
-// Confirmed empirically, 2026-12-12, against this Graylog instance:
+// This registry is used ONLY as a fallback (see
+// event_definition_resource.go's referenceConfigKeys), not as a
+// restrictive allowlist. An earlier version of this file used it that
+// way — rejecting any config key outside it at Create/Update, and
+// filtering the response to only those keys on Read — which actually
+// made the resource LESS usable: aggregation-v1 does have more fields
+// than this provider's own tests exercise (filters, query_parameters,
+// stream_categories — real Graylog fields, just not yet given a
+// verified Go-level shape here), and a user who needed one of them
+// simply couldn't. Worse, a registered key with a non-null default
+// (use_cron_scheduling, which echoes back as the literal `false` when
+// omitted rather than null) needed its own separate default-tracking
+// map just to avoid a permanent diff for the common case, and a user
+// who explicitly wrote `use_cron_scheduling = false` still hit a
+// permanent diff anyway, since a static allowlist has no way to tell
+// "the user set this" from "Graylog defaulted this".
+//
+// The fix: let the user's OWN config (or, on a plain Read, whatever
+// was already in state) decide which keys belong in state — Graylog
+// already rejects a genuinely unknown key on its own (the same 400
+// this registry's own key list was discovered from), so this provider
+// doesn't need to validate that itself. This registry only matters
+// for the one case where there's no model to read from at all:
+// `terraform import`'s first Read, before any state exists — then it
+// falls back to this full list rather than passing through
+// everything unfiltered, so an import doesn't show every server-side
+// default value Graylog happens to echo back for a brand-new resource
+// it knows nothing else about.
+//
+// Sub-shapes verified so far, confirmed empirically, 2026-12-12/13,
+// against this Graylog instance (filters/query_parameters/
+// stream_categories are NOT verified — pass through as opaque JSON,
+// same as everything else in "config"):
 //   - a series entry is {"type": "<fn>", "id": "<ref-name>", "field":
 //     "<field>"} — "field" is omittable (null) for "count", required
 //     for the others. Valid "type" values come from
@@ -120,34 +136,16 @@ type createEventDefinitionRequest struct {
 //     "number" pair has been verified; other operators (<, >=, <=, ==)
 //     and boolean combinators (&&, ||) are presumed symmetric but
 //     unconfirmed.
-//
-// "use_cron_scheduling"/"cron_expression"/"cron_timezone" are an
-// alternative to the fixed "execute_every_ms" interval. Confirmed
-// empirically, 2026-12-13: cron_expression takes a 6-field Quartz
-// expression (seconds first, e.g. "0 */5 * * * ?" for every 5
-// minutes — NOT standard 5-field cron), cron_timezone an IANA zone id
-// (e.g. "UTC"); both search_within_ms and execute_every_ms remain
-// required even when use_cron_scheduling is true (confirmed via a
-// direct 400 — "Missing required properties: searchWithinMs
-// executeEveryMs" — when they were omitted), so this provider doesn't
-// special-case them away.
-//
-// "use_cron_scheduling" surfaced a variant of the same padding problem
-// its own doc comment above describes, but with a non-null default:
-// confirmed empirically, 2026-12-13, that an omitted
-// "use_cron_scheduling" always echoes back as the literal boolean
-// false, not null — the "v != nil" check that filters "conditions"/
-// "cron_expression"/"cron_timezone" (all null-by-default) doesn't
-// catch this. eventDefinitionConfigKeyDefaults below registers that
-// specific default so filterConfigToKnownKeys can drop it the same
-// way. A consequence: a user who explicitly sets
-// "use_cron_scheduling = false" in their own config (rather than
-// omitting it, which means the same thing) will see a permanent diff,
-// since the filtered state can never distinguish "explicitly false"
-// from "defaulted to false" — intentionally left unhandled rather than
-// guessed at, since Graylog's response gives this provider no way to
-// tell the two apart. Omit the key for interval scheduling; set it to
-// true for cron.
+//   - "use_cron_scheduling"/"cron_expression"/"cron_timezone" are an
+//     alternative to the fixed "execute_every_ms" interval.
+//     cron_expression takes a 6-field Quartz expression (seconds
+//     first, e.g. "0 */5 * * * ?" for every 5 minutes — NOT standard
+//     5-field cron), cron_timezone an IANA zone id (e.g. "UTC"); both
+//     search_within_ms and execute_every_ms remain required even when
+//     use_cron_scheduling is true (confirmed via a direct 400 —
+//     "Missing required properties: searchWithinMs executeEveryMs" —
+//     when they were omitted), so this provider doesn't special-case
+//     them away.
 var eventDefinitionConfigKeys = map[string]map[string]bool{
 	"aggregation-v1": {
 		"query":               true,
@@ -161,38 +159,15 @@ var eventDefinitionConfigKeys = map[string]map[string]bool{
 		"use_cron_scheduling": true,
 		"cron_expression":     true,
 		"cron_timezone":       true,
+		"filters":             true,
+		"query_parameters":    true,
+		"stream_categories":   true,
 	},
 }
 
-// eventDefinitionConfigKeyDefaults registers, per processor type and
-// config key, a non-null default value that Graylog echoes back when
-// the key was never set — see eventDefinitionConfigKeys' doc comment
-// for why this exists alongside the plain "v != nil" check.
-// filterConfigToKnownKeys drops a key whose response value equals its
-// registered default here, in addition to dropping null values.
-var eventDefinitionConfigKeyDefaults = map[string]map[string]interface{}{
-	"aggregation-v1": {
-		"use_cron_scheduling": false,
-	},
-}
-
-// EventDefinitionConfigKeyDefault returns the registered default value
-// for a processor type's config key, and whether one is registered at
-// all (see eventDefinitionConfigKeyDefaults' doc comment).
-func EventDefinitionConfigKeyDefault(processorType, key string) (interface{}, bool) {
-	defaults, ok := eventDefinitionConfigKeyDefaults[processorType]
-	if !ok {
-		return nil, false
-	}
-	v, ok := defaults[key]
-	return v, ok
-}
-
-// EventDefinitionConfigKeys returns the set of config keys this
-// provider manages for a processor type, and whether that type is
-// registered at all (see eventDefinitionConfigKeys' doc comment for
-// what "registered" means and why an unregistered type is NOT an
-// error — it just isn't filtered/validated).
+// EventDefinitionConfigKeys returns the fallback set of config keys
+// for a processor type (see eventDefinitionConfigKeys' doc comment),
+// and whether that type is registered at all.
 func EventDefinitionConfigKeys(processorType string) (map[string]bool, bool) {
 	keys, ok := eventDefinitionConfigKeys[processorType]
 	return keys, ok

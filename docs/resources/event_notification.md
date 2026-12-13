@@ -19,8 +19,8 @@ resource "graylog_event_notification" "webhook" {
 
   # Config keys are entirely specific to the notification type — see
   # Graylog's event notification documentation for the type you're using.
-  # Only http-notification-v1's secret fields are currently known to this
-  # provider (see NotificationSecretKeys in internal/client/notifications.go).
+  # This provider's known secret fields: http-notification-v1
+  # (basic_auth, api_secret) and email-notification-v1 (none).
   config = jsonencode({
     url                   = "https://example.com/webhook"
     api_key_as_header     = false
@@ -67,17 +67,23 @@ variable "webhook_password" {
 
 # email-notification-v1 has no secret config fields (confirmed
 # empirically — its full response has no {"is_set": ...}-shaped field
-# anywhere), so no secret_config is needed. Only "email_recipients" is
-# currently known to this provider (see NotificationConfigKeys in
-# internal/client/notifications.go) — Graylog's config for this type
-# has many more fields (sender, subject, cc/bcc, templates, ...) that
-# haven't been verified against this provider yet.
+# anywhere), so no secret_config is needed. Any field Graylog's own
+# "Unable to map property" error confirmed to exist for this type
+# (sender, subject, cc_emails, bcc_emails, body_template, ...) can be
+# set here — this provider filters the response against whatever keys
+# your own config actually sets, so it never pads state with fields
+# you didn't write.
 resource "graylog_event_notification" "email" {
   title = "On-call email"
   type  = "email-notification-v1"
 
   config = jsonencode({
     email_recipients = ["oncall@example.com"]
+    # $${...} escapes a literal "${...}" so Terraform doesn't try to
+    # interpolate it — this placeholder is Graylog's own template
+    # syntax, filled in when the email is actually sent.
+    subject = "[Graylog] $${event_definition_title}"
+    sender  = "graylog@example.com"
   })
 }
 ```
@@ -87,7 +93,7 @@ resource "graylog_event_notification" "email" {
 
 ### Required
 
-- `config` (String) Notification-type-specific configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above) and any secret/encrypted fields — put those in secret_config instead. Keys vary entirely by notification type. As of this writing only http-notification-v1's secret fields (basic_auth, api_secret) are known to this provider — see NotificationSecretKeys in internal/client/notifications.go.
+- `config` (String) Notification-type-specific configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above) and any secret/encrypted fields — put those in secret_config instead. Keys vary entirely by notification type; check Graylog's own event notification documentation for the type you're using. As of this writing this provider knows the secret fields of two types: http-notification-v1 (basic_auth, api_secret) and email-notification-v1 (none — it has no secret fields at all). Any other type works too, just without ModifyPlan's misplaced-secret-field protection until its secret fields (if any) are added.
 - `title` (String) Title of the notification
 - `type` (String) Notification type (e.g. 'http-notification-v1'). Unlike graylog_input, Graylog nests this inside the config object on the wire; it's a separate attribute here for the same ergonomic reasons as graylog_input's type.
 
@@ -95,7 +101,7 @@ resource "graylog_event_notification" "email" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `description` (String) Description of the notification
+- `description` (String) Description of the notification. Defaults to "".
 - `secret_config` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in config — omitting it here clears it in Graylog (confirmed empirically), it is not preserved.
 - `secret_config_version` (String) Arbitrary value; bump it to signal that secret_config should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_config's value changes, since a write-only value alone never produces a diff.
 

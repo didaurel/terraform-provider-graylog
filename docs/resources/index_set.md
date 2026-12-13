@@ -49,7 +49,7 @@ resource "graylog_index_set" "audit_logs" {
 ### Optional
 
 - `delete_indices_on_destroy` (Boolean) Whether destroying this resource also deletes the underlying Elasticsearch/OpenSearch indices, not just the index set configuration. Defaults to false.
-- `description` (String) Description of the index set
+- `description` (String) Description of the index set. Defaults to "".
 
 ### Read-Only
 

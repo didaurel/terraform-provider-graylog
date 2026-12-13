@@ -35,11 +35,20 @@ func TestAccEventDefinitionResource(t *testing.T) {
 					},
 				},
 			},
-			// ImportState
+			// ImportState. "config" is excluded from the comparison: an
+			// import's first Read has no model to reference (see
+			// referenceConfigKeys' doc comment), so it falls back to
+			// client.EventDefinitionConfigKeys' full key list rather
+			// than this resource's own narrower config — producing
+			// extra keys (use_cron_scheduling, filters, ...) that
+			// don't match the pre-import state, even though both are
+			// functionally equivalent and the next real apply
+			// reconciles them to the user's actual config.
 			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"config"},
 			},
 			// Update (priority + state toggle to DISABLED)
 			{
@@ -47,6 +56,26 @@ func TestAccEventDefinitionResource(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "priority", "3"),
 					resource.TestCheckResourceAttr(resourceName, "state", "DISABLED"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			// Removing "state" entirely (not re-setting it to "ENABLED")
+			// must revert to the schema's Default, not silently keep
+			// the prior "DISABLED" value — this is exactly the
+			// Optional+Computed-without-Default footgun: without a
+			// Default, Terraform would carry the old state value
+			// forward forever on a null config value. See this
+			// resource's "state"/"alert"/
+			// notification_grace_period_ms/notification_backlog_size
+			// schema attributes.
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfigNoState(title, 3),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "state", "ENABLED"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{
@@ -63,7 +92,7 @@ func TestAccEventDefinitionResource(t *testing.T) {
 // extra, Graylog-injected default keys (filters, query_parameters,
 // stream_categories, cron_* — confirmed empirically to be echoed back
 // even though this test never sets them) don't produce a perpetual
-// diff — the entire point of filterConfigToKnownKeys.
+// diff — the entire point of filterConfigToReferenceKeys.
 func TestAccEventDefinitionResourceWithNotification(t *testing.T) {
 	eventDefResourceName := "graylog_event_definition.with_notification"
 	title := acctest.RandomWithPrefix("tf-acc-eventdef-notif")
@@ -118,10 +147,13 @@ func TestAccEventDefinitionResourceWithThreshold(t *testing.T) {
 					},
 				},
 			},
+			// See TestAccEventDefinitionResource's ImportState step for
+			// why "config" is excluded here too.
 			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"config"},
 			},
 		},
 	})
@@ -154,10 +186,13 @@ func TestAccEventDefinitionResourceWithCron(t *testing.T) {
 					},
 				},
 			},
+			// See TestAccEventDefinitionResource's ImportState step for
+			// why "config" is excluded here too.
 			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"config"},
 			},
 		},
 	})
@@ -177,6 +212,28 @@ func testAccCheckEventDefinitionDestroy(s *terraform.State) error {
 		}
 	}
 	return nil
+}
+
+func testAccEventDefinitionResourceConfigNoState(title string, priority int) string {
+	return fmt.Sprintf(`
+resource "graylog_event_definition" "test" {
+  title    = %q
+  priority = %d
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query            = ""
+    streams          = []
+    group_by         = []
+    series           = []
+    search_within_ms = 60000
+    execute_every_ms = 60000
+    event_limit      = 100
+  })
+
+  notifications = []
+}
+`, title, priority)
 }
 
 func testAccEventDefinitionResourceConfig(title string, priority int, state string) string {
