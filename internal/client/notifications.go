@@ -57,6 +57,49 @@ var notificationSecretKeys = map[string]map[string]bool{
 		"basic_auth": true,
 		"api_secret": true,
 	},
+	// Confirmed empirically, 2026-12-13: email-notification-v1's full
+	// response has no {"is_set": ...}-shaped field anywhere — sender,
+	// reply_to, recipients etc. all come back in plain text — so it has
+	// no secret config keys at all. Registered with an empty set rather
+	// than left unregistered, so ModifyPlan's protection reflects a
+	// confirmed fact ("this type has no secrets") instead of silently
+	// falling back to "unknown type, no restriction" for the same
+	// result.
+	"email-notification-v1": {},
+}
+
+// notificationConfigKeys lists, per notification type, the config keys
+// this provider manages — same "only claim what's been checked"
+// reasoning and same mechanism as event_definitions.go's
+// eventDefinitionConfigKeys, needed for exactly the same reason:
+// confirmed empirically, 2026-12-13, that email-notification-v1's
+// response pads a minimal request back with ~25 extra keys at their
+// Java-side defaults (sender, reply_to, subject, body_template,
+// html_body_template, user_recipients, time_zone,
+// lookup_recipient_emails, recipients_lut_name/key,
+// lookup_sender_email, sender_lut_name/key, lookup_reply_to_email,
+// reply_to_lut_name/key, single_email, cc_users, cc_emails,
+// lookup_cc_emails, cc_emails_lut_name/key, bcc_users, bcc_emails,
+// lookup_bcc_emails, bcc_emails_lut_name/key,
+// include_event_procedure — several of them null). Mapping all of that
+// into state verbatim would create a permanent diff against a user's
+// intentionally minimal config, exactly like aggregation-v1's padding
+// did for graylog_event_definition. A type NOT in this map is passed
+// through unfiltered. http-notification-v1 doesn't need an entry: its
+// full field set is small enough that every test config here already
+// sets all of it, so there's no padding to filter.
+var notificationConfigKeys = map[string]map[string]bool{
+	"email-notification-v1": {
+		"email_recipients": true,
+	},
+}
+
+// NotificationConfigKeys returns the set of config keys this provider
+// manages for a notification type, and whether that type is registered
+// at all — same contract as EventDefinitionConfigKeys.
+func NotificationConfigKeys(notificationType string) (map[string]bool, bool) {
+	keys, ok := notificationConfigKeys[notificationType]
+	return keys, ok
 }
 
 // NotificationSecretKeys returns the secret/encrypted config keys for a

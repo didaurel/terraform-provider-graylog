@@ -140,6 +140,45 @@ func TestAccEventNotificationResourceDuplicateSecretKey(t *testing.T) {
 	})
 }
 
+// TestAccEventNotificationResourceEmailType proves a second
+// notification type (email-notification-v1) round-trips cleanly:
+// Graylog pads a minimal request's response back with ~25 extra
+// server-default keys (confirmed empirically, 2026-12-13 — see
+// NotificationConfigKeys' doc comment), and filterNotificationConfigToKnownKeys
+// must filter all of them out or this would produce a permanent diff,
+// the same class of bug fixed for graylog_event_definition's
+// aggregation-v1 padding.
+func TestAccEventNotificationResourceEmailType(t *testing.T) {
+	resourceName := "graylog_event_notification.email_test"
+	title := acctest.RandomWithPrefix("tf-acc-notif-email")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceEmailConfig(title),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttr(resourceName, "type", "email-notification-v1"),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
 func testAccCheckConfigExcludesKey(resourceName, key string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[resourceName]
@@ -205,6 +244,19 @@ resource "graylog_event_notification" "secret_test" {
   secret_config_version = %q
 }
 `, title, basicAuth, version)
+}
+
+func testAccEventNotificationResourceEmailConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "email_test" {
+  title = %q
+  type  = "email-notification-v1"
+
+  config = jsonencode({
+    email_recipients = ["tf-acc-test@example.invalid"]
+  })
+}
+`, title)
 }
 
 func testAccEventNotificationResourceSecretKeyInConfigConfig(title string) string {
