@@ -37,6 +37,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
@@ -46,7 +47,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -163,13 +163,25 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 			// Exists purely so ModifyPlan can warn before an Update
 			// silently clears a secret that secret_config doesn't
 			// mention this apply (see secret_config's description).
+			//
+			// Deliberately NO UseStateForUnknown: unlike "id" (which
+			// truly never changes after creation), this set CAN change
+			// on every Update — a secret can be added or cleared.
+			// UseStateForUnknown forces the planned value to equal the
+			// prior state, so Terraform expects the post-apply value to
+			// match that same prior state too; when an Update actually
+			// adds or clears a secret, the real post-apply value
+			// differs, and the framework reports "Provider produced
+			// inconsistent result after apply" — confirmed the hard way
+			// (audit n°16): leaving this attribute's planned value
+			// genuinely Unknown on a changing plan (the framework's own
+			// default for a Computed attribute with no value-stability
+			// guarantee) is what's actually correct here, same lesson
+			// as round 6's graylog_input.created_at reversal.
 			"secret_keys_set": schema.SetAttribute{
 				Description: "Secret/encrypted config keys currently set on the Graylog side (never their values) — informational, used by ModifyPlan's clearing warning.",
 				ElementType: types.StringType,
 				Computed:    true,
-				PlanModifiers: []planmodifier.Set{
-					setplanmodifier.UseStateForUnknown(),
-				},
 			},
 		},
 	}
@@ -371,10 +383,15 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 		return
 	}
 
-	// Create has no prior state, so there's nothing to compare against
-	// — only an Update (or a no-op plan on an existing resource) can
-	// actually clear an existing secret.
-	if !req.State.Raw.IsNull() {
+	// Create has no prior state, so there's nothing to compare against.
+	// A plan that's a true no-op (req.Plan.Raw equals req.State.Raw —
+	// nothing anywhere on this resource is changing) means no Update
+	// will actually run, so nothing will be sent to Graylog either —
+	// warning on every such plan (audit n°16's finding) would make it
+	// fire on every single "tofu plan" for a notification whose secret
+	// is managed outside Terraform entirely, training users to ignore
+	// it by the time it's ever actually accurate.
+	if !req.State.Raw.IsNull() && !req.Plan.Raw.Equal(req.State.Raw) {
 		var state eventNotificationResourceModel
 		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 		if resp.Diagnostics.HasError() {
@@ -395,17 +412,15 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		for _, k := range previouslySet {
-			if !provided[k] {
-				resp.Diagnostics.AddAttributeWarning(
-					path.Root("secret_config"),
-					"Secret will be cleared",
-					fmt.Sprintf(
-						"%q is set on Graylog but not provided in secret_config for this apply; Graylog clears an omitted secret on update instead of preserving it, so this apply will remove it. Include it in secret_config (with a bumped secret_config_version) if it should stay set.",
-						k,
-					),
-				)
-			}
+		for _, k := range secretsToBeCleared(previouslySet, provided) {
+			resp.Diagnostics.AddAttributeWarning(
+				path.Root("secret_config"),
+				"Secret will be cleared",
+				fmt.Sprintf(
+					"%q is set on Graylog but not provided in secret_config for this apply; Graylog clears an omitted secret on update instead of preserving it, so this apply will remove it. Include it in secret_config (with a bumped secret_config_version) if it should stay set.",
+					k,
+				),
+			)
 		}
 	}
 
@@ -457,6 +472,21 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 			)
 		}
 	}
+}
+
+// secretsToBeCleared returns, sorted, the keys in previouslySet that
+// aren't in provided — the pure part of ModifyPlan's clearing warning,
+// pulled out so it can be unit-tested without needing a real plan/state
+// (same reasoning as config_filter.go's filterToReference).
+func secretsToBeCleared(previouslySet []string, provided map[string]bool) []string {
+	var cleared []string
+	for _, k := range previouslySet {
+		if !provided[k] {
+			cleared = append(cleared, k)
+		}
+	}
+	sort.Strings(cleared)
+	return cleared
 }
 
 // mapNotificationToState maps API response fields to the Terraform state

@@ -94,3 +94,46 @@ func TestFilterToReference(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretsToBeCleared(t *testing.T) {
+	tests := []struct {
+		name          string
+		previouslySet []string
+		provided      map[string]bool
+		want          []string
+	}{
+		{
+			name:          "nothing previously set",
+			previouslySet: nil,
+			provided:      map[string]bool{"basic_auth": true},
+			want:          nil,
+		},
+		{
+			name:          "everything provided again",
+			previouslySet: []string{"basic_auth"},
+			provided:      map[string]bool{"basic_auth": true},
+			want:          nil,
+		},
+		{
+			name:          "one key missing from secret_config",
+			previouslySet: []string{"basic_auth", "api_secret"},
+			provided:      map[string]bool{"basic_auth": true},
+			want:          []string{"api_secret"},
+		},
+		{
+			name:          "secret_config empty or unset",
+			previouslySet: []string{"basic_auth"},
+			provided:      map[string]bool{},
+			want:          []string{"basic_auth"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := secretsToBeCleared(tt.previouslySet, tt.provided)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

@@ -140,20 +140,22 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 	})
 }
 
-// TestAccEventNotificationResourceSecretClearingWarning proves
-// ModifyPlan's secret_keys_set warning path doesn't regress into an
-// error: a notification with a secret set, then planned again with
-// secret_config removed entirely, must still produce a plan (not
-// block it) — Graylog would silently clear "basic_auth" on an actual
-// apply of this plan (confirmed empirically, see
-// UpdateEventNotification's doc comment), which is exactly what the
-// warning is for. There's no public testing API to assert a specific
-// warning's text (same constraint as
-// TestAccEventNotificationResourceDuplicateSecretKey), so this only
-// proves the warning path is reachable without erroring; the warning
+// TestAccEventNotificationResourceSecretClearingWarning proves both
+// real transitions of "secret_keys_set" actually apply cleanly — not
+// just plan: adding a secret ([] -> ["basic_auth"]) and Graylog truly
+// clearing one on an Update that omits it (["basic_auth"] -> []).
+// Audit n°16 found a real "Provider produced inconsistent result
+// after apply" on both transitions: the schema's original
+// UseStateForUnknown plan modifier forced the planned value to match
+// the OLD state, but these two cases genuinely change the value —
+// the fix was removing that modifier (see the schema's doc comment),
+// and this test actually performing both transitions (not PlanOnly,
+// which never runs the apply that would have caught it) is what
+// would have caught the original bug. There's no public testing API
+// to assert a specific warning's text (same constraint as
+// TestAccEventNotificationResourceDuplicateSecretKey); the warning
 // text itself ("... is set on Graylog but not provided in
-// secret_config ...") was confirmed by eye in this test's own `go
-// test -v` output.
+// secret_config ...") was confirmed by eye via `TF_LOG=INFO`.
 func TestAccEventNotificationResourceSecretClearingWarning(t *testing.T) {
 	resourceName := "graylog_event_notification.secret_clearing"
 	title := acctest.RandomWithPrefix("tf-acc-notif-secret-clear")
@@ -163,17 +165,28 @@ func TestAccEventNotificationResourceSecretClearingWarning(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckEventNotificationDestroy,
 		Steps: []resource.TestStep{
+			// Create without a secret.
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceSecretClearingConfig(title, false),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttr(resourceName, "secret_keys_set.#", "0"),
+				),
+			},
+			// Add the secret: [] -> ["basic_auth"].
 			{
 				Config: testAccProviderConfig() + testAccEventNotificationResourceSecretClearingConfig(title, true),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "title", title),
 					resource.TestCheckTypeSetElemAttr(resourceName, "secret_keys_set.*", "basic_auth"),
 				),
 			},
+			// Remove it again: Graylog actually clears it on this
+			// Update (not just a plan-time warning) — ["basic_auth"] -> [].
 			{
-				Config:             testAccProviderConfig() + testAccEventNotificationResourceSecretClearingConfig(title, false),
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: true,
+				Config: testAccProviderConfig() + testAccEventNotificationResourceSecretClearingConfig(title, false),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "secret_keys_set.#", "0"),
+				),
 			},
 		},
 	})
