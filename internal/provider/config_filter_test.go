@@ -1,0 +1,118 @@
+package provider
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+)
+
+// fallbackKeys returns a fixed "fallback" func for use in table tests.
+func fallbackKeys(keys map[string]bool, ok bool) func() (map[string]bool, bool) {
+	return func() (map[string]bool, bool) { return keys, ok }
+}
+
+func TestFilterToReference(t *testing.T) {
+	tests := []struct {
+		name      string
+		full      map[string]interface{}
+		reference jsontypes.Normalized
+		fallback  func() (map[string]bool, bool)
+		want      map[string]interface{}
+	}{
+		{
+			name:      "empty reference object keeps nothing",
+			full:      map[string]interface{}{"a": "x", "b": nil},
+			reference: jsontypes.NewNormalizedValue("{}"),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{},
+		},
+		{
+			name:      "reference key explicitly null, response omits it: preserved as null",
+			full:      map[string]interface{}{"other": "x"},
+			reference: jsontypes.NewNormalizedValue(`{"cron_expression":null}`),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{"cron_expression": nil},
+		},
+		{
+			name:      "reference key explicitly null, response also null: preserved as null",
+			full:      map[string]interface{}{"cron_expression": nil},
+			reference: jsontypes.NewNormalizedValue(`{"cron_expression":null}`),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{"cron_expression": nil},
+		},
+		{
+			name:      "response-only null key not in reference: dropped",
+			full:      map[string]interface{}{"conditions": nil, "query": ""},
+			reference: jsontypes.NewNormalizedValue(`{"query":""}`),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{"query": ""},
+		},
+		{
+			name:      "reference key non-null but response null: surfaces as a real diff (key dropped)",
+			full:      map[string]interface{}{"conditions": nil},
+			reference: jsontypes.NewNormalizedValue(`{"conditions":{"expression":{}}}`),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{},
+		},
+		{
+			name:      "reference key non-null and response has it: kept",
+			full:      map[string]interface{}{"email_recipients": []interface{}{"a@example.com"}},
+			reference: jsontypes.NewNormalizedValue(`{"email_recipients":["a@example.com"]}`),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{"email_recipients": []interface{}{"a@example.com"}},
+		},
+		{
+			name:      "null reference (import): falls back to registry, dropping nulls",
+			full:      map[string]interface{}{"url": "x", "api_key": nil},
+			reference: jsontypes.NewNormalizedNull(),
+			fallback:  fallbackKeys(map[string]bool{"url": true, "api_key": true}, true),
+			want:      map[string]interface{}{"url": "x"},
+		},
+		{
+			name:      "empty-string reference (import, same as null): falls back to registry",
+			full:      map[string]interface{}{"url": "x"},
+			reference: jsontypes.NewNormalizedValue(""),
+			fallback:  fallbackKeys(map[string]bool{"url": true}, true),
+			want:      map[string]interface{}{"url": "x"},
+		},
+		{
+			name:      "null reference, unregistered type: full passthrough",
+			full:      map[string]interface{}{"a": "x", "b": nil},
+			reference: jsontypes.NewNormalizedNull(),
+			fallback:  fallbackKeys(nil, false),
+			want:      map[string]interface{}{"a": "x", "b": nil},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := filterToReference(tt.full, tt.reference, tt.fallback)
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %#v, want %#v", got, tt.want)
+			}
+			for k, wantV := range tt.want {
+				gotV, ok := got[k]
+				if !ok {
+					t.Fatalf("missing key %q in %#v, want %#v", k, got, tt.want)
+				}
+				if wantV == nil {
+					if gotV != nil {
+						t.Fatalf("key %q: got %#v, want nil", k, gotV)
+					}
+					continue
+				}
+				gotSlice, gotIsSlice := gotV.([]interface{})
+				wantSlice, wantIsSlice := wantV.([]interface{})
+				if gotIsSlice && wantIsSlice {
+					if len(gotSlice) != len(wantSlice) {
+						t.Fatalf("key %q: got %#v, want %#v", k, gotV, wantV)
+					}
+					continue
+				}
+				if gotV != wantV {
+					t.Fatalf("key %q: got %#v, want %#v", k, gotV, wantV)
+				}
+			}
+		})
+	}
+}

@@ -48,6 +48,47 @@ func TestAccEventNotificationResource(t *testing.T) {
 	})
 }
 
+// TestAccEventNotificationResourceHTTPMinimal proves a config setting
+// only "url" (the one field confirmed required for http-notification-v1
+// — everything else has its own server-side default) doesn't get padded
+// with api_key_as_header/api_key/skip_tls_verification on Read: the
+// hybrid filterToReference uses the plan's own keys as reference, not
+// client.NotificationConfigKeys' full registry, for a normal
+// Create/Read/Update. Only an import (no reference to read from) falls
+// back to the full registry — see this test's ImportState step.
+func TestAccEventNotificationResourceHTTPMinimal(t *testing.T) {
+	resourceName := "graylog_event_notification.http_minimal"
+	title := acctest.RandomWithPrefix("tf-acc-notif-http-minimal")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceHTTPMinimalConfig(title),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttr(resourceName, "config", `{"url":"https://example.invalid/webhook"}`),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			// See TestAccEventNotificationResourceEmailType's
+			// ImportState step for why "config" is excluded here too.
+			{
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"config"},
+			},
+		},
+	})
+}
+
 // TestAccEventNotificationResourceWithSecretField proves the
 // secret_config split works end-to-end, same proof structure as
 // graylog_input's TestAccInputResourceWithSecretField: ExpectEmptyPlan
@@ -145,7 +186,7 @@ func TestAccEventNotificationResourceDuplicateSecretKey(t *testing.T) {
 // Graylog pads a minimal request's response back with ~25 extra
 // server-default keys (confirmed empirically, 2026-12-13 — see
 // client.NotificationConfigKeys' doc comment), and
-// filterNotificationConfigToReferenceKeys must filter all of them out
+// filterToReference must filter all of them out
 // or this would produce a permanent diff, the same class of bug fixed
 // for graylog_event_definition's aggregation-v1 padding.
 func TestAccEventNotificationResourceEmailType(t *testing.T) {
@@ -172,7 +213,7 @@ func TestAccEventNotificationResourceEmailType(t *testing.T) {
 			},
 			// "config" is excluded from the comparison: an import's
 			// first Read has no model to reference (see
-			// notificationReferenceKeys' doc comment), so it falls
+			// filterToReference's doc comment), so it falls
 			// back to client.NotificationConfigKeys' full key list
 			// (~29 fields for email-notification-v1) rather than this
 			// resource's own single-field config — producing extra
@@ -233,6 +274,19 @@ resource "graylog_event_notification" "test" {
   })
 }
 `, title, webhookURL)
+}
+
+func testAccEventNotificationResourceHTTPMinimalConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "http_minimal" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url = "https://example.invalid/webhook"
+  })
+}
+`, title)
 }
 
 func testAccEventNotificationResourceWithSecretConfig(title, basicAuth, version string) string {

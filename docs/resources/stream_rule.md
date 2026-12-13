@@ -37,7 +37,7 @@ resource "graylog_stream_rule" "audit_facility" {
 ### Optional
 
 - `description` (String) Description of the rule. Defaults to "".
-- `value` (String) Value to match against (not used for type 5 'field presence' or type 7 'always match')
+- `value` (String) Value to match against (not used for type 5 'field presence' or type 7 'always match'). Defaults to "".
 
 ### Read-Only
 

@@ -21,12 +21,13 @@
 // different problem: some notification types' responses pad a minimal
 // request back with extra keys at server-side defaults (confirmed for
 // email-notification-v1 — see that registry's doc comment), which
-// would otherwise create a permanent diff. filterNotificationConfigToReferenceKeys
-// filters the response against whatever the caller's own config/state
-// already has, falling back to that registry only when there's
-// nothing to reference at all (an import's first Read) — see that
-// function's doc comment and client.NotificationConfigKeys' for why
-// it's a fallback, not a restrictive allowlist: Graylog itself already
+// would otherwise create a permanent diff. filterToReference
+// (config_filter.go — shared with graylog_event_definition) filters
+// the response against whatever the caller's own config/state already
+// has, falling back to that registry only when there's nothing to
+// reference at all (an import's first Read) — see config_filter.go's
+// top comment and client.NotificationConfigKeys' for why it's a
+// fallback, not a restrictive allowlist: Graylog itself already
 // rejects a genuinely unknown config key (confirmed empirically for
 // both http-notification-v1 and email-notification-v1), so this
 // provider doesn't validate that independently.
@@ -395,10 +396,9 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 // mapNotificationToState maps API response fields to the Terraform state
 // model. secret_config/secret_config_version are intentionally untouched
 // — same reasoning as graylog_input's mapInputToState. model.Config is
-// read BEFORE being overwritten below, as the reference
-// filterNotificationConfigToReferenceKeys filters the response
-// against — see that function's doc comment, and this file's top
-// comment, for why.
+// read BEFORE being overwritten below, as the reference filterToReference
+// (config_filter.go) filters the response against — see this file's
+// top comment for why.
 func mapNotificationToState(notification *client.EventNotification, model *eventNotificationResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 	reference := model.Config
@@ -418,7 +418,9 @@ func mapNotificationToState(notification *client.EventNotification, model *event
 		}
 		public[k] = v
 	}
-	public = filterNotificationConfigToReferenceKeys(public, reference, notifType)
+	public = filterToReference(public, reference, func() (map[string]bool, bool) {
+		return client.NotificationConfigKeys(notifType)
+	})
 
 	configJSON, err := json.Marshal(public)
 	if err != nil {
@@ -457,46 +459,4 @@ func decodeNotificationConfig(raw string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("config must be a valid JSON object: %w", err)
 	}
 	return decoded, nil
-}
-
-// notificationReferenceKeys returns the set of config keys to keep
-// when filtering an API response into state, and whether any
-// restriction applies at all — same contract and same reasoning as
-// event_definition_resource.go's referenceConfigKeys: prefer the
-// caller's own reference (plan on Create/Update, prior state on a
-// plain Read) over the static client.NotificationConfigKeys fallback,
-// which only matters when there's no model to read from at all (an
-// import's first Read).
-func notificationReferenceKeys(model jsontypes.Normalized, notificationType string) (map[string]bool, bool) {
-	if !model.IsNull() && !model.IsUnknown() && model.ValueString() != "" {
-		var decoded map[string]interface{}
-		if err := json.Unmarshal([]byte(model.ValueString()), &decoded); err == nil {
-			keys := make(map[string]bool, len(decoded))
-			for k := range decoded {
-				keys[k] = true
-			}
-			return keys, true
-		}
-	}
-	return client.NotificationConfigKeys(notificationType)
-}
-
-// filterNotificationConfigToReferenceKeys returns a copy of full
-// containing only the keys notificationReferenceKeys selects for
-// reference/notificationType, or full unchanged if nothing restricts
-// this notificationType at all. A key present but JSON-null is also
-// dropped — same reasoning as event_definition_resource.go's
-// filterConfigToReferenceKeys.
-func filterNotificationConfigToReferenceKeys(full map[string]interface{}, reference jsontypes.Normalized, notificationType string) map[string]interface{} {
-	refKeys, ok := notificationReferenceKeys(reference, notificationType)
-	if !ok {
-		return full
-	}
-	filtered := make(map[string]interface{}, len(refKeys))
-	for k := range refKeys {
-		if v, ok := full[k]; ok && v != nil {
-			filtered[k] = v
-		}
-	}
-	return filtered
 }

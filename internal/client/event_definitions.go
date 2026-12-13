@@ -89,7 +89,7 @@ type createEventDefinitionRequest struct {
 // email-notification-v1's full field list in notifications.go.
 //
 // This registry is used ONLY as a fallback (see
-// event_definition_resource.go's referenceConfigKeys), not as a
+// config_filter.go's filterToReference), not as a
 // restrictive allowlist. An earlier version of this file used it that
 // way — rejecting any config key outside it at Create/Update, and
 // filtering the response to only those keys on Read — which actually

@@ -121,7 +121,7 @@ resource "graylog_event_definition" "cron_example" {
 ### Required
 
 - `config` (String) Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type; check GET /events/entity_types on your Graylog instance. Only aggregation-v1 is verified against a real instance as of this writing: query, streams, group_by, series, conditions, search_within_ms, execute_every_ms, event_limit, use_cron_scheduling, cron_expression, cron_timezone (filters/query_parameters/stream_categories also exist on this type but their sub-shape isn't verified here).
-- `notifications` (Attributes List) Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use an empty list for none — this attribute is Required (not Optional+Computed) because Terraform's Unknown plan value for an unset Optional+Computed list attribute can't be represented in this provider's plain-Go-slice model type; see this file's top comment. (see [below for nested schema](#nestedatt--notifications))
+- `notifications` (Attributes List) Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use [] for none. (see [below for nested schema](#nestedatt--notifications))
 - `priority` (Number) Event priority. Observed valid values in practice: 1 (low) to 3 (high), matching Graylog's UI — not independently range-validated here.
 - `title` (String) Title of the event definition
 - `type` (String) Processor type (e.g. 'aggregation-v1'). See GET /events/entity_types on your Graylog instance for the full, version-specific list — verify before assuming a type from Graylog's documentation actually exists on your version (filter-v1 was removed in favor of aggregation-v1, for example). Graylog nests this inside the config object on the wire; it's a separate attribute here for the same ergonomic reasons as graylog_event_notification's type.
@@ -158,4 +158,11 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 ```shell
 # Event definitions are imported using their server-assigned ID
 terraform import graylog_event_definition.example 5f3759df1234567890abcdef
+
+# The first "terraform plan" after import may show an in-place update
+# to "config": an import has no .tf config to compare against yet, so
+# it reads back every key this provider knows about for the
+# definition's type, which can be more than your own .tf config
+# actually sets. This is expected and safe — the next apply narrows
+# "config" down to exactly what you wrote, with no data loss.
 ```

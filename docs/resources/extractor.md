@@ -47,9 +47,9 @@ resource "graylog_extractor" "request_id" {
 
 ### Optional
 
-- `condition_value` (String) Condition to check when condition_type is 'string' or 'regex'
+- `condition_value` (String) Condition to check when condition_type is 'string' or 'regex'. Defaults to "".
 - `converters` (String) Converters to apply to the extracted value, as a JSON array (use jsonencode([...])). Defaults to an empty list if omitted.
-- `target_field` (String) Message field to write the extracted value to (not used by every extractor type, e.g. 'copy_input')
+- `target_field` (String) Message field to write the extracted value to (not used by every extractor type, e.g. 'copy_input'). Defaults to "".
 
 ### Read-Only
 

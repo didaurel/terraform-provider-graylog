@@ -100,9 +100,10 @@ func (r *streamRuleResource) Schema(ctx context.Context, req resource.SchemaRequ
 			// not applicable to the rule type) — see graylog_role's
 			// description for why this needs Computed too.
 			"value": schema.StringAttribute{
-				Description: "Value to match against (not used for type 5 'field presence' or type 7 'always match')",
+				Description: "Value to match against (not used for type 5 'field presence' or type 7 'always match'). Defaults to \"\".",
 				Optional:    true,
 				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 			},
 			"inverted": schema.BoolAttribute{
 				Description: "Whether the rule's match result is negated",

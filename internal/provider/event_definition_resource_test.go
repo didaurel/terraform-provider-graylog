@@ -37,7 +37,7 @@ func TestAccEventDefinitionResource(t *testing.T) {
 			},
 			// ImportState. "config" is excluded from the comparison: an
 			// import's first Read has no model to reference (see
-			// referenceConfigKeys' doc comment), so it falls back to
+			// filterToReference's doc comment), so it falls back to
 			// client.EventDefinitionConfigKeys' full key list rather
 			// than this resource's own narrower config — producing
 			// extra keys (use_cron_scheduling, filters, ...) that
@@ -92,7 +92,7 @@ func TestAccEventDefinitionResource(t *testing.T) {
 // extra, Graylog-injected default keys (filters, query_parameters,
 // stream_categories, cron_* — confirmed empirically to be echoed back
 // even though this test never sets them) don't produce a perpetual
-// diff — the entire point of filterConfigToReferenceKeys.
+// diff — the entire point of filterToReference.
 func TestAccEventDefinitionResourceWithNotification(t *testing.T) {
 	eventDefResourceName := "graylog_event_definition.with_notification"
 	title := acctest.RandomWithPrefix("tf-acc-eventdef-notif")

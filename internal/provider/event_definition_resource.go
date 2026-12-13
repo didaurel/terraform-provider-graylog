@@ -46,9 +46,10 @@
 // empirically, 2026-12-11: a 7-key request came back with 15 keys).
 // Mapping every echoed key verbatim into state would create a
 // permanent diff against a user's intentionally minimal config, so
-// Read/Create/Update filter the response down to referenceConfigKeys
-// (below) before writing "config" to state — but deliberately NOT
-// down to a fixed, restrictive allowlist: see referenceConfigKeys and
+// Read/Create/Update filter the response down to filterToReference
+// (config_filter.go — shared with graylog_event_notification) before
+// writing "config" to state — but deliberately NOT down to a fixed,
+// restrictive allowlist: see config_filter.go's top comment and
 // client.EventDefinitionConfigKeys' doc comment for why (short
 // version: an earlier version of this file used a static registry as
 // both an allowlist AND a validator, which worked but was needlessly
@@ -67,8 +68,8 @@
 // import`: ImportStatePassthroughID only sets "id" before Read runs,
 // so there is no prior config to use as a reference — decoding an
 // empty string as JSON errored ("unexpected end of JSON input").
-// referenceConfigKeys' fallback to client.EventDefinitionConfigKeys
-// when there's no model to read is what fixes that.
+// filterToReference's fallback to client.EventDefinitionConfigKeys
+// when there's no reference to read is what fixes that.
 package provider
 
 import (
@@ -204,7 +205,7 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 				Default:     int64default.StaticInt64(0),
 			},
 			"notifications": schema.ListNestedAttribute{
-				Description: "Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use an empty list for none — this attribute is Required (not Optional+Computed) because Terraform's Unknown plan value for an unset Optional+Computed list attribute can't be represented in this provider's plain-Go-slice model type; see this file's top comment.",
+				Description: "Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use [] for none.",
 				Required:    true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
@@ -398,15 +399,15 @@ func scheduleFromState(state types.String) bool {
 }
 
 // mapEventDefinitionToState maps API response fields to the Terraform
-// state model, filtering "config" down to referenceConfigKeys (see
-// that function's doc comment, and this file's top comment, for why).
-// model.Config is read BEFORE being overwritten below, as the
-// reference for that filtering: on Create/Update, model is the plan
-// (so the reference is whatever the user just applied); on a plain
-// Read, model is the prior state (so the reference is whatever was
-// already there); on the first Read after `terraform import`, it's
-// null (ImportStatePassthroughID only ever sets "id"), which is
-// exactly the case referenceConfigKeys' own fallback exists for.
+// state model, filtering "config" down to filterToReference (see
+// config_filter.go, and this file's top comment, for why). model.Config
+// is read BEFORE being overwritten below, as the reference for that
+// filtering: on Create/Update, model is the plan (so the reference is
+// whatever the user just applied); on a plain Read, model is the prior
+// state (so the reference is whatever was already there); on the first
+// Read after `terraform import`, it's null (ImportStatePassthroughID
+// only ever sets "id"), which is exactly the case filterToReference's
+// fallback exists for.
 func mapEventDefinitionToState(definition *client.EventDefinition, model *eventDefinitionResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 	reference := model.Config
@@ -430,7 +431,9 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	processorType, _ := definition.Config["type"].(string)
 	model.Type = types.StringValue(processorType)
 
-	filtered := filterConfigToReferenceKeys(definition.Config, reference, processorType)
+	filtered := filterToReference(definition.Config, reference, func() (map[string]bool, bool) {
+		return client.EventDefinitionConfigKeys(processorType)
+	})
 	configJSON, err := json.Marshal(filtered)
 	if err != nil {
 		diags.AddError("Error encoding config", err.Error())
@@ -438,53 +441,6 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	}
 	model.Config = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
-}
-
-// referenceConfigKeys returns the set of config keys to keep when
-// filtering an API response into state, and whether any restriction
-// applies at all. It prefers the caller's own reference — whatever is
-// actually in "model" (the just-applied plan on Create/Update, or the
-// prior state on a plain Read) — over the static fallback registry:
-// see client.EventDefinitionConfigKeys' doc comment for why that's
-// deliberate (almost every real config key becomes usable this way,
-// not just the ones this provider's own tests happen to exercise).
-// The static registry only kicks in when there is no model to read at
-// all — `terraform import`'s first Read, before any state exists.
-func referenceConfigKeys(model jsontypes.Normalized, processorType string) (map[string]bool, bool) {
-	if !model.IsNull() && !model.IsUnknown() && model.ValueString() != "" {
-		var decoded map[string]interface{}
-		if err := json.Unmarshal([]byte(model.ValueString()), &decoded); err == nil {
-			keys := make(map[string]bool, len(decoded))
-			for k := range decoded {
-				keys[k] = true
-			}
-			return keys, true
-		}
-	}
-	return client.EventDefinitionConfigKeys(processorType)
-}
-
-// filterConfigToReferenceKeys returns a copy of full containing only
-// the keys referenceConfigKeys selects for reference/processorType, or
-// full unchanged if nothing restricts this processorType at all (an
-// unregistered type with no reference to read either). A key present
-// but JSON-null is also dropped — a reference key with a null response
-// value is Graylog's own padding default (e.g. "conditions" when
-// "series" is empty), never something the user's own config could
-// have produced, since the reference itself came from decoding that
-// same config/state JSON.
-func filterConfigToReferenceKeys(full map[string]interface{}, reference jsontypes.Normalized, processorType string) map[string]interface{} {
-	refKeys, ok := referenceConfigKeys(reference, processorType)
-	if !ok {
-		return full
-	}
-	filtered := make(map[string]interface{}, len(refKeys))
-	for k := range refKeys {
-		if v, ok := full[k]; ok && v != nil {
-			filtered[k] = v
-		}
-	}
-	return filtered
 }
 
 // notificationHandlersToClient decodes each element's notification_parameters.
