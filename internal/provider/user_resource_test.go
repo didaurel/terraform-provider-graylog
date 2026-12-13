@@ -8,6 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -64,6 +65,25 @@ func TestAccUserResource(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "first_name", "Janet"),
 					testAccCheckUserPasswordWorks(username, "rotated-password-2"),
 				),
+			},
+			// Removing "roles" entirely must actually revoke every role
+			// (Default: an empty set), not silently keep whatever was
+			// assigned before — same Optional+Computed-without-Default
+			// footgun as graylog_event_definition's "state", but here
+			// the stale value would be an unrevoked permission, not just
+			// a cosmetic one (audit n°17). Confirmed empirically that
+			// Graylog accepts and echoes back "roles": [] as-is, no
+			// forced default role.
+			{
+				Config: testAccProviderConfig() + testAccUserResourceConfigNoRoles(username, "Janet", "Doe", "rotated-password-2", "2"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "roles.#", "0"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
 			},
 		},
 	})
@@ -124,6 +144,32 @@ resource "graylog_user" "test" {
   password_wo_version = %q
 
   roles = [graylog_role.test.name]
+}
+`, username, username, username, firstName, lastName, password, passwordWOVersion)
+}
+
+// testAccUserResourceConfigNoRoles is testAccUserResourceConfig without
+// the "roles" line at all, to prove removing it reverts to an empty
+// set (see this file's TestAccUserResource final step).
+// graylog_role.test stays declared but unreferenced — harmless, and
+// keeping the rest of the config identical isolates "roles" as the
+// only real difference between the two plans.
+func testAccUserResourceConfigNoRoles(username, firstName, lastName, password, passwordWOVersion string) string {
+	return fmt.Sprintf(`
+resource "graylog_role" "test" {
+  name        = "%s-role"
+  description = "Role used by the user acceptance test"
+  permissions = ["streams:read"]
+}
+
+resource "graylog_user" "test" {
+  username   = %q
+  email      = "%s@example.com"
+  first_name = %q
+  last_name  = %q
+
+  password_wo         = %q
+  password_wo_version = %q
 }
 `, username, username, username, firstName, lastName, password, passwordWOVersion)
 }

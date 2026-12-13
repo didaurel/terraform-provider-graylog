@@ -140,7 +140,7 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 	})
 }
 
-// TestAccEventNotificationResourceSecretClearingWarning proves both
+// TestAccEventNotificationResourceSecretKeysSetTransitions proves both
 // real transitions of "secret_keys_set" actually apply cleanly — not
 // just plan: adding a secret ([] -> ["basic_auth"]) and Graylog truly
 // clearing one on an Update that omits it (["basic_auth"] -> []).
@@ -156,7 +156,7 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 // TestAccEventNotificationResourceDuplicateSecretKey); the warning
 // text itself ("... is set on Graylog but not provided in
 // secret_config ...") was confirmed by eye via `TF_LOG=INFO`.
-func TestAccEventNotificationResourceSecretClearingWarning(t *testing.T) {
+func TestAccEventNotificationResourceSecretKeysSetTransitions(t *testing.T) {
 	resourceName := "graylog_event_notification.secret_clearing"
 	title := acctest.RandomWithPrefix("tf-acc-notif-secret-clear")
 

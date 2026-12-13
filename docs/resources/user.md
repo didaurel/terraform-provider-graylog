@@ -50,7 +50,7 @@ variable "jdoe_password" {
 
 ### Optional
 
-- `roles` (Set of String) Set of role names assigned to the user (e.g. 'Admin', 'Reader')
+- `roles` (Set of String) Set of role names assigned to the user (e.g. 'Admin', 'Reader'). Defaults to an empty set (no roles) if omitted.
 
 ### Read-Only
 

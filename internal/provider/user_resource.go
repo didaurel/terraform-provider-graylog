@@ -11,11 +11,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -117,12 +119,24 @@ func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 			},
 			// Computed: Graylog always returns a roles array (empty if
 			// none were assigned) — see graylog_role's description for why
-			// this needs Computed too.
+			// this needs Computed too. Default to an empty set: confirmed
+			// empirically (2026-12-13) that Graylog accepts and echoes
+			// back "roles": [] as-is — no forced default role, no
+			// validation error — so removing this attribute from config
+			// should actually revoke every role, not silently keep
+			// whatever was assigned before. Without a Default, an
+			// Optional+Computed attribute with no plan modifier carries
+			// the PRIOR STATE value forward when the config value is
+			// null, same footgun as every other missing-Default case in
+			// this provider — except here that means an admin role
+			// staying granted after the user believed they'd removed it
+			// from their .tf (audit n°17).
 			"roles": schema.SetAttribute{
-				Description: "Set of role names assigned to the user (e.g. 'Admin', 'Reader')",
+				Description: "Set of role names assigned to the user (e.g. 'Admin', 'Reader'). Defaults to an empty set (no roles) if omitted.",
 				Optional:    true,
 				Computed:    true,
 				ElementType: types.StringType,
+				Default:     setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})),
 			},
 		},
 	}
