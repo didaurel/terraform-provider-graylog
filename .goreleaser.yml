@@ -54,11 +54,14 @@ checksum:
 
 signs:
   - artifacts: checksum
+    stdin: '{{ .Env.PASSPHRASE }}'
     args:
       - "--batch"
       - "--no-tty"
       - "--pinentry-mode"
       - "loopback"
+      - "--passphrase-fd"
+      - "0"
       - "--local-user"
       - "{{ .Env.GPG_FINGERPRINT }}"
       - "--output"
