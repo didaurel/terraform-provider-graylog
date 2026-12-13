@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.0 (Unreleased)
+
+Initial release.
+
+FEATURES:
+
+* **New Resource:** `graylog_role`
+* **New Resource:** `graylog_user`
+* **New Resource:** `graylog_user_token`
+* **New Resource:** `graylog_index_set`
+* **New Resource:** `graylog_stream`
+* **New Resource:** `graylog_stream_rule`
+* **New Resource:** `graylog_input`
+* **New Resource:** `graylog_extractor`
+* **New Resource:** `graylog_event_notification`
+* **New Resource:** `graylog_event_definition`
+* **New Data Source:** `graylog_role`
+* **New Data Source:** `graylog_user`
+* **New Data Source:** `graylog_index_set`
+* **New Data Source:** `graylog_stream`

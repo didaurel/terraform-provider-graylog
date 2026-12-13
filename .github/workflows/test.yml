@@ -1,0 +1,74 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - run: go build -v .
+
+  # Catches a schema Description (or example .tf) change that shipped
+  # without `go generate` (`make docs`) being re-run — bit this
+  # provider twice during development (see the "round 11/12" lesson in
+  # its own project notes) before this check existed.
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: go generate ./...
+      - name: git diff
+        run: |
+          git diff --compact-summary --exit-code || \
+            (echo; echo "Docs are stale — run 'make docs' locally and commit the result."; exit 1)
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "$out"
+            echo "Not gofmt-formatted — run 'gofmt -w .' locally and commit the result."
+            exit 1
+          fi
+      - run: go vet ./...
+
+  # Only the pure unit tests run here (internal/client's, and
+  # internal/provider's config_filter_test.go) — every TestAcc* test
+  # self-skips without TF_ACC set (no live Graylog instance in CI),
+  # see provider_test.go's testAccPreCheck.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - run: go test -v -cover ./...

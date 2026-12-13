@@ -24,6 +24,9 @@ override.tf.json
 *.out
 vendor/
 
+# GoReleaser output
+dist/
+
 # IDE
 .idea/
 .vscode/

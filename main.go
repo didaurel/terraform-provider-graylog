@@ -33,9 +33,13 @@ func main() {
 
 	// Provider server options
 	opts := providerserver.ServeOpts{
-		// Address is the provider's full address in the Terraform registry
-		// Format: <hostname>/<namespace>/<type>
-		Address: "registry.terraform.io/local/graylog",
+		// Address is the provider's real address once published to the
+		// registry (<hostname>/<namespace>/<type> — namespace matches
+		// the GitHub account this repo lives under). Local development
+		// doesn't read this at all: dev_overrides in ~/.tofurc maps a
+		// source address straight to this binary's path, bypassing any
+		// registry lookup, so changing this never affects local testing.
+		Address: "registry.terraform.io/didaurel/graylog",
 		Debug:   debug,
 	}
 
