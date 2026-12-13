@@ -140,6 +140,45 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 	})
 }
 
+// TestAccEventNotificationResourceSecretClearingWarning proves
+// ModifyPlan's secret_keys_set warning path doesn't regress into an
+// error: a notification with a secret set, then planned again with
+// secret_config removed entirely, must still produce a plan (not
+// block it) — Graylog would silently clear "basic_auth" on an actual
+// apply of this plan (confirmed empirically, see
+// UpdateEventNotification's doc comment), which is exactly what the
+// warning is for. There's no public testing API to assert a specific
+// warning's text (same constraint as
+// TestAccEventNotificationResourceDuplicateSecretKey), so this only
+// proves the warning path is reachable without erroring; the warning
+// text itself ("... is set on Graylog but not provided in
+// secret_config ...") was confirmed by eye in this test's own `go
+// test -v` output.
+func TestAccEventNotificationResourceSecretClearingWarning(t *testing.T) {
+	resourceName := "graylog_event_notification.secret_clearing"
+	title := acctest.RandomWithPrefix("tf-acc-notif-secret-clear")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventNotificationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventNotificationResourceSecretClearingConfig(title, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckTypeSetElemAttr(resourceName, "secret_keys_set.*", "basic_auth"),
+				),
+			},
+			{
+				Config:             testAccProviderConfig() + testAccEventNotificationResourceSecretClearingConfig(title, false),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
+}
+
 // TestAccEventNotificationResourceSecretKeyInConfig mirrors
 // TestAccInputResourceSecretKeyInConfiguration: proves ModifyPlan catches
 // a secret key placed in "config" instead of "secret_config" before the
@@ -287,6 +326,36 @@ resource "graylog_event_notification" "http_minimal" {
   })
 }
 `, title)
+}
+
+// testAccEventNotificationResourceSecretClearingConfig returns a
+// http-notification-v1 config with secret_config set (withSecret=true)
+// or omitted entirely (withSecret=false), title/type/config otherwise
+// identical so the only real difference between the two plans is
+// secret_config/secret_config_version.
+func testAccEventNotificationResourceSecretClearingConfig(title string, withSecret bool) string {
+	secretBlock := ""
+	if withSecret {
+		secretBlock = `
+  secret_config = jsonencode({
+    basic_auth = "tf-acc-test-user:tf-acc-test-pass"
+  })
+  secret_config_version = "1"
+`
+	}
+	return fmt.Sprintf(`
+resource "graylog_event_notification" "secret_clearing" {
+  title = %q
+  type  = "http-notification-v1"
+
+  config = jsonencode({
+    url                   = "https://example.invalid/webhook"
+    api_key_as_header     = false
+    api_key               = ""
+    skip_tls_verification = false
+  })
+%s}
+`, title, secretBlock)
 }
 
 func testAccEventNotificationResourceWithSecretConfig(title, basicAuth, version string) string {

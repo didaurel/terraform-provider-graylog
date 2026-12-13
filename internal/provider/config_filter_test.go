@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
@@ -87,31 +88,8 @@ func TestFilterToReference(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := filterToReference(tt.full, tt.reference, tt.fallback)
-			if len(got) != len(tt.want) {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %#v, want %#v", got, tt.want)
-			}
-			for k, wantV := range tt.want {
-				gotV, ok := got[k]
-				if !ok {
-					t.Fatalf("missing key %q in %#v, want %#v", k, got, tt.want)
-				}
-				if wantV == nil {
-					if gotV != nil {
-						t.Fatalf("key %q: got %#v, want nil", k, gotV)
-					}
-					continue
-				}
-				gotSlice, gotIsSlice := gotV.([]interface{})
-				wantSlice, wantIsSlice := wantV.([]interface{})
-				if gotIsSlice && wantIsSlice {
-					if len(gotSlice) != len(wantSlice) {
-						t.Fatalf("key %q: got %#v, want %#v", k, gotV, wantV)
-					}
-					continue
-				}
-				if gotV != wantV {
-					t.Fatalf("key %q: got %#v, want %#v", k, gotV, wantV)
-				}
 			}
 		})
 	}

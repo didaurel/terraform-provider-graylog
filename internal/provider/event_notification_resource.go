@@ -40,11 +40,13 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -75,6 +77,7 @@ type eventNotificationResourceModel struct {
 	Config              jsontypes.Normalized `tfsdk:"config"`
 	SecretConfig        jsontypes.Normalized `tfsdk:"secret_config"`
 	SecretConfigVersion types.String         `tfsdk:"secret_config_version"`
+	SecretKeysSet       types.Set            `tfsdk:"secret_keys_set"`
 }
 
 // NewEventNotificationResource is the constructor called by the provider
@@ -142,7 +145,7 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 			// generic map like Input's configuration) — see
 			// UpdateEventNotification's doc comment.
 			"secret_config": schema.StringAttribute{
-				Description: "Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in config — omitting it here clears it in Graylog (confirmed empirically), it is not preserved.",
+				Description: "Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in config — omitting it here clears it in Graylog (confirmed empirically), it is not preserved. If a secret was set on Graylog outside this resource (the Graylog UI, or a pre-existing notification being imported) and secret_config is left unset here, an Update WILL silently clear it — ModifyPlan warns about this using secret_keys_set, below.",
 				CustomType:  jsontypes.NormalizedType{},
 				Optional:    true,
 				WriteOnly:   true,
@@ -151,6 +154,22 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 			"secret_config_version": schema.StringAttribute{
 				Description: "Arbitrary value; bump it to signal that secret_config should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_config's value changes, since a write-only value alone never produces a diff.",
 				Optional:    true,
+			},
+			// Computed, populated on Read from {"is_set": true}-shaped
+			// secret fields in Graylog's response (confirmed empirically
+			// that an already-set secret comes back this way, same shape
+			// as an input's single-GET encrypted field) — values
+			// themselves are never read back, only which keys have one.
+			// Exists purely so ModifyPlan can warn before an Update
+			// silently clears a secret that secret_config doesn't
+			// mention this apply (see secret_config's description).
+			"secret_keys_set": schema.SetAttribute{
+				Description: "Secret/encrypted config keys currently set on the Graylog side (never their values) — informational, used by ModifyPlan's clearing warning.",
+				ElementType: types.StringType,
+				Computed:    true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}
@@ -331,6 +350,15 @@ func (r *eventNotificationResource) ImportState(ctx context.Context, req resourc
 // is a pure, hand-curated lookup (see internal/client/notifications.go),
 // not a live API call, so there's no client-nil or network-error case to
 // guard against here.
+//
+// It also warns, on Update only, about a secret this resource is about
+// to silently clear: confirmed empirically (see UpdateEventNotification's
+// doc comment) that an omitted secret key is WIPED, not preserved, on
+// this endpoint — unlike graylog_input. A secret can end up set on
+// Graylog's side without secret_config ever having been applied here
+// (set through the Graylog UI, or a notification imported with an
+// existing secret) — any attribute change on this resource would then
+// clear it with no warning at all were it not for this check.
 func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Destroy: no plan to validate.
 	if req.Plan.Raw.IsNull() {
@@ -341,6 +369,44 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	// Create has no prior state, so there's nothing to compare against
+	// — only an Update (or a no-op plan on an existing resource) can
+	// actually clear an existing secret.
+	if !req.State.Raw.IsNull() {
+		var state eventNotificationResourceModel
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		provided := map[string]bool{}
+		if !config.SecretConfig.IsNull() && !config.SecretConfig.IsUnknown() && config.SecretConfig.ValueString() != "" {
+			if secretValues, err := decodeNotificationConfig(config.SecretConfig.ValueString()); err == nil {
+				for k := range secretValues {
+					provided[k] = true
+				}
+			}
+		}
+
+		var previouslySet []string
+		resp.Diagnostics.Append(state.SecretKeysSet.ElementsAs(ctx, &previouslySet, false)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		for _, k := range previouslySet {
+			if !provided[k] {
+				resp.Diagnostics.AddAttributeWarning(
+					path.Root("secret_config"),
+					"Secret will be cleared",
+					fmt.Sprintf(
+						"%q is set on Graylog but not provided in secret_config for this apply; Graylog clears an omitted secret on update instead of preserving it, so this apply will remove it. Include it in secret_config (with a bumped secret_config_version) if it should stay set.",
+						k,
+					),
+				)
+			}
+		}
 	}
 
 	if config.Type.IsUnknown() || config.Config.IsUnknown() || config.Config.IsNull() {
@@ -398,7 +464,9 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 // — same reasoning as graylog_input's mapInputToState. model.Config is
 // read BEFORE being overwritten below, as the reference filterToReference
 // (config_filter.go) filters the response against — see this file's
-// top comment for why.
+// top comment for why. secret_keys_set is populated from each secret
+// key's {"is_set": true/false} response shape — see that attribute's
+// schema description and ModifyPlan's secret-clearing warning.
 func mapNotificationToState(notification *client.EventNotification, model *eventNotificationResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 	reference := model.Config
@@ -412,12 +480,22 @@ func mapNotificationToState(notification *client.EventNotification, model *event
 
 	secretKeys := client.NotificationSecretKeys(notifType)
 	public := make(map[string]interface{}, len(notification.Config))
+	setKeys := []attr.Value{}
 	for k, v := range notification.Config {
-		if k == "type" || secretKeys[k] {
+		if k == "type" {
+			continue
+		}
+		if secretKeys[k] {
+			if m, ok := v.(map[string]interface{}); ok {
+				if isSet, _ := m["is_set"].(bool); isSet {
+					setKeys = append(setKeys, types.StringValue(k))
+				}
+			}
 			continue
 		}
 		public[k] = v
 	}
+	model.SecretKeysSet = types.SetValueMust(types.StringType, setKeys)
 	public = filterToReference(public, reference, func() (map[string]bool, bool) {
 		return client.NotificationConfigKeys(notifType)
 	})

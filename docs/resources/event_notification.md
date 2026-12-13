@@ -102,12 +102,13 @@ resource "graylog_event_notification" "email" {
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
 - `description` (String) Description of the notification. Defaults to "".
-- `secret_config` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in config — omitting it here clears it in Graylog (confirmed empirically), it is not preserved.
+- `secret_config` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in config — omitting it here clears it in Graylog (confirmed empirically), it is not preserved. If a secret was set on Graylog outside this resource (the Graylog UI, or a pre-existing notification being imported) and secret_config is left unset here, an Update WILL silently clear it — ModifyPlan warns about this using secret_keys_set, below.
 - `secret_config_version` (String) Arbitrary value; bump it to signal that secret_config should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_config's value changes, since a write-only value alone never produces a diff.
 
 ### Read-Only
 
 - `id` (String) Server-assigned notification ID
+- `secret_keys_set` (Set of String) Secret/encrypted config keys currently set on the Graylog side (never their values) — informational, used by ModifyPlan's clearing warning.
 
 ## Import
 
@@ -123,6 +124,12 @@ terraform import graylog_event_notification.webhook 5f3759df1234567890abcdef
 # to "config": an import has no .tf config to compare against yet, so
 # it reads back every key this provider knows about for the
 # notification's type, which can be more than your own .tf config
-# actually sets. This is expected and safe — the next apply narrows
-# "config" down to exactly what you wrote, with no data loss.
+# actually sets. This is expected — but it is NOT data-loss-free: that
+# next apply resets every key not in your .tf to Graylog's own default
+# (e.g. a custom body_template set through the Graylog UI), and clears
+# any secret (basic_auth, ...) not provided in secret_config — Graylog
+# wipes an omitted secret on update rather than preserving it. Copy
+# whatever you want to keep into your .tf (and secret_config) before
+# applying — ModifyPlan warns about the secret case specifically, via
+# secret_keys_set.
 ```

@@ -48,7 +48,7 @@ func referenceConfig(model jsontypes.Normalized) (map[string]interface{}, bool) 
 // registry) only applies when there isn't — see this file's top
 // comment for why.
 //
-// Null handling is the subtle part, confirmed empirically, 2026-12-14:
+// Null handling is the subtle part, confirmed empirically, 2026-12-13:
 // a key missing from full, or present as JSON null, is USUALLY
 // Graylog's own padding default (e.g. "conditions" when "series" is
 // empty, or "cron_expression" when "use_cron_scheduling" is false) —
