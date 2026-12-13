@@ -67,3 +67,34 @@ resource "graylog_event_definition" "example" {
     }
   ]
 }
+
+# Cron scheduling instead of a fixed interval: use_cron_scheduling takes
+# a 6-field Quartz expression (seconds first — NOT standard 5-field
+# cron), cron_timezone an IANA zone id. search_within_ms and
+# execute_every_ms are still required even in cron mode (confirmed
+# empirically). Omit use_cron_scheduling entirely for interval
+# scheduling — don't set it to false explicitly, since this provider
+# can't distinguish an explicit false from Graylog's own default and
+# that would produce a permanent diff (see
+# client.EventDefinitionConfigKeyDefault's doc comment).
+resource "graylog_event_definition" "cron_example" {
+  title    = "Example cron-scheduled event definition"
+  priority = 2
+  state    = "ENABLED"
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query               = ""
+    streams             = []
+    group_by            = []
+    series              = []
+    use_cron_scheduling = true
+    cron_expression     = "0 */5 * * * ?" # every 5 minutes
+    cron_timezone       = "UTC"
+    search_within_ms    = 300000
+    execute_every_ms    = 60000
+    event_limit         = 100
+  })
+
+  notifications = []
+}

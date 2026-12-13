@@ -120,17 +120,72 @@ type createEventDefinitionRequest struct {
 //     "number" pair has been verified; other operators (<, >=, <=, ==)
 //     and boolean combinators (&&, ||) are presumed symmetric but
 //     unconfirmed.
+//
+// "use_cron_scheduling"/"cron_expression"/"cron_timezone" are an
+// alternative to the fixed "execute_every_ms" interval. Confirmed
+// empirically, 2026-12-13: cron_expression takes a 6-field Quartz
+// expression (seconds first, e.g. "0 */5 * * * ?" for every 5
+// minutes — NOT standard 5-field cron), cron_timezone an IANA zone id
+// (e.g. "UTC"); both search_within_ms and execute_every_ms remain
+// required even when use_cron_scheduling is true (confirmed via a
+// direct 400 — "Missing required properties: searchWithinMs
+// executeEveryMs" — when they were omitted), so this provider doesn't
+// special-case them away.
+//
+// "use_cron_scheduling" surfaced a variant of the same padding problem
+// its own doc comment above describes, but with a non-null default:
+// confirmed empirically, 2026-12-13, that an omitted
+// "use_cron_scheduling" always echoes back as the literal boolean
+// false, not null — the "v != nil" check that filters "conditions"/
+// "cron_expression"/"cron_timezone" (all null-by-default) doesn't
+// catch this. eventDefinitionConfigKeyDefaults below registers that
+// specific default so filterConfigToKnownKeys can drop it the same
+// way. A consequence: a user who explicitly sets
+// "use_cron_scheduling = false" in their own config (rather than
+// omitting it, which means the same thing) will see a permanent diff,
+// since the filtered state can never distinguish "explicitly false"
+// from "defaulted to false" — intentionally left unhandled rather than
+// guessed at, since Graylog's response gives this provider no way to
+// tell the two apart. Omit the key for interval scheduling; set it to
+// true for cron.
 var eventDefinitionConfigKeys = map[string]map[string]bool{
 	"aggregation-v1": {
-		"query":            true,
-		"streams":          true,
-		"group_by":         true,
-		"series":           true,
-		"conditions":       true,
-		"search_within_ms": true,
-		"execute_every_ms": true,
-		"event_limit":      true,
+		"query":               true,
+		"streams":             true,
+		"group_by":            true,
+		"series":              true,
+		"conditions":          true,
+		"search_within_ms":    true,
+		"execute_every_ms":    true,
+		"event_limit":         true,
+		"use_cron_scheduling": true,
+		"cron_expression":     true,
+		"cron_timezone":       true,
 	},
+}
+
+// eventDefinitionConfigKeyDefaults registers, per processor type and
+// config key, a non-null default value that Graylog echoes back when
+// the key was never set — see eventDefinitionConfigKeys' doc comment
+// for why this exists alongside the plain "v != nil" check.
+// filterConfigToKnownKeys drops a key whose response value equals its
+// registered default here, in addition to dropping null values.
+var eventDefinitionConfigKeyDefaults = map[string]map[string]interface{}{
+	"aggregation-v1": {
+		"use_cron_scheduling": false,
+	},
+}
+
+// EventDefinitionConfigKeyDefault returns the registered default value
+// for a processor type's config key, and whether one is registered at
+// all (see eventDefinitionConfigKeyDefaults' doc comment).
+func EventDefinitionConfigKeyDefault(processorType, key string) (interface{}, bool) {
+	defaults, ok := eventDefinitionConfigKeyDefaults[processorType]
+	if !ok {
+		return nil, false
+	}
+	v, ok := defaults[key]
+	return v, ok
 }
 
 // EventDefinitionConfigKeys returns the set of config keys this

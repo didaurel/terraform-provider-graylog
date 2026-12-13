@@ -127,6 +127,42 @@ func TestAccEventDefinitionResourceWithThreshold(t *testing.T) {
 	})
 }
 
+// TestAccEventDefinitionResourceWithCron proves cron scheduling
+// round-trips: use_cron_scheduling/cron_expression/cron_timezone are
+// set explicitly (a 6-field Quartz expression, seconds first — see
+// eventDefinitionConfigKeys' doc comment) alongside search_within_ms
+// and execute_every_ms, which stay required even in cron mode
+// (confirmed empirically, 2026-12-13).
+func TestAccEventDefinitionResourceWithCron(t *testing.T) {
+	resourceName := "graylog_event_definition.cron"
+	title := acctest.RandomWithPrefix("tf-acc-eventdef-cron")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventDefinitionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceCronConfig(title),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
 func testAccCheckEventDefinitionDestroy(s *terraform.State) error {
 	for _, rs := range s.RootModule().Resources {
 		if rs.Type != "graylog_event_definition" {
@@ -201,6 +237,32 @@ resource "graylog_event_definition" "threshold" {
     search_within_ms = 60000
     execute_every_ms = 60000
     event_limit      = 100
+  })
+
+  notifications = []
+}
+`, title)
+}
+
+func testAccEventDefinitionResourceCronConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_definition" "cron" {
+  title    = %q
+  priority = 2
+  state    = "DISABLED"
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query                = ""
+    streams              = []
+    group_by             = []
+    series               = []
+    use_cron_scheduling  = true
+    cron_expression      = "0 */5 * * * ?"
+    cron_timezone        = "UTC"
+    search_within_ms     = 60000
+    execute_every_ms     = 60000
+    event_limit          = 100
   })
 
   notifications = []

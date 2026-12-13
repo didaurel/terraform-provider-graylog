@@ -419,10 +419,13 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 // full unchanged if that type isn't registered at all. A key present
 // but JSON-null (confirmed empirically, 2026-12-12: Graylog returns
 // "conditions": null whenever "series" is empty, even though the
-// request never mentioned "conditions" at all) is also dropped —
-// otherwise a config that never set that key would gain a
-// server-injected "key": null that doesn't match the user's own
-// config, the same permanent-diff problem this filter exists to avoid.
+// request never mentioned "conditions" at all) is also dropped, and so
+// is a key whose value equals its registered non-null default (see
+// client.EventDefinitionConfigKeyDefault's doc comment —
+// "use_cron_scheduling" defaults to false, not null) — otherwise a
+// config that never set that key would gain a server-injected default
+// value that doesn't match the user's own config, the same
+// permanent-diff problem this filter exists to avoid.
 func filterConfigToKnownKeys(full map[string]interface{}, processorType string) map[string]interface{} {
 	knownKeys, ok := client.EventDefinitionConfigKeys(processorType)
 	if !ok {
@@ -430,9 +433,14 @@ func filterConfigToKnownKeys(full map[string]interface{}, processorType string) 
 	}
 	filtered := make(map[string]interface{}, len(knownKeys))
 	for k := range knownKeys {
-		if v, ok := full[k]; ok && v != nil {
-			filtered[k] = v
+		v, ok := full[k]
+		if !ok || v == nil {
+			continue
 		}
+		if def, hasDefault := client.EventDefinitionConfigKeyDefault(processorType, k); hasDefault && v == def {
+			continue
+		}
+		filtered[k] = v
 	}
 	return filtered
 }
