@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # This provider has no cgo dependency (same reasoning as .goreleaser.yml's
+  # build.env) — disabling it avoids needing a C compiler on the runner.
+  CGO_ENABLED: 0
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -40,6 +45,20 @@ jobs:
         run: |
           git diff --compact-summary --exit-code || \
             (echo; echo "Docs are stale — run 'make docs' locally and commit the result."; exit 1)
+
+  # Catches a go.mod/go.sum left dirty by a dependency bump (e.g. a
+  # Dependabot gomod PR) — goreleaser's `before.hooks` runs `go mod tidy`
+  # at release time and fails the release if that changes anything, so
+  # this surfaces the same problem earlier, in CI instead of at tag time.
+  tidy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - run: go mod tidy && git diff --exit-code go.mod go.sum
 
   lint:
     runs-on: ubuntu-latest

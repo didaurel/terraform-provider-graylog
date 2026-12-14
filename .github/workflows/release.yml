@@ -19,6 +19,11 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: true
+      - name: Check CHANGELOG is dated for this tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -qE "^## ${v//./\\.} \([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4}\)" CHANGELOG.md || {
+            echo "CHANGELOG.md has no dated '## ${v} (Month D, YYYY)' heading"; exit 1; }
       - name: Import GPG key
         uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6.3.0
         id: import_gpg

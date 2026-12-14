@@ -39,7 +39,7 @@ variable "graylog_token" {
 
 - `auth_type` (String) Authentication type: 'basic' (default) or 'token'. Inferred as 'token' if a token is set (via 'token' or GRAYLOG_TOKEN) and auth_type is left unset.
 - `endpoint` (String) Graylog API URL (e.g. https://graylog.example.com/api). Can also be set via the GRAYLOG_ENDPOINT environment variable.
-- `headers` (Map of String, Sensitive) Custom headers added to every API request (e.g. a bypass token for an auth proxy in front of Graylog). Marked sensitive since these commonly carry credentials.
+- `headers` (Map of String, Sensitive) Custom headers added to every API request (e.g. a bypass token for an auth proxy in front of Graylog). Marked sensitive since these commonly carry credentials. Applied after this provider's own auth/CSRF headers, so a key matching 'Authorization' or 'X-Requested-By' overrides them — this is intentional, to support proxies that require exactly those headers.
 - `password` (String, Sensitive) Password for Basic authentication. Can also be set via the GRAYLOG_PASSWORD environment variable.
 - `token` (String, Sensitive) Token for token authentication. Can also be set via the GRAYLOG_TOKEN environment variable.
 - `username` (String) Username for Basic authentication. Can also be set via the GRAYLOG_USERNAME environment variable.
