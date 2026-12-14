@@ -1,0 +1,87 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+)
+
+func TestAccLookupCacheResource(t *testing.T) {
+	resourceName := "graylog_lookup_cache.test"
+	name := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_cache"), "-", "_")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckLookupCacheDestroy,
+		Steps: []resource.TestStep{
+			// Create + Read
+			{
+				Config: testAccProviderConfig() + testAccLookupCacheResourceConfig(name, 1000),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "name", name),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+			},
+			// ImportState
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			// Update (config changes, full replace) + Read
+			{
+				Config: testAccProviderConfig() + testAccLookupCacheResourceConfig(name, 2000),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+			},
+		},
+	})
+}
+
+// testAccCheckLookupCacheDestroy verifies every graylog_lookup_cache in
+// the test's final state is actually gone from Graylog, not just absent
+// from Terraform state.
+func testAccCheckLookupCacheDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "graylog_lookup_cache" {
+			continue
+		}
+		cache, err := testAccClient().GetCache(context.Background(), rs.Primary.ID)
+		if err != nil {
+			return fmt.Errorf("error checking cache %s was destroyed: %w", rs.Primary.ID, err)
+		}
+		if cache != nil {
+			return fmt.Errorf("cache %s still exists in Graylog", rs.Primary.ID)
+		}
+	}
+	return nil
+}
+
+func testAccLookupCacheResourceConfig(name string, maxSize int) string {
+	return fmt.Sprintf(`
+resource "graylog_lookup_cache" "test" {
+  title       = %[1]q
+  description = "Created by an acceptance test"
+  name        = %[1]q
+
+  config = jsonencode({
+    type                     = "guava_cache"
+    max_size                 = %[2]d
+    expire_after_access      = 60
+    expire_after_access_unit = "SECONDS"
+    expire_after_write       = 0
+    expire_after_write_unit  = null
+    ignore_null              = null
+    ttl_empty                = null
+    ttl_empty_unit           = null
+  })
+}
+`, name, maxSize)
+}
