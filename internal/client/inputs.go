@@ -229,3 +229,81 @@ func (c *GraylogClient) DeleteInput(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+// InputState represents a Graylog input's run state (a separate resource
+// from the input definition itself — see package doc comment for the
+// general read/write asymmetry theme, and StartInput/StopInput below for
+// the specifics). "message_input" (a redundant copy of the Input itself)
+// and the failure-detail fields are in the raw response too but aren't
+// needed here, only State is.
+type InputState struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
+// GetInputState retrieves an input's current run state. Unlike GetInput,
+// a 404 here does not necessarily mean the input itself is gone — Graylog
+// returns the same 404 "No input state for input id ... on this node" when
+// the input exists but is simply stopped (confirmed empirically), so this
+// returns (nil, nil) for any 404 and leaves it to the caller to also check
+// GetInput if it needs to distinguish "stopped" from "deleted".
+// Endpoint: GET /system/inputstates/{inputId}
+func (c *GraylogClient) GetInputState(ctx context.Context, id string) (*InputState, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/inputstates/"+url.PathEscape(id), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var state InputState
+	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return &state, nil
+}
+
+// StartInput starts (or restarts) an input. Confirmed empirically: a
+// freshly created input is already running on its own (Graylog starts it
+// automatically, unlike streams which are created paused) — this is only
+// needed to (re)start one that was explicitly stopped.
+// Endpoint: PUT /system/inputstates/{inputId}
+func (c *GraylogClient) StartInput(ctx context.Context, id string) error {
+	resp, err := c.do(ctx, http.MethodPut, "/system/inputstates/"+url.PathEscape(id), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return apiError(resp)
+	}
+	return nil
+}
+
+// StopInput stops an input without deleting it.
+// Endpoint: DELETE /system/inputstates/{inputId}
+func (c *GraylogClient) StopInput(ctx context.Context, id string) error {
+	resp, err := c.do(ctx, http.MethodDelete, "/system/inputstates/"+url.PathEscape(id), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	// A 404 here means there's already no running state (already stopped,
+	// or the input itself is gone) — already-reached desired end state,
+	// same "404 = success" convention as DeleteInput.
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return apiError(resp)
+	}
+	return nil
+}

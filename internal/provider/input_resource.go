@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -53,6 +54,8 @@ type inputResourceModel struct {
 	SecretConfigurationVersion types.String         `tfsdk:"secret_configuration_version"`
 	CreatorUserID              types.String         `tfsdk:"creator_user_id"`
 	CreatedAt                  types.String         `tfsdk:"created_at"`
+	Started                    types.Bool           `tfsdk:"started"`
+	State                      types.String         `tfsdk:"state"`
 }
 
 // NewInputResource is the constructor called by the provider
@@ -137,6 +140,26 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Description: "Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)",
 				Computed:    true,
 			},
+			// Graylog starts every input automatically on creation
+			// (confirmed empirically — unlike graylog_stream, which is
+			// created paused). Default true preserves that behavior for
+			// anyone not setting this explicitly; set to false to stop it.
+			"started": schema.BoolAttribute{
+				Description: "Whether the input should be running. Defaults to true (Graylog's own default behavior on creation).",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
+			},
+			// Computed only — this reflects Graylog's actual reported run
+			// state (e.g. RUNNING, STARTING, FAILED), not something this
+			// provider can set directly. "STOPPED" is synthesized locally
+			// when no input state exists at all (Graylog has no such value
+			// of its own — confirmed empirically, absence of a state record
+			// is how "stopped" is represented).
+			"state": schema.StringAttribute{
+				Description: "The input's current run state as reported by Graylog, or \"STOPPED\" (synthesized by this provider) when not started. A transient value like STARTING can briefly appear right after a change.",
+				Computed:    true,
+			},
 		},
 	}
 }
@@ -201,8 +224,30 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
+	// Graylog starts every input automatically — only stop it if the plan
+	// wants started=false.
+	if !plan.Started.ValueBool() {
+		if err := r.client.StopInput(ctx, created.ID); err != nil {
+			resp.Diagnostics.AddError(
+				"Error stopping input",
+				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
+			)
+			return
+		}
+	}
+
+	inputState, err := r.client.GetInputState(ctx, created.ID)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading input state",
+			fmt.Sprintf("Could not read run state for input %s: %s", created.ID, err),
+		)
+		return
+	}
+
 	diags := r.mapInputToState(ctx, created, &plan)
 	resp.Diagnostics.Append(diags...)
+	r.mapInputStateToModel(inputState, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -228,8 +273,18 @@ func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 
+	inputState, err := r.client.GetInputState(ctx, state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading input state",
+			fmt.Sprintf("Could not read run state for input %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
 	diags := r.mapInputToState(ctx, input, &state)
 	resp.Diagnostics.Append(diags...)
+	r.mapInputStateToModel(inputState, &state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -282,8 +337,33 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
+	if plan.Started.ValueBool() != state.Started.ValueBool() {
+		if plan.Started.ValueBool() {
+			err = r.client.StartInput(ctx, state.ID.ValueString())
+		} else {
+			err = r.client.StopInput(ctx, state.ID.ValueString())
+		}
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error changing input run state",
+				fmt.Sprintf("Could not change run state for input %s: %s", state.ID.ValueString(), err),
+			)
+			return
+		}
+	}
+
+	inputState, err := r.client.GetInputState(ctx, state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading input state",
+			fmt.Sprintf("Could not read run state for input %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
 	diags := r.mapInputToState(ctx, updated, &plan)
 	resp.Diagnostics.Append(diags...)
+	r.mapInputStateToModel(inputState, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -437,6 +517,18 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 	}
 	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
+}
+
+// mapInputStateToModel maps an input's run state (nil if no state record
+// exists, i.e. stopped) onto started/state.
+func (r *inputResource) mapInputStateToModel(inputState *client.InputState, model *inputResourceModel) {
+	if inputState == nil {
+		model.Started = types.BoolValue(false)
+		model.State = types.StringValue("STOPPED")
+		return
+	}
+	model.Started = types.BoolValue(true)
+	model.State = types.StringValue(inputState.State)
 }
 
 // encryptedFieldNames fetches the input type's configuration metadata and

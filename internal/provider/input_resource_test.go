@@ -24,13 +24,15 @@ func TestAccInputResource(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckInputDestroy,
 		Steps: []resource.TestStep{
-			// Create + Read
+			// Create + Read — Graylog starts every input automatically.
 			{
-				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port),
+				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port, true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "title", title),
 					resource.TestCheckResourceAttr(resourceName, "type", "org.graylog2.inputs.gelf.http.GELFHttpInput"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
+					resource.TestCheckResourceAttr(resourceName, "started", "true"),
+					resource.TestCheckResourceAttrSet(resourceName, "state"),
 				),
 			},
 			// ImportState
@@ -41,9 +43,24 @@ func TestAccInputResource(t *testing.T) {
 			},
 			// Update + Read
 			{
-				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port+1),
+				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port+1, true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
+				),
+			},
+			// Stop it (started=false) — proves Update calls StopInput.
+			{
+				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port+1, false),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "started", "false"),
+					resource.TestCheckResourceAttr(resourceName, "state", "STOPPED"),
+				),
+			},
+			// Start it again (started=true) — proves toggling back works.
+			{
+				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port+1, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "started", "true"),
 				),
 			},
 		},
@@ -262,11 +279,12 @@ func testAccCheckInputDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccInputResourceConfig(title string, port int) string {
+func testAccInputResourceConfig(title string, port int, started bool) string {
 	return fmt.Sprintf(`
 resource "graylog_input" "test" {
-  title = %q
-  type  = "org.graylog2.inputs.gelf.http.GELFHttpInput"
+  title   = %q
+  type    = "org.graylog2.inputs.gelf.http.GELFHttpInput"
+  started = %t
 
   configuration = jsonencode({
     bind_address     = "0.0.0.0"
@@ -274,5 +292,5 @@ resource "graylog_input" "test" {
     recv_buffer_size = 262144
   })
 }
-`, title, port)
+`, title, started, port)
 }
