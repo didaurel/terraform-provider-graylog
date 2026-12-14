@@ -11,6 +11,7 @@ FEATURES:
 ENHANCEMENTS:
 
 * `graylog_stream`: `disabled` is now settable (pauses/resumes the stream), instead of always being activated on create with no way to change it afterward
+* `graylog_input`: new `started` attribute (starts/stops the input) and `state` attribute (Graylog's reported run state, or "STOPPED")
 
 ## 0.1.2 (December 14, 2026)
 
