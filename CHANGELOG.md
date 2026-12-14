@@ -8,6 +8,10 @@ FEATURES:
 * **New Resource:** `graylog_pipeline_rule`
 * **New Resource:** `graylog_pipeline`
 
+ENHANCEMENTS:
+
+* `graylog_stream`: `disabled` is now settable (pauses/resumes the stream), instead of always being activated on create with no way to change it afterward
+
 ## 0.1.2 (December 14, 2026)
 
 BUG FIXES:
