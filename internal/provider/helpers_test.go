@@ -32,6 +32,15 @@ func TestMapHasUnknownElement(t *testing.T) {
 			}),
 			want: true,
 		},
+		{
+			// The map itself being Unknown is handled by the separate
+			// config.Headers.IsUnknown() check in Configure — this case
+			// makes that division of responsibility explicit instead of
+			// leaving it an unstated assumption.
+			name: "fully unknown map",
+			m:    types.MapUnknown(types.StringType),
+			want: false,
+		},
 	}
 
 	for _, tt := range tests {
