@@ -8,6 +8,9 @@ FEATURES:
 * **New Resource:** `graylog_pipeline_rule`
 * **New Resource:** `graylog_pipeline`
 * **New Resource:** `graylog_pipeline_connection`
+* **New Resource:** `graylog_lookup_data_adapter`
+* **New Resource:** `graylog_lookup_cache`
+* **New Resource:** `graylog_lookup_table`
 
 ENHANCEMENTS:
 
