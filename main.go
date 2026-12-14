@@ -21,8 +21,11 @@ import (
 	"github.com/didaurel/terraform-provider-graylog/internal/provider"
 )
 
-// version is set at build time
-var version string = "dev"
+// version and commit are set at build time via -ldflags (see .goreleaser.yml)
+var (
+	version string = "dev"
+	commit  string = "none"
+)
 
 func main() {
 	var debug bool
@@ -30,6 +33,8 @@ func main() {
 	// Flag to enable debug mode (useful for development)
 	flag.BoolVar(&debug, "debug", false, "set to true to run the provider with support for debuggers like delve")
 	flag.Parse()
+
+	log.Printf("terraform-provider-graylog version=%s commit=%s", version, commit)
 
 	// Provider server options
 	opts := providerserver.ServeOpts{
