@@ -2,10 +2,13 @@
 //
 // Streams have a two-step create lifecycle: POST /streams creates it in a
 // PAUSED state (confirmed empirically: a freshly created stream always
-// comes back with "disabled": true) and returns only {"stream_id": "..."},
-// not the full object — a separate POST /streams/{id}/resume is required
-// to make it active, and a separate GET to fetch the full representation.
-// CreateStream does both so callers get a ready-to-use, active stream.
+// comes back with "disabled": true regardless of what's sent) and returns
+// only {"stream_id": "..."}, not the full object — a separate
+// POST /streams/{id}/resume (or /pause, its exact symmetric counterpart,
+// also confirmed empirically) is required to change that, and a separate
+// GET to fetch the full representation. CreateStream only creates and
+// fetches; whether to also resume it is the resource layer's decision
+// (driven by the "disabled" attribute), not baked in here.
 //
 // POST also wraps the payload under an "entity" key (confirmed via a real
 // 400 "entity cannot be null" / CreateEntityRequest error without it) —
@@ -125,8 +128,9 @@ func (c *GraylogClient) GetStreamByTitle(ctx context.Context, title string) (*St
 	}
 }
 
-// CreateStream creates a new stream, resumes it (see package doc comment),
-// and returns the full, active stream.
+// CreateStream creates a new stream and returns it (always paused at this
+// point — see package doc comment; the resource layer decides whether to
+// call ResumeStream afterward).
 // Endpoint: POST /streams
 func (c *GraylogClient) CreateStream(ctx context.Context, stream *Stream) (*Stream, error) {
 	jsonData, err := json.Marshal(createStreamRequest{Entity: stream})
@@ -149,18 +153,29 @@ func (c *GraylogClient) CreateStream(ctx context.Context, stream *Stream) (*Stre
 		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 
-	if err := c.ResumeStream(ctx, created.StreamID); err != nil {
-		return nil, fmt.Errorf("stream created but could not be activated: %w", err)
-	}
-
 	return c.GetStream(ctx, created.StreamID)
 }
 
-// ResumeStream activates a stream (new streams are created paused — see
-// package doc comment).
+// ResumeStream activates (unpauses) a stream.
 // Endpoint: POST /streams/{id}/resume
 func (c *GraylogClient) ResumeStream(ctx context.Context, id string) error {
 	resp, err := c.do(ctx, http.MethodPost, "/streams/"+url.PathEscape(id)+"/resume", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return apiError(resp)
+	}
+	return nil
+}
+
+// PauseStream pauses a stream (symmetric counterpart to ResumeStream,
+// confirmed empirically).
+// Endpoint: POST /streams/{id}/pause
+func (c *GraylogClient) PauseStream(ctx context.Context, id string) error {
+	resp, err := c.do(ctx, http.MethodPost, "/streams/"+url.PathEscape(id)+"/pause", nil)
 	if err != nil {
 		return err
 	}

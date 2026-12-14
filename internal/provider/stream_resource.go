@@ -8,8 +8,10 @@
 // index set rotation/retention strategies: a lot of surface area for a
 // first pass) — this resource manages the stream's own routing config
 // (title, description, index_set_id, matching_type,
-// remove_matches_from_default_stream) and activates it on create (see
-// internal/client/streams.go: new streams are created paused).
+// remove_matches_from_default_stream) plus its paused/active state via
+// "disabled" (Graylog creates new streams paused — see
+// internal/client/streams.go — this resource resumes/pauses to match the
+// configured "disabled" value, defaulting to active).
 package provider
 
 import (
@@ -20,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -106,9 +109,16 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Description: "Whether messages matching this stream are removed from the default stream",
 				Required:    true,
 			},
+			// Graylog creates every new stream paused regardless of what's
+			// sent on create (confirmed empirically) — this provider
+			// resumes/pauses it right after to match this value. Default
+			// false (active) preserves the pre-existing "always activate on
+			// create" behavior for anyone not setting it explicitly.
 			"disabled": schema.BoolAttribute{
-				Description: "Whether the stream is paused (computed by Graylog; this provider always activates streams it creates)",
+				Description: "Whether to pause the stream (stops routing messages into it, independent of destroying it). Defaults to false (active).",
+				Optional:    true,
 				Computed:    true,
+				Default:     booldefault.StaticBool(false),
 			},
 			// UseStateForUnknown: neither of these ever changes after
 			// creation, so there's no reason for every subsequent plan to
@@ -173,6 +183,27 @@ func (r *streamResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	// Graylog creates every stream paused — only resume if the plan wants
+	// it active (the default). If disabled=true was requested, it's
+	// already in that state, nothing to do.
+	if !plan.Disabled.ValueBool() {
+		if err := r.client.ResumeStream(ctx, created.ID); err != nil {
+			resp.Diagnostics.AddError(
+				"Error activating stream",
+				fmt.Sprintf("Stream %s was created but could not be activated: %s", created.ID, err),
+			)
+			return
+		}
+		created, err = r.client.GetStream(ctx, created.ID)
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error reading stream after activation",
+				fmt.Sprintf("Could not re-read stream %s: %s", created.ID, err),
+			)
+			return
+		}
+	}
+
 	r.mapStreamToState(created, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -232,6 +263,33 @@ func (r *streamResource) Update(ctx context.Context, req resource.UpdateRequest,
 			fmt.Sprintf("Could not update stream %s: %s", state.ID.ValueString(), err),
 		)
 		return
+	}
+
+	// disabled isn't a field UpdateStream's PUT body actually changes (see
+	// CreateStream's doc comment) — it's driven by the dedicated
+	// resume/pause endpoints, only called when the desired value differs
+	// from what's already in Graylog.
+	if plan.Disabled.ValueBool() != updated.Disabled {
+		if plan.Disabled.ValueBool() {
+			err = r.client.PauseStream(ctx, state.ID.ValueString())
+		} else {
+			err = r.client.ResumeStream(ctx, state.ID.ValueString())
+		}
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error changing stream pause state",
+				fmt.Sprintf("Could not change paused state for stream %s: %s", state.ID.ValueString(), err),
+			)
+			return
+		}
+		updated, err = r.client.GetStream(ctx, state.ID.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error reading stream after changing pause state",
+				fmt.Sprintf("Could not re-read stream %s: %s", state.ID.ValueString(), err),
+			)
+			return
+		}
 	}
 
 	r.mapStreamToState(updated, &plan)

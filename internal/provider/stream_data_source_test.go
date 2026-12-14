@@ -20,7 +20,7 @@ func TestAccStreamDataSource(t *testing.T) {
 		CheckDestroy:             testAccCheckStreamDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Created for the stream data source acceptance test") + `
+				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Created for the stream data source acceptance test", false) + `
 data "graylog_stream" "by_title" {
   title = graylog_stream.test.title
 }
@@ -28,7 +28,7 @@ data "graylog_stream" "by_title" {
 				Check: resource.TestCheckResourceAttrPair("data.graylog_stream.by_title", "id", "graylog_stream.test", "id"),
 			},
 			{
-				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Created for the stream data source acceptance test") + `
+				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Created for the stream data source acceptance test", false) + `
 data "graylog_stream" "by_id" {
   id = graylog_stream.test.id
 }

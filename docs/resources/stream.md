@@ -50,12 +50,12 @@ resource "graylog_stream" "audit_logs" {
 ### Optional
 
 - `description` (String) Description of the stream. Defaults to "".
+- `disabled` (Boolean) Whether to pause the stream (stops routing messages into it, independent of destroying it). Defaults to false (active).
 
 ### Read-Only
 
 - `created_at` (String) Timestamp the stream was created at (computed by Graylog)
 - `creator_user_id` (String) ID of the user that created the stream (computed by Graylog)
-- `disabled` (Boolean) Whether the stream is paused (computed by Graylog; this provider always activates streams it creates)
 - `id` (String) Server-assigned stream ID (used for import)
 - `is_default` (Boolean) Whether this is Graylog's built-in default stream (computed by Graylog)
 - `is_editable` (Boolean) Whether the stream can be edited (computed by Graylog; false for built-in streams)
