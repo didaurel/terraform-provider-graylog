@@ -570,7 +570,7 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 // apply that change asynchronously, so a node that hasn't caught up yet
 // would make this return a "started" that contradicts the plan's known
 // value and fail with "Provider produced inconsistent result after apply"
-// (confirmed as a real risk by audit n°24, not yet hit in practice: this
+// (identified as a real risk by audit n°24, not yet hit in practice: this
 // dev instance only has one node, where the local change is effectively
 // immediate). Only Read(), which has no "known" value to be consistent
 // with, uses this for started too.

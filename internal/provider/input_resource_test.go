@@ -12,6 +12,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 func TestAccInputResource(t *testing.T) {
@@ -293,4 +295,76 @@ resource "graylog_input" "test" {
   })
 }
 `, title, started, port)
+}
+
+// TestAggregateInputState covers aggregateInputState's multi-node
+// reconciliation logic with plain maps — the only way to exercise it
+// without an actual multi-node Graylog cluster (audit n°25).
+func TestAggregateInputState(t *testing.T) {
+	const id = "input-1"
+
+	tests := []struct {
+		name        string
+		states      map[string][]client.InputState
+		wantStarted bool
+		wantState   string
+	}{
+		{
+			name:        "absent everywhere",
+			states:      map[string][]client.InputState{"n1": {}, "n2": {}},
+			wantStarted: false,
+			wantState:   "STOPPED",
+		},
+		{
+			name: "running on both nodes",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "RUNNING"}},
+				"n2": {{ID: id, State: "RUNNING"}},
+			},
+			wantStarted: true,
+			wantState:   "RUNNING",
+		},
+		{
+			name: "failed on one node",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "RUNNING"}},
+				"n2": {{ID: id, State: "FAILED"}},
+			},
+			wantStarted: true,
+			wantState:   "FAILED",
+		},
+		{
+			name: "present on only one node",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "STARTING"}},
+				"n2": {},
+			},
+			wantStarted: true,
+			wantState:   "STARTING",
+		},
+		{
+			// Node IDs are sorted before iterating (n1 before n2), so the
+			// first non-RUNNING state found is deterministically n1's,
+			// regardless of Go's own (random) map iteration order.
+			name: "different states on two nodes, order must be deterministic",
+			states: map[string][]client.InputState{
+				"n2": {{ID: id, State: "STARTING"}},
+				"n1": {{ID: id, State: "FAILED"}},
+			},
+			wantStarted: true,
+			wantState:   "FAILED",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotStarted, gotState := aggregateInputState(tt.states, id)
+			if gotStarted != tt.wantStarted {
+				t.Errorf("started = %v, want %v", gotStarted, tt.wantStarted)
+			}
+			if gotState != tt.wantState {
+				t.Errorf("state = %q, want %q", gotState, tt.wantState)
+			}
+		})
+	}
 }
