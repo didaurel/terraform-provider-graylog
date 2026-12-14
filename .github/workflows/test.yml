@@ -60,6 +60,28 @@ jobs:
           cache: true
       - run: go mod tidy && git diff --exit-code go.mod go.sum
 
+  # Exercises goreleaser-action, .goreleaser.yml's syntax, and all 12
+  # OS/arch build combinations on every PR, without secrets — catches a
+  # breaking goreleaser-action/config change before a real tag does.
+  # --skip=sign,publish means it never touches GPG_PRIVATE_KEY/PASSPHRASE
+  # or the GitHub release itself, so no secrets are needed here. This does
+  # NOT cover ghaction-import-gpg (needs the real secrets), so a major bump
+  # of that action still needs a real (pre-release) tag to verify.
+  release-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: '~> v2'
+          args: release --snapshot --clean --skip=sign,publish
+
   lint:
     runs-on: ubuntu-latest
     steps:
