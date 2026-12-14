@@ -271,5 +271,6 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewGrokPatternResource,
 		NewPipelineRuleResource,
 		NewPipelineResource,
+		NewPipelineConnectionResource,
 	}
 }
