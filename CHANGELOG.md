@@ -5,6 +5,7 @@
 FEATURES:
 
 * **New Resource:** `graylog_grok_pattern`
+* **New Resource:** `graylog_pipeline_rule`
 
 ## 0.1.2 (December 14, 2026)
 
