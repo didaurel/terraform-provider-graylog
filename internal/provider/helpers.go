@@ -23,6 +23,18 @@ func stringOrEnv(v types.String, envVar string) string {
 	return os.Getenv(envVar)
 }
 
+// mapHasUnknownElement reports whether any value in m is unknown, even when
+// m itself is known (e.g. headers = { "X-Bypass" = random_password.x.result }
+// — the map is known at plan time, but that one element isn't).
+func mapHasUnknownElement(m types.Map) bool {
+	for _, v := range m.Elements() {
+		if v.IsUnknown() {
+			return true
+		}
+	}
+	return false
+}
+
 // clientFromProviderData extracts the configured *client.GraylogClient from
 // providerData, appending a diagnostic error if it's missing or of the
 // wrong type. Every resource/data source's Configure method needs exactly

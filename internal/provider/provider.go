@@ -97,7 +97,7 @@ func (p *GraylogProvider) Schema(ctx context.Context, req provider.SchemaRequest
 				Sensitive:   true,
 			},
 			"headers": schema.MapAttribute{
-				Description: "Custom headers added to every API request (e.g. a bypass token for an auth proxy in front of Graylog). Marked sensitive since these commonly carry credentials.",
+				Description: "Custom headers added to every API request (e.g. a bypass token for an auth proxy in front of Graylog). Marked sensitive since these commonly carry credentials. Applied after this provider's own auth/CSRF headers, so a key matching 'Authorization' or 'X-Requested-By' overrides them — this is intentional, to support proxies that require exactly those headers.",
 				Optional:    true,
 				Sensitive:   true,
 				ElementType: types.StringType,
@@ -157,6 +157,13 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 			path.Root("token"),
 			"Unknown Graylog Token",
 			"The provider cannot create the Graylog API client as there is an unknown configuration value for token.",
+		)
+	}
+	if config.Headers.IsUnknown() || mapHasUnknownElement(config.Headers) {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("headers"),
+			"Unknown Graylog API Header Value",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for headers. Set it statically, or apply the source resource first (e.g. with -target).",
 		)
 	}
 

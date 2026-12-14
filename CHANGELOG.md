@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.1 (Unreleased)
+## 0.1.2 (Unreleased)
+
+BUG FIXES:
+
+* `provider`: `headers` now returns a clear error when one of its values is unknown at plan time (e.g. derived from a resource that hasn't been applied yet), instead of an internal map-conversion error
+
+## 0.1.1 (December 14, 2026)
 
 ENHANCEMENTS:
 
