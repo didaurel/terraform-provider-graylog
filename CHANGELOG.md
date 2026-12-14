@@ -7,6 +7,7 @@ FEATURES:
 * **New Resource:** `graylog_grok_pattern`
 * **New Resource:** `graylog_pipeline_rule`
 * **New Resource:** `graylog_pipeline`
+* **New Resource:** `graylog_pipeline_connection`
 
 ENHANCEMENTS:
 
