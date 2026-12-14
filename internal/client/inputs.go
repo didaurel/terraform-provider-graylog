@@ -244,19 +244,20 @@ type InputState struct {
 // ListClusterInputStates retrieves every input's run state on every node,
 // keyed by node ID. The single-node /system/inputstates/{id} endpoint
 // (used in an earlier version of this provider) only acts on the node that
-// happens to receive the request — confirmed empirically to cause real,
-// intermittent drift on the official multi-node Graylog Helm chart: a
-// global input managed by graylog_input could show "started=false" after
-// being stopped via that endpoint even though it was still running on
-// every OTHER node, and a later Read hitting a different node could then
-// report a different state on each refresh. /cluster/inputstates (used by
-// ListClusterInputStates/StartInputCluster/StopInputCluster) acts (and
-// reports) across the whole cluster instead. There is no per-input filter
-// on this endpoint, so finding one input's state means scanning every
-// node's list — the resource layer does the aggregation (see
-// inputResource.mapInputStateToModel), since "started"/"state" need to
-// reconcile potentially-different per-node results into one value, not
-// just extract a single one.
+// happens to receive the request — per that endpoint's own error message
+// ("No input state for input id ... on this node"), confirming it's
+// node-scoped. The actual multi-node consequence (a global input managed
+// by graylog_input showing different started/state on each refresh,
+// depending on which node answers) is inferred from that, not reproduced
+// against a real multi-node cluster — this dev instance only has one node.
+// /cluster/inputstates (used by ListClusterInputStates/StartInputCluster/
+// StopInputCluster) acts and reports across the whole cluster instead,
+// confirmed empirically (PUT/DELETE/GET all keyed by node ID in their
+// response). There is no per-input filter on this endpoint, so finding one
+// input's state means scanning every node's list — the resource layer does
+// the aggregation (see aggregateInputState in the provider package), since
+// "started"/"state" need to reconcile potentially-different per-node
+// results into one value, not just extract a single one.
 // Endpoint: GET /cluster/inputstates
 func (c *GraylogClient) ListClusterInputStates(ctx context.Context) (map[string][]InputState, error) {
 	resp, err := c.do(ctx, http.MethodGet, "/cluster/inputstates", nil)

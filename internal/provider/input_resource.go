@@ -142,15 +142,17 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Computed:    true,
 			},
 			// Graylog starts every input automatically on creation, on
-			// every cluster node (confirmed empirically — unlike
-			// graylog_stream, which is created paused). Default true
-			// preserves that behavior for anyone not setting this
-			// explicitly; set to false to stop it. Uses the cluster-wide
-			// /cluster/inputstates endpoints, not the single-node
-			// /system/inputstates ones — those only acted on whichever
-			// node happened to receive the request, causing real drift on
-			// a multi-node Graylog cluster (the official Helm chart's
-			// default).
+			// every cluster node (confirmed empirically, single node on
+			// this dev instance — unlike graylog_stream, which is created
+			// paused). Default true preserves that behavior for anyone not
+			// setting this explicitly; set to false to stop it. Uses the
+			// cluster-wide /cluster/inputstates endpoints, not the
+			// single-node /system/inputstates ones — those only acted on
+			// whichever node happened to receive the request (per that
+			// endpoint's own "... on this node" error message), which would
+			// cause drift on an actual multi-node cluster (e.g. the
+			// official Helm chart's default), though that specific
+			// multi-node consequence is inferred, not reproduced here.
 			"started": schema.BoolAttribute{
 				Description: "Whether the input should be running, cluster-wide. Defaults to true (Graylog's own default behavior on creation).",
 				Optional:    true,
@@ -159,14 +161,12 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 			},
 			// Computed only — this reflects Graylog's actual reported run
 			// state, aggregated across every cluster node (see
-			// mapInputStateToModel): "RUNNING" only if every node agrees,
-			// otherwise the first non-RUNNING state found (e.g. FAILED on
-			// one node while RUNNING on another). "STOPPED" is synthesized
-			// locally when the input isn't present on any node (Graylog
-			// has no such value of its own — confirmed empirically,
-			// absence of a state record is how "stopped" is represented).
+			// aggregateInputState). "STOPPED" is synthesized locally when
+			// the input isn't present on any node (Graylog has no such
+			// value of its own — confirmed empirically, absence of a state
+			// record is how "stopped" is represented).
 			"state": schema.StringAttribute{
-				Description: "The input's current run state as reported by Graylog (aggregated across every cluster node — see this attribute's own doc comment in the provider source for the exact reconciliation rule), or \"STOPPED\" (synthesized by this provider) when not started anywhere. A transient value like STARTING can briefly appear right after a change.",
+				Description: "The input's current run state, aggregated across every cluster node: \"RUNNING\" if running on every node where present, otherwise the first other state found (e.g. FAILED on one node while RUNNING on another); \"STOPPED\" if present on no node. A transient value like STARTING can briefly appear right after a change.",
 				Computed:    true,
 			},
 		},
@@ -267,7 +267,12 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 
 	diags := r.mapInputToState(ctx, created, &plan)
 	resp.Diagnostics.Append(diags...)
-	r.mapInputStateToModel(states, created.ID, &plan)
+	// plan.Started already holds the value just acted on — leave it as
+	// is (see aggregateInputState's doc comment for why reading it back
+	// here would be unsafe on a multi-node cluster). Only "state" comes
+	// from the real aggregated result.
+	_, currentState := aggregateInputState(states, created.ID)
+	plan.State = types.StringValue(currentState)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -304,7 +309,12 @@ func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp
 
 	diags := r.mapInputToState(ctx, input, &state)
 	resp.Diagnostics.Append(diags...)
-	r.mapInputStateToModel(states, state.ID.ValueString(), &state)
+	// Read has no "known" plan value to stay consistent with, so (unlike
+	// Create/Update) both started and state come from the real aggregated
+	// result here.
+	started, currentState := aggregateInputState(states, state.ID.ValueString())
+	state.Started = types.BoolValue(started)
+	state.State = types.StringValue(currentState)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -383,7 +393,10 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 
 	diags := r.mapInputToState(ctx, updated, &plan)
 	resp.Diagnostics.Append(diags...)
-	r.mapInputStateToModel(states, state.ID.ValueString(), &plan)
+	// plan.Started already holds the value just acted on — same reasoning
+	// as Create, see aggregateInputState's doc comment.
+	_, currentState := aggregateInputState(states, state.ID.ValueString())
+	plan.State = types.StringValue(currentState)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -539,18 +552,29 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 	return diags
 }
 
-// mapInputStateToModel aggregates one input's run state across every
-// cluster node (states, from ListClusterInputStates) onto started/state.
-// "started" is true if the input is present on at least one node (absent
+// aggregateInputState reconciles one input's run state across every
+// cluster node (states, from ListClusterInputStates) into (started, state).
+// started is true if the input is present on at least one node (absent
 // everywhere, "STOPPED", is synthesized locally the same way as the old
-// single-node 404 — Graylog has no "STOPPED" state of its own). "state" is
+// single-node 404 — Graylog has no "STOPPED" state of its own). state is
 // "RUNNING" only if every node where the input is present reports RUNNING;
 // otherwise it's the first non-RUNNING state found, surfacing a
 // node-disagreement (e.g. one node FAILED while another is RUNNING) rather
 // than hiding it behind a possibly-stale single value. Node IDs are sorted
 // before iterating so this is deterministic — map iteration order in Go
 // is not, and this result is used for acceptance-test assertions too.
-func (r *inputResource) mapInputStateToModel(states map[string][]client.InputState, id string, model *inputResourceModel) {
+//
+// Deliberately a pure function, not a direct model-setter: Create/Update
+// must NOT overwrite "started" with this result (see their call sites) —
+// right after StartInputCluster/StopInputCluster, other cluster nodes
+// apply that change asynchronously, so a node that hasn't caught up yet
+// would make this return a "started" that contradicts the plan's known
+// value and fail with "Provider produced inconsistent result after apply"
+// (confirmed as a real risk by audit n°24, not yet hit in practice: this
+// dev instance only has one node, where the local change is effectively
+// immediate). Only Read(), which has no "known" value to be consistent
+// with, uses this for started too.
+func aggregateInputState(states map[string][]client.InputState, id string) (started bool, state string) {
 	nodeIDs := make([]string, 0, len(states))
 	for nodeID := range states {
 		nodeIDs = append(nodeIDs, nodeID)
@@ -576,16 +600,12 @@ func (r *inputResource) mapInputStateToModel(states map[string][]client.InputSta
 	}
 
 	if !present {
-		model.Started = types.BoolValue(false)
-		model.State = types.StringValue("STOPPED")
-		return
+		return false, "STOPPED"
 	}
-	model.Started = types.BoolValue(true)
 	if allRunning {
-		model.State = types.StringValue("RUNNING")
-	} else {
-		model.State = types.StringValue(firstNonRunning)
+		return true, "RUNNING"
 	}
+	return true, firstNonRunning
 }
 
 // encryptedFieldNames fetches the input type's configuration metadata and

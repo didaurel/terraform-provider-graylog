@@ -21,11 +21,6 @@ ENHANCEMENTS:
 * `graylog_stream`: `disabled` is now settable (pauses/resumes the stream), instead of always being activated on create with no way to change it afterward
 * `graylog_input`: new `started` attribute (starts/stops the input) and `state` attribute (Graylog's reported run state, or "STOPPED"), using the cluster-wide `/cluster/inputstates` endpoints so it behaves correctly on a multi-node Graylog cluster
 
-BUG FIXES:
-
-* `graylog_pipeline_rule`, `graylog_pipeline`: `title` is now read-only (Computed), since Graylog actually derives it from the `rule "NAME"`/`pipeline "NAME"` line inside `source` and silently overwrites whatever was sent — leaving it a settable, Required attribute could make `Create` fail with "Provider produced inconsistent result after apply" the moment the two diverged
-* `graylog_lookup_cache`, `graylog_lookup_data_adapter`: `config` no longer shows a permanent diff from extra keys Graylog pads a minimal config with (e.g. `guava_cache` adding back `expire_after_write_unit`, `ignore_null`, `ttl_empty`, `ttl_empty_unit`)
-
 ## 0.1.2 (December 14, 2026)
 
 BUG FIXES:

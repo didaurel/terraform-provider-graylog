@@ -79,7 +79,7 @@ variable "tls_key_password" {
 - `created_at` (String) Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)
 - `creator_user_id` (String) ID of the user that created the input (computed by Graylog)
 - `id` (String) Server-assigned input ID
-- `state` (String) The input's current run state as reported by Graylog (aggregated across every cluster node — see this attribute's own doc comment in the provider source for the exact reconciliation rule), or "STOPPED" (synthesized by this provider) when not started anywhere. A transient value like STARTING can briefly appear right after a change.
+- `state` (String) The input's current run state, aggregated across every cluster node: "RUNNING" if running on every node where present, otherwise the first other state found (e.g. FAILED on one node while RUNNING on another); "STOPPED" if present on no node. A transient value like STARTING can briefly appear right after a change.
 
 ## Import
 
