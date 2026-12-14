@@ -12,6 +12,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 func TestAccInputResource(t *testing.T) {
@@ -48,7 +50,7 @@ func TestAccInputResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},
-			// Stop it (started=false) — proves Update calls StopInput.
+			// Stop it (started=false) — proves Update calls StopInputCluster.
 			{
 				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port+1, false),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -293,4 +295,105 @@ resource "graylog_input" "test" {
   })
 }
 `, title, started, port)
+}
+
+// TestAggregateInputState covers aggregateInputState's multi-node
+// reconciliation logic with plain maps — the only way to exercise it
+// without an actual multi-node Graylog cluster (audit n°25).
+func TestAggregateInputState(t *testing.T) {
+	const id = "input-1"
+
+	tests := []struct {
+		name        string
+		states      map[string][]client.InputState
+		wantStarted bool
+		wantState   string
+		// repeat re-runs the same call this many times in a row (default
+		// 1 when zero) — only the deterministic-order case needs more
+		// than one: with just 2 node keys, an unsorted map iteration
+		// would still pick the "right" one about half the time, so a
+		// single run doesn't meaningfully guard against the sort being
+		// removed by accident (audit n°26).
+		repeat int
+	}{
+		{
+			name:        "absent everywhere",
+			states:      map[string][]client.InputState{"n1": {}, "n2": {}},
+			wantStarted: false,
+			wantState:   "STOPPED",
+		},
+		{
+			name: "running on both nodes",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "RUNNING"}},
+				"n2": {{ID: id, State: "RUNNING"}},
+			},
+			wantStarted: true,
+			wantState:   "RUNNING",
+		},
+		{
+			name: "failed on one node",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "RUNNING"}},
+				"n2": {{ID: id, State: "FAILED"}},
+			},
+			wantStarted: true,
+			wantState:   "FAILED",
+		},
+		{
+			name: "present on only one node",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "STARTING"}},
+				"n2": {},
+			},
+			wantStarted: true,
+			wantState:   "STARTING",
+		},
+		{
+			// A node's list contains every input, not just the one being
+			// looked up — proves the `if s.ID != id { continue }` filter
+			// actually works, not just that a single-input list happens
+			// to match.
+			name: "ignores other inputs' states on the same node",
+			states: map[string][]client.InputState{
+				"n1": {
+					{ID: "other-input", State: "FAILED"},
+					{ID: id, State: "RUNNING"},
+				},
+			},
+			wantStarted: true,
+			wantState:   "RUNNING",
+		},
+		{
+			// Node IDs are sorted before iterating (n1 before n2), so the
+			// first non-RUNNING state found is deterministically n1's,
+			// regardless of Go's own (random) map iteration order.
+			name: "different states on two nodes, order must be deterministic",
+			states: map[string][]client.InputState{
+				"n2": {{ID: id, State: "STARTING"}},
+				"n1": {{ID: id, State: "FAILED"}},
+			},
+			wantStarted: true,
+			wantState:   "FAILED",
+			repeat:      50,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repeat := tt.repeat
+			if repeat == 0 {
+				repeat = 1
+			}
+			for i := 0; i < repeat; i++ {
+				gotStarted, gotState := aggregateInputState(tt.states, id)
+				if gotStarted != tt.wantStarted {
+					t.Fatalf("iteration %d: started = %v, want %v", i, gotStarted, tt.wantStarted)
+				}
+				if gotState != tt.wantState {
+					t.Fatalf("iteration %d: state = %q, want %q", i, gotState, tt.wantState)
+				}
+			}
+		})
+	}
 }

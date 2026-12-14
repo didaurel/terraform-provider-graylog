@@ -14,14 +14,14 @@ Manages a Graylog pipeline rule, referenced by graylog_pipeline stages by title
 
 ```terraform
 # Minimal, intentionally trivial example — this provider only manages the
-# rule's title/description/source as opaque strings, it does not validate
-# or understand the Graylog Pipeline Rule Language (GRL) itself. Write real
-# rule bodies (has_field(), set_field(), etc.) and verify them against your
-# own Graylog instance (e.g. via the pipeline rule simulator in the UI)
-# before managing them here — an invalid source is rejected at apply time
-# with Graylog's own error details.
+# rule's description/source as opaque strings, it does not validate or
+# understand the Graylog Pipeline Rule Language (GRL) itself. "title" is
+# Computed, derived by Graylog from the `rule "NAME"` line below — there is
+# no separate title argument to set. Write real rule bodies (has_field(),
+# set_field(), etc.) and verify them against your own Graylog instance (e.g.
+# via the pipeline rule simulator in the UI) before managing them here — an
+# invalid source is rejected at apply time with Graylog's own error details.
 resource "graylog_pipeline_rule" "example" {
-  title       = "example_rule"
   description = "Always matches, does nothing"
 
   source = <<-EOT
@@ -40,7 +40,6 @@ resource "graylog_pipeline_rule" "example" {
 ### Required
 
 - `source` (String) The rule's source in the Graylog Pipeline Rule Language (GRL), e.g. 'rule "my_rule"\nwhen\n  true\nthen\nend'. An invalid source is rejected at apply time with Graylog's own syntax/semantic error details.
-- `title` (String) Title of the rule, referenced by graylog_pipeline stages. Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).
 
 ### Optional
 
@@ -52,6 +51,7 @@ resource "graylog_pipeline_rule" "example" {
 - `id` (String) Server-assigned pipeline rule ID (used for import)
 - `modified_at` (String) Timestamp the rule was last modified at (computed by Graylog, changes on every update)
 - `scope` (String) Graylog's internal scope for this rule (computed; always "DEFAULT" for rules managed by this provider)
+- `title` (String) Title of the rule (read-only — derived by Graylog from the `rule "NAME"` line inside source, not settable here). Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).
 
 ## Import
 

@@ -1,6 +1,18 @@
 // config_filter.go - shared filtering logic for the polymorphic
-// "config" JSON attribute on graylog_event_definition and
-// graylog_event_notification.
+// "config" JSON attribute on graylog_event_definition,
+// graylog_event_notification, graylog_lookup_cache and
+// graylog_lookup_data_adapter.
+//
+// The lookup resources hit the exact same padding problem empirically
+// (audit n°23, 2026-12-14): a minimal guava_cache config (5 keys) comes
+// back from Graylog with 4 extra null-valued keys
+// (expire_after_write_unit, ignore_null, ttl_empty, ttl_empty_unit) —
+// unlike event_definition/event_notification, there's no static per-type
+// key registry for lookup adapters/caches (there are ~11+2 types and this
+// provider doesn't maintain a hand-curated list for them), so their
+// fallback (used only when there's no reference at all, i.e. `terraform
+// import`'s first Read) is simply "every non-null key in the response"
+// (nonNullKeys) rather than a registry lookup.
 //
 // Graylog pads a minimal config back with extra keys at server-side
 // defaults (confirmed empirically for both aggregation-v1 and
@@ -97,4 +109,20 @@ func filterToReference(full map[string]interface{}, reference jsontypes.Normaliz
 		}
 	}
 	return filtered
+}
+
+// nonNullKeys returns the set of keys in full whose value isn't JSON null —
+// used as filterToReference's fallback for resources with no static
+// per-type key registry (graylog_lookup_cache, graylog_lookup_data_adapter:
+// see this file's top comment), where "every non-null key" is the only
+// generic, type-agnostic approximation of "what the user actually asked
+// for" available without one.
+func nonNullKeys(full map[string]interface{}) map[string]bool {
+	keys := make(map[string]bool, len(full))
+	for k, v := range full {
+		if v != nil {
+			keys[k] = true
+		}
+	}
+	return keys
 }

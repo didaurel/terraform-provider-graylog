@@ -13,22 +13,29 @@ import (
 
 func TestAccPipelineRuleResource(t *testing.T) {
 	resourceName := "graylog_pipeline_rule.test"
-	// Graylog titles are stored as identifiers in GRL source too (rule
-	// "<title>" ...) — same "no hyphen" reasoning as graylog_grok_pattern's
-	// name, kept consistent here even though titles aren't validated the
-	// same way, to avoid an unrelated acctest flake.
-	title := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_pipeline_rule"), "-", "_")
+	// This is the rule's name as embedded in `source` (rule "<name>" ...),
+	// NOT a separate "title" attribute — see testAccPipelineRuleResourceConfig.
+	// Graylog titles are stored as identifiers in GRL source too, same
+	// "no hyphen" reasoning as graylog_grok_pattern's name, kept consistent
+	// here even though titles aren't validated the same way, to avoid an
+	// unrelated acctest flake.
+	name := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_pipeline_rule"), "-", "_")
+	renamedName := name + "_renamed"
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckPipelineRuleDestroy,
 		Steps: []resource.TestStep{
-			// Create + Read
+			// Create + Read. "title" is Computed, derived by Graylog from
+			// the `rule "<name>"` line inside source (confirmed
+			// empirically: a request's own "title" field is silently
+			// overwritten) — asserting it here proves that derivation,
+			// not an independently-stored value.
 			{
-				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfig(title, "Created by an acceptance test"),
+				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfig(name, "Created by an acceptance test"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "title", title),
+					resource.TestCheckResourceAttr(resourceName, "title", name),
 					resource.TestCheckResourceAttr(resourceName, "description", "Created by an acceptance test"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttrSet(resourceName, "created_at"),
@@ -44,16 +51,31 @@ func TestAccPipelineRuleResource(t *testing.T) {
 			},
 			// Update (description) + Read
 			{
-				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfig(title, "Updated description"),
+				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfig(name, "Updated description"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "description", "Updated description"),
+				),
+			},
+			// Changing the rule's name INSIDE source (not a separate
+			// "title" attribute — there isn't one to set) updates the
+			// derived "title" too on a plain Update, no replace needed.
+			// This is the regression test for the actual bug fixed here:
+			// title used to be a Required, independently-set attribute,
+			// so the moment it diverged from source's own `rule "NAME"`
+			// (which every prior test happened to avoid, by always using
+			// the same string for both), Create failed with "Provider
+			// produced inconsistent result after apply".
+			{
+				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfig(renamedName, "Updated description"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", renamedName),
 				),
 			},
 			// Removing description entirely clears it to null server-side
 			// (confirmed empirically) — prove the provider surfaces that
 			// correctly instead of carrying the old value forward.
 			{
-				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfigNoDescription(title),
+				Config: testAccProviderConfig() + testAccPipelineRuleResourceConfigNoDescription(renamedName),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckNoResourceAttr(resourceName, "description"),
 				),
@@ -81,21 +103,22 @@ func testAccCheckPipelineRuleDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccPipelineRuleResourceConfig(title, description string) string {
+// testAccPipelineRuleResourceConfig takes "name" (the rule's name as it
+// appears inside source's `rule "<name>"` line) — there is no separate
+// "title" argument to set, "title" is Computed (see schema doc comment).
+func testAccPipelineRuleResourceConfig(name, description string) string {
 	return fmt.Sprintf(`
 resource "graylog_pipeline_rule" "test" {
-  title       = %q
   description = %q
   source      = "rule \"%s\"\nwhen\n  true\nthen\nend"
 }
-`, title, description, title)
+`, description, name)
 }
 
-func testAccPipelineRuleResourceConfigNoDescription(title string) string {
+func testAccPipelineRuleResourceConfigNoDescription(name string) string {
 	return fmt.Sprintf(`
 resource "graylog_pipeline_rule" "test" {
-  title  = %q
   source = "rule \"%s\"\nwhen\n  true\nthen\nend"
 }
-`, title, title)
+`, name)
 }

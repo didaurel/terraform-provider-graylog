@@ -85,7 +85,7 @@ func (r *lookupCacheResource) Schema(ctx context.Context, req resource.SchemaReq
 				},
 			},
 			"config": schema.StringAttribute{
-				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)), including \"type\" (\"guava_cache\" or \"none\"). See GET /system/lookup/types/caches on your instance for real field names and defaults. Marked sensitive for consistency with graylog_lookup_data_adapter, even though neither built-in cache type carries credentials today.",
+				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)), including \"type\" (\"guava_cache\" or \"none\"). guava_cache requires max_size, expire_after_access(_unit) and expire_after_write — other keys are optional with a Graylog-side default and don't need to be set (an omitted required key fails with a clear \"Missing required properties\" error at apply time). See GET /system/lookup/types/caches on your instance for real field names and defaults. Marked sensitive for consistency with graylog_lookup_data_adapter, even though neither built-in cache type carries credentials today.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 				Sensitive:   true,
@@ -236,8 +236,15 @@ func (r *lookupCacheResource) buildCache(plan *lookupCacheResourceModel) (*clien
 }
 
 // mapCacheToState maps API response fields to the Terraform state model.
+// config is filtered down to the reference's own keys (see
+// config_filter.go's top comment) — Graylog pads a minimal config with
+// extra null-valued keys (confirmed empirically for guava_cache), which
+// would otherwise show as a permanent diff against the user's own,
+// intentionally minimal config.
 func (r *lookupCacheResource) mapCacheToState(cache *client.Cache, model *lookupCacheResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+
+	reference := model.Config // captured before being overwritten below
 
 	model.ID = types.StringValue(cache.ID)
 	model.Title = types.StringValue(cache.Title)
@@ -250,7 +257,11 @@ func (r *lookupCacheResource) mapCacheToState(cache *client.Cache, model *lookup
 		model.ContentPack = types.StringValue(*cache.ContentPack)
 	}
 
-	configJSON, err := json.Marshal(cache.Config)
+	filtered := filterToReference(cache.Config, reference, func() (map[string]bool, bool) {
+		return nonNullKeys(cache.Config), true
+	})
+
+	configJSON, err := json.Marshal(filtered)
 	if err != nil {
 		diags.AddError("Error encoding config", err.Error())
 		return diags

@@ -64,13 +64,17 @@ func (r *pipelineResource) Schema(ctx context.Context, req resource.SchemaReques
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
-			// Mutable (no RequiresReplace — same behavior confirmed for
-			// graylog_pipeline_rule's title applies here too). Enforced
-			// unique by a MongoDB index, but a duplicate surfaces as a raw
-			// HTTP 500 (write error), not a clean 400.
+			// Computed, NOT settable: Graylog derives the real title from
+			// the `pipeline "NAME"` line inside source, overwriting
+			// whatever "title" was sent (confirmed empirically — same
+			// behavior, and same bug if left Required, as
+			// graylog_pipeline_rule's title; see client.Pipeline's doc
+			// comment). Titles are enforced unique by a MongoDB index; a
+			// duplicate surfaces as a raw HTTP 500 (write error), not a
+			// clean 400.
 			"title": schema.StringAttribute{
-				Description: "Title of the pipeline. Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
-				Required:    true,
+				Description: "Title of the pipeline (read-only — derived by Graylog from the `pipeline \"NAME\"` line inside source, not settable here). Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
+				Computed:    true,
 			},
 			// Optional only, NOT Computed+Default — same as
 			// graylog_pipeline_rule's description, Graylog genuinely
@@ -132,8 +136,10 @@ func (r *pipelineResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
+	// Title is intentionally not set — it's derived by Graylog from the
+	// `pipeline "NAME"` line inside Source (see client.Pipeline's doc
+	// comment), there's nothing meaningful to send here.
 	pipeline := &client.Pipeline{
-		Title:       plan.Title.ValueString(),
 		Description: stringPtrOrNil(plan.Description),
 		Source:      plan.Source.ValueString(),
 	}
@@ -192,8 +198,8 @@ func (r *pipelineResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
+	// Title is intentionally not set — see Create.
 	pipeline := &client.Pipeline{
-		Title:       plan.Title.ValueString(),
 		Description: stringPtrOrNil(plan.Description),
 		Source:      plan.Source.ValueString(),
 	}

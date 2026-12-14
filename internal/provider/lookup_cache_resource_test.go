@@ -65,6 +65,12 @@ func testAccCheckLookupCacheDestroy(s *terraform.State) error {
 }
 
 func testAccLookupCacheResourceConfig(name string, maxSize int) string {
+	// Deliberately minimal — only the keys guava_cache actually requires
+	// (confirmed via a real 400 "Missing required properties" error).
+	// Graylog pads the response with extra null-valued keys
+	// (expire_after_write_unit, ignore_null, ttl_empty, ttl_empty_unit);
+	// writing them here too would hide the filterToReference regression
+	// this minimal config is meant to catch (audit n°23).
 	return fmt.Sprintf(`
 resource "graylog_lookup_cache" "test" {
   title       = %[1]q
@@ -77,10 +83,6 @@ resource "graylog_lookup_cache" "test" {
     expire_after_access      = 60
     expire_after_access_unit = "SECONDS"
     expire_after_write       = 0
-    expire_after_write_unit  = null
-    ignore_null              = null
-    ttl_empty                = null
-    ttl_empty_unit           = null
   })
 }
 `, name, maxSize)

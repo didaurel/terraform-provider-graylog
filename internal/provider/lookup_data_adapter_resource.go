@@ -113,7 +113,7 @@ func (r *lookupDataAdapterResource) Schema(ctx context.Context, req resource.Sch
 			// (unlike graylog_input, there's no is_encrypted-style
 			// metadata here).
 			"config": schema.StringAttribute{
-				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)), including \"type\" (e.g. \"csvfile\"). Keys vary entirely by type — see GET /system/lookup/types/adapters on your instance for each type's real field names and defaults. Marked sensitive since some types' config carries credentials with no reliable way to tell which.",
+				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)), including \"type\" (e.g. \"csvfile\"). Keys vary entirely by type, and some are required while others are optional with a Graylog-side default — an omitted required key fails with a clear \"Missing required properties\" error at apply time. See GET /system/lookup/types/adapters on your instance for each type's real field names and defaults. Marked sensitive since some types' config carries credentials with no reliable way to tell which.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 				Sensitive:   true,
@@ -274,8 +274,15 @@ func (r *lookupDataAdapterResource) buildDataAdapter(plan *lookupDataAdapterReso
 }
 
 // mapDataAdapterToState maps API response fields to the Terraform state model.
+// config is filtered down to the reference's own keys (see
+// config_filter.go's top comment) — a precaution for adapter types that
+// pad the way guava_cache was confirmed to (only csvfile has actually been
+// tested, and it did NOT get extra keys back, but there are ~10 other
+// types this provider has never exercised).
 func (r *lookupDataAdapterResource) mapDataAdapterToState(adapter *client.DataAdapter, model *lookupDataAdapterResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+
+	reference := model.Config // captured before being overwritten below
 
 	model.ID = types.StringValue(adapter.ID)
 	model.Title = types.StringValue(adapter.Title)
@@ -299,7 +306,11 @@ func (r *lookupDataAdapterResource) mapDataAdapterToState(adapter *client.DataAd
 		model.ContentPack = types.StringValue(*adapter.ContentPack)
 	}
 
-	configJSON, err := json.Marshal(adapter.Config)
+	filtered := filterToReference(adapter.Config, reference, func() (map[string]bool, bool) {
+		return nonNullKeys(adapter.Config), true
+	})
+
+	configJSON, err := json.Marshal(filtered)
 	if err != nil {
 		diags.AddError("Error encoding config", err.Error())
 		return diags

@@ -75,16 +75,13 @@ resource "graylog_lookup_data_adapter" "test" {
   name        = "%[1]s_adapter"
 
   config = jsonencode({
-    type                    = "csvfile"
-    path                    = "/tmp/%[1]s.csv"
-    separator               = ","
-    quotechar               = "\""
-    key_column              = "key"
-    value_column            = "value"
-    check_interval          = 60
-    case_insensitive_lookup = false
-    multi_value_lookup      = false
-    cidr_lookup             = false
+    type           = "csvfile"
+    path           = "/tmp/%[1]s.csv"
+    separator      = ","
+    quotechar      = "\""
+    key_column     = "key"
+    value_column   = "value"
+    check_interval = 60
   })
 }
 
@@ -99,10 +96,6 @@ resource "graylog_lookup_cache" "test" {
     expire_after_access      = 60
     expire_after_access_unit = "SECONDS"
     expire_after_write       = 0
-    expire_after_write_unit  = null
-    ignore_null              = null
-    ttl_empty                = null
-    ttl_empty_unit           = null
   })
 }
 

@@ -36,7 +36,6 @@ resource "graylog_stream" "example" {
 }
 
 resource "graylog_pipeline" "example" {
-  title = "example_pipeline"
   source = <<-EOT
     pipeline "example_pipeline"
     stage 0 match either

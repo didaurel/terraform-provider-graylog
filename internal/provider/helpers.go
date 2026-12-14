@@ -2,6 +2,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -33,6 +34,29 @@ func mapHasUnknownElement(m types.Map) bool {
 		}
 	}
 	return false
+}
+
+// extractStringSet converts a types.Set of strings to []string. A single
+// shared implementation — this used to exist as three separate,
+// functionally-identical copies (roleResource.extractPermissions,
+// setToStringSlice on graylog_user, and one specific to
+// graylog_pipeline_connection), flagged as duplication by audit n°23.
+func extractStringSet(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	if set.IsNull() || set.IsUnknown() {
+		return []string{}, diags
+	}
+
+	elements := make([]types.String, 0, len(set.Elements()))
+	diags.Append(set.ElementsAs(ctx, &elements, false)...)
+
+	values := make([]string, len(elements))
+	for i, elem := range elements {
+		values[i] = elem.ValueString()
+	}
+
+	return values, diags
 }
 
 // clientFromProviderData extracts the configured *client.GraylogClient from

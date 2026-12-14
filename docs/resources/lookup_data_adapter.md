@@ -13,22 +13,25 @@ Manages a Graylog lookup table data adapter (the data source side of a lookup ta
 ## Example Usage
 
 ```terraform
+# Only the keys Graylog actually requires for csvfile (confirmed via a real
+# 400 "Missing required properties" error): path, separator, quotechar,
+# key_column, value_column and check_interval. case_insensitive_lookup,
+# multi_value_lookup and cidr_lookup are optional (Graylog-side defaults)
+# and left out here on purpose — see GET /system/lookup/types/adapters on
+# your instance for every type's full default_config.
 resource "graylog_lookup_data_adapter" "example" {
   title       = "Example CSV adapter"
   description = "Looks up values from a CSV file"
   name        = "example_csv_adapter"
 
   config = jsonencode({
-    type             = "csvfile"
-    path             = "/etc/graylog/lookup-table.csv"
-    separator        = ","
-    quotechar        = "\""
-    key_column       = "key"
-    value_column     = "value"
-    check_interval   = 60
-    case_insensitive_lookup = false
-    multi_value_lookup      = false
-    cidr_lookup             = false
+    type           = "csvfile"
+    path           = "/etc/graylog/lookup-table.csv"
+    separator      = ","
+    quotechar      = "\""
+    key_column     = "key"
+    value_column   = "value"
+    check_interval = 60
   })
 }
 ```
@@ -38,7 +41,7 @@ resource "graylog_lookup_data_adapter" "example" {
 
 ### Required
 
-- `config` (String, Sensitive) Type-specific configuration, as a JSON object (use jsonencode(...)), including "type" (e.g. "csvfile"). Keys vary entirely by type — see GET /system/lookup/types/adapters on your instance for each type's real field names and defaults. Marked sensitive since some types' config carries credentials with no reliable way to tell which.
+- `config` (String, Sensitive) Type-specific configuration, as a JSON object (use jsonencode(...)), including "type" (e.g. "csvfile"). Keys vary entirely by type, and some are required while others are optional with a Graylog-side default — an omitted required key fails with a clear "Missing required properties" error at apply time. See GET /system/lookup/types/adapters on your instance for each type's real field names and defaults. Marked sensitive since some types' config carries credentials with no reliable way to tell which.
 - `description` (String) Description of the data adapter
 - `name` (String) Unique name of the data adapter, referenced by graylog_lookup_table's data_adapter_id (via this resource's id, not this name)
 - `title` (String) Title of the data adapter

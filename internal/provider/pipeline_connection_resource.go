@@ -217,24 +217,3 @@ func (r *pipelineConnectionResource) mapConnectionToState(ctx context.Context, c
 
 	return diags
 }
-
-// extractStringSet converts a types.Set of strings to []string — same
-// purpose as roleResource.extractPermissions, extracted as a package-level
-// helper since it's also needed here, outside that type.
-func extractStringSet(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
-	var diags diag.Diagnostics
-
-	if set.IsNull() || set.IsUnknown() {
-		return []string{}, diags
-	}
-
-	elements := make([]types.String, 0, len(set.Elements()))
-	diags.Append(set.ElementsAs(ctx, &elements, false)...)
-
-	values := make([]string, len(elements))
-	for i, elem := range elements {
-		values[i] = elem.ValueString()
-	}
-
-	return values, diags
-}

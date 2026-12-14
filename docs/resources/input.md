@@ -72,14 +72,14 @@ variable "tls_key_password" {
 
 - `secret_configuration` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change. Removing a key here does not clear it in Graylog: an encrypted field omitted from an update is left unchanged server-side (confirmed empirically), so it stays stored, unused, rather than being erased.
 - `secret_configuration_version` (String) Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.
-- `started` (Boolean) Whether the input should be running. Defaults to true (Graylog's own default behavior on creation).
+- `started` (Boolean) Whether the input should be running, cluster-wide. Defaults to true (Graylog's own default behavior on creation).
 
 ### Read-Only
 
 - `created_at` (String) Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)
 - `creator_user_id` (String) ID of the user that created the input (computed by Graylog)
 - `id` (String) Server-assigned input ID
-- `state` (String) The input's current run state as reported by Graylog, or "STOPPED" (synthesized by this provider) when not started. A transient value like STARTING can briefly appear right after a change.
+- `state` (String) The input's current run state, aggregated across every cluster node: "RUNNING" if running on every node where present, otherwise the first other state found (e.g. FAILED on one node while RUNNING on another); "STOPPED" if present on no node. A transient value like STARTING can briefly appear right after a change.
 
 ## Import
 

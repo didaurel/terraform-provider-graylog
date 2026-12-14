@@ -2,6 +2,10 @@
 
 ## 0.1.3 (Unreleased)
 
+NOTES:
+
+* If you already manage a `graylog_stream` or `graylog_input` with Terraform and have since paused/stopped it outside Terraform (e.g. via the Graylog UI), your first `apply` after upgrading to this version will reactivate it: `disabled` on `graylog_stream` and `started` on `graylog_input` both default to their "active" value (`false`/`true`), matching this provider's pre-existing behavior on create, but now also enforced on every apply instead of only once.
+
 FEATURES:
 
 * **New Resource:** `graylog_grok_pattern`
@@ -15,7 +19,7 @@ FEATURES:
 ENHANCEMENTS:
 
 * `graylog_stream`: `disabled` is now settable (pauses/resumes the stream), instead of always being activated on create with no way to change it afterward
-* `graylog_input`: new `started` attribute (starts/stops the input) and `state` attribute (Graylog's reported run state, or "STOPPED")
+* `graylog_input`: new `started` attribute (starts/stops the input) and `state` attribute (Graylog's reported run state, or "STOPPED"), using the cluster-wide `/cluster/inputstates` endpoints so it behaves correctly on a multi-node Graylog cluster
 
 ## 0.1.2 (December 14, 2026)
 
