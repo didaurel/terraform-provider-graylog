@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 (Unreleased)
+
+FEATURES:
+
+* **New Resource:** `graylog_grok_pattern`
+
 ## 0.1.2 (December 14, 2026)
 
 BUG FIXES:

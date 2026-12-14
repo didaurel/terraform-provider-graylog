@@ -268,5 +268,6 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewUserTokenResource,
 		NewEventNotificationResource,
 		NewEventDefinitionResource,
+		NewGrokPatternResource,
 	}
 }
