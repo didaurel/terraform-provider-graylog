@@ -308,6 +308,13 @@ func TestAggregateInputState(t *testing.T) {
 		states      map[string][]client.InputState
 		wantStarted bool
 		wantState   string
+		// repeat re-runs the same call this many times in a row (default
+		// 1 when zero) — only the deterministic-order case needs more
+		// than one: with just 2 node keys, an unsorted map iteration
+		// would still pick the "right" one about half the time, so a
+		// single run doesn't meaningfully guard against the sort being
+		// removed by accident (audit n°26).
+		repeat int
 	}{
 		{
 			name:        "absent everywhere",
@@ -343,6 +350,21 @@ func TestAggregateInputState(t *testing.T) {
 			wantState:   "STARTING",
 		},
 		{
+			// A node's list contains every input, not just the one being
+			// looked up — proves the `if s.ID != id { continue }` filter
+			// actually works, not just that a single-input list happens
+			// to match.
+			name: "ignores other inputs' states on the same node",
+			states: map[string][]client.InputState{
+				"n1": {
+					{ID: "other-input", State: "FAILED"},
+					{ID: id, State: "RUNNING"},
+				},
+			},
+			wantStarted: true,
+			wantState:   "RUNNING",
+		},
+		{
 			// Node IDs are sorted before iterating (n1 before n2), so the
 			// first non-RUNNING state found is deterministically n1's,
 			// regardless of Go's own (random) map iteration order.
@@ -353,17 +375,24 @@ func TestAggregateInputState(t *testing.T) {
 			},
 			wantStarted: true,
 			wantState:   "FAILED",
+			repeat:      50,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotStarted, gotState := aggregateInputState(tt.states, id)
-			if gotStarted != tt.wantStarted {
-				t.Errorf("started = %v, want %v", gotStarted, tt.wantStarted)
+			repeat := tt.repeat
+			if repeat == 0 {
+				repeat = 1
 			}
-			if gotState != tt.wantState {
-				t.Errorf("state = %q, want %q", gotState, tt.wantState)
+			for i := 0; i < repeat; i++ {
+				gotStarted, gotState := aggregateInputState(tt.states, id)
+				if gotStarted != tt.wantStarted {
+					t.Fatalf("iteration %d: started = %v, want %v", i, gotStarted, tt.wantStarted)
+				}
+				if gotState != tt.wantState {
+					t.Fatalf("iteration %d: state = %q, want %q", i, gotState, tt.wantState)
+				}
 			}
 		})
 	}
