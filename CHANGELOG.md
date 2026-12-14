@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (Unreleased)
+
+ENHANCEMENTS:
+
+* `provider`: `headers` is now marked sensitive, since it's commonly used to carry credentials (e.g. a bypass token for an auth proxy in front of Graylog)
+
 ## 0.1.0 (December 13, 2026)
 
 Initial release.

@@ -97,8 +97,9 @@ func (p *GraylogProvider) Schema(ctx context.Context, req provider.SchemaRequest
 				Sensitive:   true,
 			},
 			"headers": schema.MapAttribute{
-				Description: "Custom headers added to every API request",
+				Description: "Custom headers added to every API request (e.g. a bypass token for an auth proxy in front of Graylog). Marked sensitive since these commonly carry credentials.",
 				Optional:    true,
+				Sensitive:   true,
 				ElementType: types.StringType,
 			},
 		},
