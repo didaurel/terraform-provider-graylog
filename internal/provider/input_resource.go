@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
@@ -140,24 +141,32 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Description: "Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)",
 				Computed:    true,
 			},
-			// Graylog starts every input automatically on creation
-			// (confirmed empirically — unlike graylog_stream, which is
-			// created paused). Default true preserves that behavior for
-			// anyone not setting this explicitly; set to false to stop it.
+			// Graylog starts every input automatically on creation, on
+			// every cluster node (confirmed empirically — unlike
+			// graylog_stream, which is created paused). Default true
+			// preserves that behavior for anyone not setting this
+			// explicitly; set to false to stop it. Uses the cluster-wide
+			// /cluster/inputstates endpoints, not the single-node
+			// /system/inputstates ones — those only acted on whichever
+			// node happened to receive the request, causing real drift on
+			// a multi-node Graylog cluster (the official Helm chart's
+			// default).
 			"started": schema.BoolAttribute{
-				Description: "Whether the input should be running. Defaults to true (Graylog's own default behavior on creation).",
+				Description: "Whether the input should be running, cluster-wide. Defaults to true (Graylog's own default behavior on creation).",
 				Optional:    true,
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 			},
 			// Computed only — this reflects Graylog's actual reported run
-			// state (e.g. RUNNING, STARTING, FAILED), not something this
-			// provider can set directly. "STOPPED" is synthesized locally
-			// when no input state exists at all (Graylog has no such value
-			// of its own — confirmed empirically, absence of a state record
-			// is how "stopped" is represented).
+			// state, aggregated across every cluster node (see
+			// mapInputStateToModel): "RUNNING" only if every node agrees,
+			// otherwise the first non-RUNNING state found (e.g. FAILED on
+			// one node while RUNNING on another). "STOPPED" is synthesized
+			// locally when the input isn't present on any node (Graylog
+			// has no such value of its own — confirmed empirically,
+			// absence of a state record is how "stopped" is represented).
 			"state": schema.StringAttribute{
-				Description: "The input's current run state as reported by Graylog, or \"STOPPED\" (synthesized by this provider) when not started. A transient value like STARTING can briefly appear right after a change.",
+				Description: "The input's current run state as reported by Graylog (aggregated across every cluster node — see this attribute's own doc comment in the provider source for the exact reconciliation rule), or \"STOPPED\" (synthesized by this provider) when not started anywhere. A transient value like STARTING can briefly appear right after a change.",
 				Computed:    true,
 			},
 		},
@@ -224,10 +233,21 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	// Graylog starts every input automatically — only stop it if the plan
-	// wants started=false.
+	// Record the id as soon as the input itself exists — if StopInputCluster
+	// below fails, the input is still tracked in state (and gets marked
+	// tainted/replaced) instead of becoming an orphan Terraform doesn't
+	// know about, which would otherwise cause a duplicate on the next
+	// apply. Same reasoning applies to graylog_stream's Create.
+	plan.ID = types.StringValue(created.ID)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), created.ID)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Graylog starts every input automatically, cluster-wide — only stop
+	// it if the plan wants started=false.
 	if !plan.Started.ValueBool() {
-		if err := r.client.StopInput(ctx, created.ID); err != nil {
+		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
 			resp.Diagnostics.AddError(
 				"Error stopping input",
 				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
@@ -236,7 +256,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		}
 	}
 
-	inputState, err := r.client.GetInputState(ctx, created.ID)
+	states, err := r.client.ListClusterInputStates(ctx)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading input state",
@@ -247,7 +267,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 
 	diags := r.mapInputToState(ctx, created, &plan)
 	resp.Diagnostics.Append(diags...)
-	r.mapInputStateToModel(inputState, &plan)
+	r.mapInputStateToModel(states, created.ID, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -273,7 +293,7 @@ func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 
-	inputState, err := r.client.GetInputState(ctx, state.ID.ValueString())
+	states, err := r.client.ListClusterInputStates(ctx)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading input state",
@@ -284,7 +304,7 @@ func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp
 
 	diags := r.mapInputToState(ctx, input, &state)
 	resp.Diagnostics.Append(diags...)
-	r.mapInputStateToModel(inputState, &state)
+	r.mapInputStateToModel(states, state.ID.ValueString(), &state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -339,9 +359,9 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 
 	if plan.Started.ValueBool() != state.Started.ValueBool() {
 		if plan.Started.ValueBool() {
-			err = r.client.StartInput(ctx, state.ID.ValueString())
+			err = r.client.StartInputCluster(ctx, state.ID.ValueString())
 		} else {
-			err = r.client.StopInput(ctx, state.ID.ValueString())
+			err = r.client.StopInputCluster(ctx, state.ID.ValueString())
 		}
 		if err != nil {
 			resp.Diagnostics.AddError(
@@ -352,7 +372,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
-	inputState, err := r.client.GetInputState(ctx, state.ID.ValueString())
+	states, err := r.client.ListClusterInputStates(ctx)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading input state",
@@ -363,7 +383,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 
 	diags := r.mapInputToState(ctx, updated, &plan)
 	resp.Diagnostics.Append(diags...)
-	r.mapInputStateToModel(inputState, &plan)
+	r.mapInputStateToModel(states, state.ID.ValueString(), &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -519,16 +539,53 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 	return diags
 }
 
-// mapInputStateToModel maps an input's run state (nil if no state record
-// exists, i.e. stopped) onto started/state.
-func (r *inputResource) mapInputStateToModel(inputState *client.InputState, model *inputResourceModel) {
-	if inputState == nil {
+// mapInputStateToModel aggregates one input's run state across every
+// cluster node (states, from ListClusterInputStates) onto started/state.
+// "started" is true if the input is present on at least one node (absent
+// everywhere, "STOPPED", is synthesized locally the same way as the old
+// single-node 404 — Graylog has no "STOPPED" state of its own). "state" is
+// "RUNNING" only if every node where the input is present reports RUNNING;
+// otherwise it's the first non-RUNNING state found, surfacing a
+// node-disagreement (e.g. one node FAILED while another is RUNNING) rather
+// than hiding it behind a possibly-stale single value. Node IDs are sorted
+// before iterating so this is deterministic — map iteration order in Go
+// is not, and this result is used for acceptance-test assertions too.
+func (r *inputResource) mapInputStateToModel(states map[string][]client.InputState, id string, model *inputResourceModel) {
+	nodeIDs := make([]string, 0, len(states))
+	for nodeID := range states {
+		nodeIDs = append(nodeIDs, nodeID)
+	}
+	sort.Strings(nodeIDs)
+
+	present := false
+	allRunning := true
+	firstNonRunning := ""
+	for _, nodeID := range nodeIDs {
+		for _, s := range states[nodeID] {
+			if s.ID != id {
+				continue
+			}
+			present = true
+			if s.State != "RUNNING" {
+				allRunning = false
+				if firstNonRunning == "" {
+					firstNonRunning = s.State
+				}
+			}
+		}
+	}
+
+	if !present {
 		model.Started = types.BoolValue(false)
 		model.State = types.StringValue("STOPPED")
 		return
 	}
 	model.Started = types.BoolValue(true)
-	model.State = types.StringValue(inputState.State)
+	if allRunning {
+		model.State = types.StringValue("RUNNING")
+	} else {
+		model.State = types.StringValue(firstNonRunning)
+	}
 }
 
 // encryptedFieldNames fetches the input type's configuration metadata and

@@ -33,9 +33,18 @@ import (
 )
 
 // PipelineRule represents a Graylog pipeline rule.
+//
+// Title is NOT settable, despite the API accepting it in the request body
+// (confirmed empirically, 2026-12-14): Graylog derives the real title from
+// the `rule "NAME"` line inside Source, overwriting whatever "title" was
+// sent — a POST with title="a" and `rule "b"` in the source comes back
+// with title="b". Title has `omitempty` here and this provider never sets
+// it on Create/Update, since there's nothing meaningful to send (every
+// test configuration happened to use the same string for both, masking
+// this until a deliberately-divergent test caught it).
 type PipelineRule struct {
 	ID          string  `json:"id,omitempty"`
-	Title       string  `json:"title"`
+	Title       string  `json:"title,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Source      string  `json:"source"`
 	CreatedAt   string  `json:"created_at,omitempty"`

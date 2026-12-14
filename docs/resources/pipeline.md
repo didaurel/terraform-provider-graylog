@@ -14,13 +14,15 @@ Manages a Graylog pipeline
 
 ```terraform
 # Minimal, intentionally trivial example — this provider only manages the
-# pipeline's title/description/source as opaque strings, it does not parse
-# or validate Graylog's pipeline DSL itself, and Graylog does not validate
-# that a referenced rule title actually exists (it just never matches if
-# not). Referencing graylog_pipeline_rule.example.title below still gives
-# Terraform a correct create/destroy ordering via normal interpolation.
+# pipeline's description/source as opaque strings, it does not parse or
+# validate Graylog's pipeline DSL itself, and Graylog does not validate that
+# a referenced rule title actually exists (it just never matches if not).
+# "title" on both resources below is Computed, derived by Graylog from the
+# `rule "NAME"` / `pipeline "NAME"` line in source — there is no separate
+# title argument to set. Referencing graylog_pipeline_rule.example.title
+# still gives Terraform a correct create/destroy ordering via normal
+# interpolation.
 resource "graylog_pipeline_rule" "example" {
-  title = "example_rule"
   source = <<-EOT
     rule "example_rule"
     when
@@ -31,7 +33,6 @@ resource "graylog_pipeline_rule" "example" {
 }
 
 resource "graylog_pipeline" "example" {
-  title       = "example_pipeline"
   description = "Runs example_rule on every message"
 
   source = <<-EOT
@@ -49,7 +50,6 @@ resource "graylog_pipeline" "example" {
 ### Required
 
 - `source` (String) The pipeline's source in Graylog's pipeline DSL, e.g. 'pipeline "my_pipeline"\nstage 0 match either\nrule "my_rule"\nend'. A syntactically invalid source is rejected at apply time, but a rule title that doesn't exist is NOT validated by Graylog and will simply never match.
-- `title` (String) Title of the pipeline. Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).
 
 ### Optional
 
@@ -61,6 +61,7 @@ resource "graylog_pipeline" "example" {
 - `id` (String) Server-assigned pipeline ID (used for import)
 - `modified_at` (String) Timestamp the pipeline was last modified at (computed by Graylog, changes on every update)
 - `scope` (String) Graylog's internal scope for this pipeline (computed; always "DEFAULT" for pipelines managed by this provider)
+- `title` (String) Title of the pipeline (read-only — derived by Graylog from the `pipeline "NAME"` line inside source, not settable here). Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).
 
 ## Import
 

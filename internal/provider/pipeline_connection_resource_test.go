@@ -114,7 +114,6 @@ resource "graylog_stream" "test" {
 }
 
 resource "graylog_pipeline" "test" {
-  title  = %[2]q
   source = "pipeline \"%[2]s\"\nstage 0 match either\nend"
 }
 

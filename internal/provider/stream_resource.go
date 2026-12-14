@@ -183,6 +183,17 @@ func (r *streamResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	// Record the id as soon as the stream itself exists — if ResumeStream
+	// below fails, the stream is still tracked in state (and gets marked
+	// tainted/replaced) instead of becoming an orphan Terraform doesn't
+	// know about, which would otherwise cause a duplicate on the next
+	// apply. Same reasoning applies to graylog_input's Create.
+	plan.ID = types.StringValue(created.ID)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), created.ID)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	// Graylog creates every stream paused — only resume if the plan wants
 	// it active (the default). If disabled=true was requested, it's
 	// already in that state, nothing to do.

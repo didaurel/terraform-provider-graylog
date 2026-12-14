@@ -23,9 +23,13 @@ import (
 )
 
 // Pipeline represents a Graylog pipeline.
+//
+// Title is NOT settable, same reasoning (and same empirical confirmation)
+// as PipelineRule.Title: Graylog derives it from the `pipeline "NAME"`
+// line inside Source, overwriting whatever "title" was sent.
 type Pipeline struct {
 	ID          string  `json:"id,omitempty"`
-	Title       string  `json:"title"`
+	Title       string  `json:"title,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Source      string  `json:"source"`
 	CreatedAt   string  `json:"created_at,omitempty"`

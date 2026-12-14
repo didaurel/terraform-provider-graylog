@@ -66,13 +66,19 @@ func (r *pipelineRuleResource) Schema(ctx context.Context, req resource.SchemaRe
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
-			// Mutable (no RequiresReplace — confirmed empirically). Titles
-			// are enforced unique by a MongoDB index, but a duplicate
-			// surfaces as a raw HTTP 500 (write error), not a clean 400 —
-			// Graylog doesn't pre-validate this.
+			// Computed, NOT settable: Graylog derives the real title from
+			// the `rule "NAME"` line inside source, overwriting whatever a
+			// "title" field in the request says (confirmed empirically —
+			// see client.PipelineRule's doc comment). A Required title here
+			// would make Create fail with "Provider produced inconsistent
+			// result" the moment it ever differed from the source's own
+			// name — change the rule's name by editing source, not a
+			// separate attribute. Titles are enforced unique by a MongoDB
+			// index; a duplicate surfaces as a raw HTTP 500 (write error),
+			// not a clean 400 — Graylog doesn't pre-validate this.
 			"title": schema.StringAttribute{
-				Description: "Title of the rule, referenced by graylog_pipeline stages. Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
-				Required:    true,
+				Description: "Title of the rule (read-only — derived by Graylog from the `rule \"NAME\"` line inside source, not settable here). Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
+				Computed:    true,
 			},
 			// Optional only, NOT Computed+Default — Graylog genuinely
 			// preserves null here (confirmed: omitted on create -> null,
@@ -127,8 +133,10 @@ func (r *pipelineRuleResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
+	// Title is intentionally not set — it's derived by Graylog from the
+	// `rule "NAME"` line inside Source (see client.PipelineRule's doc
+	// comment), there's nothing meaningful to send here.
 	rule := &client.PipelineRule{
-		Title:       plan.Title.ValueString(),
 		Description: stringPtrOrNil(plan.Description),
 		Source:      plan.Source.ValueString(),
 	}
@@ -188,8 +196,8 @@ func (r *pipelineRuleResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
+	// Title is intentionally not set — see Create.
 	rule := &client.PipelineRule{
-		Title:       plan.Title.ValueString(),
 		Description: stringPtrOrNil(plan.Description),
 		Source:      plan.Source.ValueString(),
 	}

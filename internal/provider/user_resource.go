@@ -171,7 +171,7 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	// Convert the roles Set to a plain []string for the API
-	roles, diags := setToStringSlice(ctx, plan.Roles)
+	roles, diags := extractStringSet(ctx, plan.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -255,7 +255,7 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	roles, diags := setToStringSlice(ctx, plan.Roles)
+	roles, diags := extractStringSet(ctx, plan.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -341,21 +341,4 @@ func (r *userResource) mapUserToState(ctx context.Context, user *client.User, mo
 	rolesSet, d := types.SetValueFrom(ctx, types.StringType, user.Roles)
 	diags.Append(d...)
 	model.Roles = rolesSet
-}
-
-// setToStringSlice converts a types.Set to a plain []string
-func setToStringSlice(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
-	if set.IsNull() || set.IsUnknown() {
-		return []string{}, nil
-	}
-
-	var elements []types.String
-	diags := set.ElementsAs(ctx, &elements, false)
-
-	result := make([]string, len(elements))
-	for i, e := range elements {
-		result[i] = e.ValueString()
-	}
-
-	return result, diags
 }

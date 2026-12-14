@@ -48,7 +48,7 @@ func TestAccInputResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},
-			// Stop it (started=false) — proves Update calls StopInput.
+			// Stop it (started=false) — proves Update calls StopInputCluster.
 			{
 				Config: testAccProviderConfig() + testAccInputResourceConfig(title, port+1, false),
 				Check: resource.ComposeAggregateTestCheckFunc(

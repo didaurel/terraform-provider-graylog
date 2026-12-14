@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -129,7 +128,7 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	// 2. Convert the Terraform model to the API struct
-	permissions, diags := r.extractPermissions(ctx, plan.Permissions)
+	permissions, diags := extractStringSet(ctx, plan.Permissions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -210,7 +209,7 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 
 	// 2. Prepare the update
-	permissions, diags := r.extractPermissions(ctx, plan.Permissions)
+	permissions, diags := extractStringSet(ctx, plan.Permissions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -306,23 +305,4 @@ func (v permissionsValidator) ValidateSet(ctx context.Context, req validator.Set
 			return
 		}
 	}
-}
-
-// extractPermissions converts types.Set to []string
-func (r *roleResource) extractPermissions(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
-	var diags diag.Diagnostics
-
-	if set.IsNull() || set.IsUnknown() {
-		return []string{}, diags
-	}
-
-	elements := make([]types.String, 0, len(set.Elements()))
-	diags.Append(set.ElementsAs(ctx, &elements, false)...)
-
-	permissions := make([]string, len(elements))
-	for i, elem := range elements {
-		permissions[i] = elem.ValueString()
-	}
-
-	return permissions, diags
 }
