@@ -59,6 +59,28 @@ func extractStringSet(ctx context.Context, set types.Set) ([]string, diag.Diagno
 	return values, diags
 }
 
+// extractStringList converts a types.List of strings to []string. Same
+// reasoning as extractStringSet, but for attributes where element order is
+// meaningful (e.g. graylog_ldap_authentication_backend's email_attributes,
+// where Graylog tries each attribute in order).
+func extractStringList(ctx context.Context, list types.List) ([]string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	if list.IsNull() || list.IsUnknown() {
+		return []string{}, diags
+	}
+
+	elements := make([]types.String, 0, len(list.Elements()))
+	diags.Append(list.ElementsAs(ctx, &elements, false)...)
+
+	values := make([]string, len(elements))
+	for i, elem := range elements {
+		values[i] = elem.ValueString()
+	}
+
+	return values, diags
+}
+
 // clientFromProviderData extracts the configured *client.GraylogClient from
 // providerData, appending a diagnostic error if it's missing or of the
 // wrong type. Every resource/data source's Configure method needs exactly

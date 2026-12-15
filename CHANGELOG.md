@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 (Unreleased)
+
+FEATURES:
+
+* **New Resource:** `graylog_output`
+* **New Resource:** `graylog_ldap_authentication_backend`
+
 ## 0.1.3 (December 14, 2026)
 
 NOTES:
