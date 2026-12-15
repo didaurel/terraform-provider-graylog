@@ -69,6 +69,76 @@ func TestAccInputResource(t *testing.T) {
 	})
 }
 
+// TestAccInputResourceStaticFields proves static_fields round-trips
+// through the per-key add/delete API (there's no bulk-replace endpoint —
+// see the schema's doc comment): create with two fields, then a second
+// step removes one and changes the other's value, proving both the
+// "remove a key no longer in the map" and the "upsert a changed value"
+// paths in Update.
+func TestAccInputResourceStaticFields(t *testing.T) {
+	resourceName := "graylog_input.static_fields_test"
+	title := acctest.RandomWithPrefix("tf-acc-input-staticfields")
+	port := 20000 + rand.Intn(10000)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckInputDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccInputResourceStaticFieldsConfig(title, port, map[string]string{
+					"environment": "staging",
+					"team":        "sre",
+				}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "static_fields.%", "2"),
+					resource.TestCheckResourceAttr(resourceName, "static_fields.environment", "staging"),
+					resource.TestCheckResourceAttr(resourceName, "static_fields.team", "sre"),
+				),
+			},
+			// Remove "team", change "environment"'s value.
+			{
+				Config: testAccProviderConfig() + testAccInputResourceStaticFieldsConfig(title, port, map[string]string{
+					"environment": "production",
+				}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "static_fields.%", "1"),
+					resource.TestCheckResourceAttr(resourceName, "static_fields.environment", "production"),
+				),
+			},
+			// Back to an empty map (the default).
+			{
+				Config: testAccProviderConfig() + testAccInputResourceStaticFieldsConfig(title, port, map[string]string{}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "static_fields.%", "0"),
+				),
+			},
+		},
+	})
+}
+
+func testAccInputResourceStaticFieldsConfig(title string, port int, staticFields map[string]string) string {
+	var fields strings.Builder
+	for k, v := range staticFields {
+		fmt.Fprintf(&fields, "    %s = %q\n", k, v)
+	}
+
+	return fmt.Sprintf(`
+resource "graylog_input" "static_fields_test" {
+  title = %q
+  type  = "org.graylog2.inputs.gelf.http.GELFHttpInput"
+
+  configuration = jsonencode({
+    bind_address = "0.0.0.0"
+    port         = %d
+  })
+
+  static_fields = {
+%s  }
+}
+`, title, port, fields.String())
+}
+
 // TestAccInputResourceWithSecretField proves the secret_configuration
 // split works end-to-end: without it, a GELF TCP input with
 // tls_key_password set would show a non-empty plan on every single

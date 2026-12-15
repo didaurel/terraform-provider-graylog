@@ -24,7 +24,9 @@ import (
 	"net/url"
 )
 
-// Input represents a Graylog input, as returned by GET.
+// Input represents a Graylog input, as returned by GET. StaticFields is
+// always present (an empty object, never omitted, confirmed empirically)
+// even when no static field has ever been added.
 type Input struct {
 	ID            string                 `json:"id,omitempty"`
 	Title         string                 `json:"title"`
@@ -33,6 +35,7 @@ type Input struct {
 	Attributes    map[string]interface{} `json:"attributes,omitempty"`
 	CreatorUserID string                 `json:"creator_user_id,omitempty"`
 	CreatedAt     string                 `json:"created_at,omitempty"`
+	StaticFields  map[string]string      `json:"static_fields,omitempty"`
 }
 
 // inputWriteRequest is the body shape for POST/PUT (see package doc
@@ -221,6 +224,58 @@ func (c *GraylogClient) DeleteInput(ctx context.Context, id string) error {
 	// plan and apply. Treating that as an error would leave the resource
 	// stuck in state forever requiring a manual `state rm` (same
 	// convention as e.g. the AWS provider's deletes).
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return apiError(resp)
+	}
+	return nil
+}
+
+// staticFieldRequest is the body shape for POST .../staticfields.
+type staticFieldRequest struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// AddInputStaticField adds (or overwrites, if key already exists — this is
+// an upsert, confirmed empirically: re-POSTing an existing key with a new
+// value replaces the old one, still returning 201) a static field on an
+// input. There is no PUT/bulk-replace endpoint for static fields, only
+// this per-key add and DeleteInputStaticField below — a full
+// resource-level update must diff old vs. new and call the two
+// accordingly.
+// Endpoint: POST /system/inputs/{inputId}/staticfields
+func (c *GraylogClient) AddInputStaticField(ctx context.Context, inputID, key, value string) error {
+	jsonData, err := json.Marshal(staticFieldRequest{Key: key, Value: value})
+	if err != nil {
+		return fmt.Errorf("error marshaling JSON: %w", err)
+	}
+
+	resp, err := c.do(ctx, http.MethodPost, "/system/inputs/"+url.PathEscape(inputID)+"/staticfields", bytes.NewBuffer(jsonData))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return apiError(resp)
+	}
+	return nil
+}
+
+// DeleteInputStaticField removes a static field from an input.
+// Endpoint: DELETE /system/inputs/{inputId}/staticfields/{key}
+func (c *GraylogClient) DeleteInputStaticField(ctx context.Context, inputID, key string) error {
+	resp, err := c.do(ctx, http.MethodDelete, "/system/inputs/"+url.PathEscape(inputID)+"/staticfields/"+url.PathEscape(key), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	// A 404 means the key is already gone — treat as success (see
+	// DeleteInput for why).
 	if resp.StatusCode == http.StatusNotFound {
 		return nil
 	}

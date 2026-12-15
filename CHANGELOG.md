@@ -7,6 +7,10 @@ FEATURES:
 * **New Resource:** `graylog_output`
 * **New Resource:** `graylog_ldap_authentication_backend`
 
+ENHANCEMENTS:
+
+* `graylog_input`: new `static_fields` attribute (key/value fields added to every message from the input)
+
 ## 0.1.3 (December 14, 2026)
 
 NOTES:

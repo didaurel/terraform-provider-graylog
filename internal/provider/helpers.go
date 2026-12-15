@@ -81,6 +81,26 @@ func extractStringList(ctx context.Context, list types.List) ([]string, diag.Dia
 	return values, diags
 }
 
+// extractStringMap converts a types.Map of strings to map[string]string
+// (e.g. graylog_input's static_fields).
+func extractStringMap(ctx context.Context, m types.Map) (map[string]string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	if m.IsNull() || m.IsUnknown() {
+		return map[string]string{}, diags
+	}
+
+	elements := make(map[string]types.String, len(m.Elements()))
+	diags.Append(m.ElementsAs(ctx, &elements, false)...)
+
+	values := make(map[string]string, len(elements))
+	for k, v := range elements {
+		values[k] = v.ValueString()
+	}
+
+	return values, diags
+}
+
 // clientFromProviderData extracts the configured *client.GraylogClient from
 // providerData, appending a diagnostic error if it's missing or of the
 // wrong type. Every resource/data source's Configure method needs exactly

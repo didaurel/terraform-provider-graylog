@@ -24,6 +24,12 @@ resource "graylog_input" "gelf_http" {
     port             = 12201
     recv_buffer_size = 262144
   })
+
+  # Added to every message ingested by this input. Defaults to {}.
+  static_fields = {
+    environment = "production"
+    team        = "sre"
+  }
 }
 
 # An input type with a secret/encrypted configuration field (TLS key
@@ -73,6 +79,7 @@ variable "tls_key_password" {
 - `secret_configuration` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted input-type-specific configuration keys (e.g. GELF TCP's tls_key_password), as a JSON object. WriteOnly: never stored in plan or state. Bump secret_configuration_version to apply a change. Removing a key here does not clear it in Graylog: an encrypted field omitted from an update is left unchanged server-side (confirmed empirically), so it stays stored, unused, rather than being erased.
 - `secret_configuration_version` (String) Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.
 - `started` (Boolean) Whether the input should be running, cluster-wide. Defaults to true (Graylog's own default behavior on creation).
+- `static_fields` (Map of String) Static key/value fields Graylog adds to every message from this input. Defaults to {}.
 
 ### Read-Only
 
