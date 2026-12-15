@@ -6,6 +6,7 @@ FEATURES:
 
 * **New Resource:** `graylog_output`
 * **New Resource:** `graylog_ldap_authentication_backend`
+* **New Resource:** `graylog_entity_share`
 
 ENHANCEMENTS:
 
