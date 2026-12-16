@@ -26,6 +26,7 @@ var (
 	_ resource.Resource                = &pipelineRuleResource{}
 	_ resource.ResourceWithConfigure   = &pipelineRuleResource{}
 	_ resource.ResourceWithImportState = &pipelineRuleResource{}
+	_ resource.ResourceWithModifyPlan  = &pipelineRuleResource{}
 )
 
 // pipelineRuleResource implements the graylog_pipeline_rule resource
@@ -77,7 +78,7 @@ func (r *pipelineRuleResource) Schema(ctx context.Context, req resource.SchemaRe
 			// index; a duplicate surfaces as a raw HTTP 500 (write error),
 			// not a clean 400 — Graylog doesn't pre-validate this.
 			"title": schema.StringAttribute{
-				Description: "Title of the rule (read-only — derived by Graylog from the `rule \"NAME\"` line inside source, not settable here). Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
+				Description: "Title of the rule (read-only — derived by Graylog from the `rule \"NAME\"` line inside source, not settable here). Shown at plan time whenever source starts with that exact form; otherwise \"(known after apply)\" as usual. Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
 				Computed:    true,
 			},
 			// Optional only, NOT Computed+Default — Graylog genuinely
@@ -234,6 +235,30 @@ func (r *pipelineRuleResource) Delete(ctx context.Context, req resource.DeleteRe
 // ImportState allows `terraform import graylog_pipeline_rule.example <id>`
 func (r *pipelineRuleResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// ModifyPlan derives title from source's `rule "NAME"` line, when
+// possible, so a source change shows the real new title at plan time
+// instead of always "(known after apply)" — see deriveTitleFromSource's
+// doc comment for why a non-match is left alone rather than guessed.
+func (r *pipelineRuleResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Destroy: no plan to modify.
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var source types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("source"), &source)...)
+	if resp.Diagnostics.HasError() || source.IsUnknown() || source.IsNull() {
+		return
+	}
+
+	title, ok := deriveTitleFromSource(ruleTitleFromSourceRegex, source.ValueString())
+	if !ok {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("title"), types.StringValue(title))...)
 }
 
 // mapPipelineRuleToState maps API response fields to the Terraform state model.

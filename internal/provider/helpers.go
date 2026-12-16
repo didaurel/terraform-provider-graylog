@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -12,6 +13,36 @@ import (
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
+
+// ruleTitleFromSourceRegex and pipelineTitleFromSourceRegex extract the
+// quoted name Graylog itself derives a graylog_pipeline_rule/graylog_pipeline
+// title from (the `rule "NAME"` / `pipeline "NAME"` line at the start of
+// source — see those resources' doc comments). Deliberately does NOT handle
+// an escaped quote (\") inside the name: GRL rule/pipeline names are plain
+// identifiers in every real-world source this provider has seen, and a
+// title containing a literal quote is unsupported — deriveTitleFromSource
+// still returns a match in that case, just truncated at the first embedded
+// `"`, which would differ from Graylog's own title and surface as a clear
+// "Provider produced inconsistent result after apply" rather than silently
+// wrong state.
+var (
+	ruleTitleFromSourceRegex     = regexp.MustCompile(`(?s)^\s*rule\s+"([^"]*)"`)
+	pipelineTitleFromSourceRegex = regexp.MustCompile(`(?s)^\s*pipeline\s+"([^"]*)"`)
+)
+
+// deriveTitleFromSource returns the name re captures at the start of
+// source, and whether it matched at all. A non-match (source doesn't start
+// with the expected `keyword "NAME"` form, e.g. a leading comment this
+// provider doesn't account for) is reported as ok=false rather than
+// guessed — callers must leave title alone (Computed/Unknown) rather than
+// ever set a value they aren't confident matches what Graylog will derive.
+func deriveTitleFromSource(re *regexp.Regexp, source string) (title string, ok bool) {
+	m := re.FindStringSubmatch(source)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
 
 // stringOrEnv returns v's configured value if set, otherwise the given
 // environment variable — the standard Terraform provider convention for

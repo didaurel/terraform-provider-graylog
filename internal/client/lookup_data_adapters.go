@@ -11,10 +11,14 @@
 // this is how the real snake_case field names for e.g. csvfile were
 // discovered, since Graylog's own validation-error messages use misleading
 // camelCase, same trap as event_definition's config), but no is_encrypted
-// style metadata at all. Since several adapter types plausibly carry
-// credentials (API keys, LDAP bind passwords, ...) with no way to tell
-// which ones, the whole config is marked Sensitive in the schema rather
-// than attempting an unreliable split.
+// style metadata at all, and no masking of any kind on a GET response —
+// Graylog echoes back whatever was written, in plain text, for every
+// field. Since several adapter types plausibly carry credentials (API
+// keys, LDAP bind passwords, ...) with no way to tell which ones from
+// Graylog's side, the provider resource layer (not this file) offers a
+// client-side-only secret_config split — see
+// lookup_data_adapter_resource.go's top comment for how that's kept out of
+// state despite Graylog itself having no awareness of it at all.
 //
 // PUT is a full replace of config, NOT a merge, for every type tested
 // (confirmed empirically: omitting an already-set required config key from

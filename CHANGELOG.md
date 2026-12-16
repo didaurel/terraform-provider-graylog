@@ -14,6 +14,8 @@ ENHANCEMENTS:
 * `provider`: `endpoint` not using `https://` now produces a warning (credentials and custom `headers` would otherwise be sent in clear text)
 * `provider`: a 429/503 response is now retried with backoff (honoring `Retry-After`); a 500/502/504 is also retried, but only for GET, since retrying it for a POST/PUT/DELETE could duplicate a side effect that already took place server-side
 * `provider`: no longer follows HTTP redirects — Graylog's API has no legitimate reason to issue one, and following one could leak custom `headers` to an unintended host
+* `graylog_pipeline_rule`/`graylog_pipeline`: `title` is now shown at plan time (derived from `source`'s `rule "NAME"`/`pipeline "NAME"` line) instead of always "(known after apply)" on an update
+* `graylog_lookup_data_adapter`: new `secret_config`/`secret_config_version`/`secret_keys_set` attributes, the same write-only pattern as `graylog_input`/`graylog_event_notification`, so credential-bearing config keys (API keys, bind passwords, ...) no longer have to be stored in plaintext in state via `config`
 
 BUG FIXES:
 
