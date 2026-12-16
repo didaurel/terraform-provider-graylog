@@ -11,6 +11,13 @@ FEATURES:
 ENHANCEMENTS:
 
 * `graylog_input`: new `static_fields` attribute (key/value fields added to every message from the input)
+* `provider`: `endpoint` not using `https://` now produces a warning (credentials and custom `headers` would otherwise be sent in clear text)
+* `provider`: a 429/503 response is now retried with backoff (honoring `Retry-After`); a 500/502/504 is also retried, but only for GET, since retrying it for a POST/PUT/DELETE could duplicate a side effect that already took place server-side
+* `provider`: no longer follows HTTP redirects — Graylog's API has no legitimate reason to issue one, and following one could leak custom `headers` to an unintended host
+
+BUG FIXES:
+
+* Bumped to Go 1.26.12, `golang.org/x/net` to v0.64.0, and `google.golang.org/grpc` to v1.83.2, fixing 9 vulnerabilities flagged by `govulncheck`: 5 in the Go toolchain's `net/http`/`crypto/x509` and `x/net`'s HTTP/2 code (GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-6859, GO-2026-6809), and 3 in `grpc`'s HTTP/2 transport, used by the Terraform plugin protocol (GO-2026-6443, GO-2026-6348, GO-2026-6061)
 
 ## 0.1.3 (December 14, 2026)
 

@@ -7,10 +7,13 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -25,6 +28,22 @@ const (
 // or a Graylog instance that stops responding mid-request would hang the
 // provider (and therefore `tofu plan`/`apply`) indefinitely.
 const defaultTimeout = 30 * time.Second
+
+// maxErrorBodyBytes caps how much of a non-2xx response body apiError will
+// read into an error message. An error response is normally a short JSON
+// object; without a cap, a misbehaving endpoint (or something other than
+// Graylog answering on that URL) could return an unbounded body that gets
+// read fully into memory just to build a diagnostic string.
+const maxErrorBodyBytes = 64 * 1024
+
+// Retry tuning for do(): bounded exponential backoff with full jitter,
+// capped, on a 429/5xx response.
+const (
+	maxRetries         = 3
+	retryBaseDelay     = 500 * time.Millisecond
+	maxRetryDelay      = 5 * time.Second
+	maxRetryAfterDelay = 30 * time.Second
+)
 
 // GraylogClient is the client used to communicate with the Graylog API
 type GraylogClient struct {
@@ -51,6 +70,28 @@ type GraylogClient struct {
 	inputTypeCache sync.Map
 }
 
+// newHTTPClient builds the http.Client shared by both constructors.
+//
+// CheckRedirect refuses to follow any redirect: Graylog's REST API has no
+// legitimate reason to issue one (confirmed empirically — every endpoint
+// this provider calls responds directly), and blindly following one would
+// carry this client's custom `headers` (e.g. an auth-proxy bypass token,
+// see the provider's `headers` attribute) to whatever host the Location
+// points at. Go's own http.Client already strips Authorization/Cookie on a
+// cross-host redirect, but it has no way to know our custom headers carry
+// equivalent sensitivity — refusing the redirect outright avoids relying
+// on a same-host assumption that a misconfigured or compromised endpoint
+// could violate. The caller's own status check turns the resulting 3xx
+// response into a clear apiError instead of it being followed silently.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: defaultTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 // NewGraylogClient creates a new Graylog client using Basic authentication
 func NewGraylogClient(baseURL, username, password string) *GraylogClient {
 	return &GraylogClient{
@@ -59,7 +100,7 @@ func NewGraylogClient(baseURL, username, password string) *GraylogClient {
 		Username:   username,
 		Password:   password,
 		Headers:    make(map[string]string),
-		HTTPClient: &http.Client{Timeout: defaultTimeout},
+		HTTPClient: newHTTPClient(),
 	}
 }
 
@@ -70,7 +111,7 @@ func NewGraylogClientWithToken(baseURL, token string) *GraylogClient {
 		AuthType:   AuthTypeToken,
 		Token:      token,
 		Headers:    make(map[string]string),
-		HTTPClient: &http.Client{Timeout: defaultTimeout},
+		HTTPClient: newHTTPClient(),
 	}
 }
 
@@ -108,32 +149,131 @@ func (c *GraylogClient) setHeaders(req *http.Request) {
 
 // do builds and sends a request against path (relative to BaseURL),
 // applying authentication and the common headers every call needs. It does
-// not decode the response or inspect the status code — each object-type
-// file does that itself, since what counts as success/not-found differs
-// per endpoint (e.g. GET treats 404 as "not found", DELETE accepts 204).
+// not decode the response or inspect the status code for success/not-found
+// purposes — each object-type file does that itself, since what counts as
+// success/not-found differs per endpoint (e.g. GET treats 404 as "not
+// found", DELETE accepts 204).
+//
+// It does retry a 429 or 5xx response with bounded exponential backoff
+// (full jitter, capped at maxRetryDelay, honoring a Retry-After header when
+// present up to maxRetryAfterDelay). The retry policy is method-aware: a
+// 429 (Too Many Requests) or 503 (Service Unavailable) is retried for every
+// method, since both conventionally mean the request was rejected before
+// being processed. A 500/502/504 is only retried for GET — for a
+// POST/PUT/DELETE those statuses don't rule out the request having already
+// taken effect server-side, and retrying it could duplicate that effect
+// (e.g. create the same output twice from one apply).
 func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-
-	c.setAuth(req)
+	var bodyBytes []byte
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		var err error
+		bodyBytes, err = io.ReadAll(body)
+		if err != nil {
+			return nil, fmt.Errorf("error reading request body: %w", err)
+		}
 	}
-	req.Header.Set("Accept", "application/json")
-	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("error calling API: %w", err)
+	for attempt := 0; ; attempt++ {
+		var reqBody io.Reader
+		if bodyBytes != nil {
+			reqBody = bytes.NewReader(bodyBytes)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reqBody)
+		if err != nil {
+			return nil, fmt.Errorf("error creating request: %w", err)
+		}
+
+		c.setAuth(req)
+		if bodyBytes != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Accept", "application/json")
+		c.setHeaders(req)
+
+		resp, err := c.HTTPClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("error calling API: %w", err)
+		}
+
+		if attempt >= maxRetries || !isRetryableStatus(method, resp.StatusCode) {
+			return resp, nil
+		}
+
+		delay := retryDelay(resp, attempt)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
 	}
-	return resp, nil
+}
+
+// isRetryableStatus reports whether a response is worth retrying — see
+// do()'s doc comment for the method-aware reasoning.
+func isRetryableStatus(method string, status int) bool {
+	switch status {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return true
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout:
+		return method == http.MethodGet
+	default:
+		return false
+	}
+}
+
+// retryDelay picks how long to wait before the next attempt: the
+// response's Retry-After header if present and sane, otherwise a capped
+// exponential backoff with full jitter (spreads out retries from
+// concurrent operations instead of waking them all up at once).
+func retryDelay(resp *http.Response, attempt int) time.Duration {
+	if d, ok := parseRetryAfter(resp.Header.Get("Retry-After")); ok {
+		return d
+	}
+
+	delay := retryBaseDelay * time.Duration(1<<attempt)
+	if delay > maxRetryDelay {
+		delay = maxRetryDelay
+	}
+	return time.Duration(rand.Int63n(int64(delay)))
+}
+
+// parseRetryAfter parses a Retry-After header value, either delay-seconds
+// or an HTTP-date, capped at maxRetryAfterDelay so a misbehaving or
+// malicious endpoint can't stall an apply for an arbitrary amount of time.
+func parseRetryAfter(value string) (time.Duration, bool) {
+	if value == "" {
+		return 0, false
+	}
+
+	var delay time.Duration
+	if seconds, err := strconv.Atoi(value); err == nil {
+		if seconds < 0 {
+			return 0, false
+		}
+		delay = time.Duration(seconds) * time.Second
+	} else if t, err := http.ParseTime(value); err == nil {
+		delay = time.Until(t)
+		if delay < 0 {
+			return 0, false
+		}
+	} else {
+		return 0, false
+	}
+
+	if delay > maxRetryAfterDelay {
+		delay = maxRetryAfterDelay
+	}
+	return delay, true
 }
 
 // apiError builds an error from a non-2xx response body, for callers that
-// need a uniform error message across object types.
+// need a uniform error message across object types. The body is capped at
+// maxErrorBodyBytes — see its doc comment.
 func apiError(resp *http.Response) error {
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 	return fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -236,5 +237,166 @@ func TestGetIndexSetByTitleAmbiguous(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "2") || !strings.Contains(err.Error(), "Default") {
 		t.Errorf("error %q should mention the match count and the title", err.Error())
+	}
+}
+
+// TestRetryRespectsRetryAfterThenSucceeds verifies a 503 is retried and
+// the retried request's response is what the caller sees. Retry-After: 0
+// keeps the test fast (no real backoff wait) while still exercising the
+// Retry-After parsing path.
+func TestRetryRespectsRetryAfterThenSucceeds(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&attempts, 1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"name":"test-role","permissions":[],"read_only":false}`))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	role, err := c.GetRole(context.Background(), "test-role")
+	if err != nil {
+		t.Fatalf("expected the retried request to succeed, got: %v", err)
+	}
+	if role == nil {
+		t.Fatal("expected a role, got nil")
+	}
+	if got := atomic.LoadInt32(&attempts); got != 2 {
+		t.Errorf("server received %d requests, want 2 (one retry)", got)
+	}
+}
+
+// TestRetryGivesUpAfterMaxRetries verifies a persistently-503 endpoint is
+// not retried forever: after maxRetries, the final 503 is surfaced as a
+// normal apiError.
+func TestRetryGivesUpAfterMaxRetries(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&attempts, 1)
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	_, err := c.GetRole(context.Background(), "test-role")
+	if err == nil {
+		t.Fatal("expected an error after exhausting retries, got nil")
+	}
+	if !strings.Contains(err.Error(), "503") {
+		t.Errorf("error %q should mention the final 503 status", err.Error())
+	}
+	if got := atomic.LoadInt32(&attempts); got != maxRetries+1 {
+		t.Errorf("server received %d requests, want %d (initial attempt + %d retries)", got, maxRetries+1, maxRetries)
+	}
+}
+
+// TestNoRetryOn500ForNonGET verifies a 500 on a non-GET method is NOT
+// retried — see do()'s doc comment on why retrying it could duplicate a
+// side effect that already happened server-side.
+func TestNoRetryOn500ForNonGET(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&attempts, 1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	resp, err := c.do(context.Background(), http.MethodPost, "/whatever", nil)
+	if err != nil {
+		t.Fatalf("do() returned a transport error, want the 500 response itself: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&attempts); got != 1 {
+		t.Errorf("server received %d requests, want 1 (no retry for POST on 500)", got)
+	}
+}
+
+// TestRetryOn500ForGET verifies the opposite: GET has no side effects, so
+// a 500 on GET IS retried.
+func TestRetryOn500ForGET(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&attempts, 1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	resp, err := c.do(context.Background(), http.MethodGet, "/whatever", nil)
+	if err != nil {
+		t.Fatalf("do() returned an unexpected error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200 after retry", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&attempts); got != 2 {
+		t.Errorf("server received %d requests, want 2 (one retry)", got)
+	}
+}
+
+// TestRedirectNotFollowed verifies CheckRedirect refuses to follow a
+// redirect — the 3xx response itself is returned to the caller, and the
+// redirect target is never actually requested (so custom headers never
+// reach it either). See newHTTPClient's doc comment.
+func TestRedirectNotFollowed(t *testing.T) {
+	var targetHits int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/target", http.StatusFound)
+	})
+	mux.HandleFunc("/target", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&targetHits, 1)
+		w.WriteHeader(http.StatusOK)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	resp, err := c.do(context.Background(), http.MethodGet, "/source", nil)
+	if err != nil {
+		t.Fatalf("do() returned an unexpected error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("status = %d, want 302 (redirect returned, not followed)", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&targetHits); got != 0 {
+		t.Errorf("redirect target was requested %d times, want 0", got)
+	}
+}
+
+// TestAPIErrorBodyTruncated verifies a huge error body doesn't end up
+// read in full just to build a diagnostic string.
+func TestAPIErrorBodyTruncated(t *testing.T) {
+	big := strings.Repeat("x", maxErrorBodyBytes*2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(big))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	_, err := c.GetRole(context.Background(), "whatever")
+	if err == nil {
+		t.Fatal("expected an error for a 400 response, got nil")
+	}
+	if len(err.Error()) > maxErrorBodyBytes+100 {
+		t.Errorf("error message is %d bytes, want it capped near maxErrorBodyBytes (%d)", len(err.Error()), maxErrorBodyBytes)
 	}
 }
