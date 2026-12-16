@@ -350,9 +350,10 @@ func TestRetryOn500ForGET(t *testing.T) {
 }
 
 // TestRedirectNotFollowed verifies CheckRedirect refuses to follow a
-// redirect — the 3xx response itself is returned to the caller, and the
-// redirect target is never actually requested (so custom headers never
-// reach it either). See newHTTPClient's doc comment.
+// redirect — the redirect target is never actually requested (so custom
+// headers never reach it either), surfaced as an error rather than the
+// bare 3xx response — see newHTTPClient's doc comment and
+// TestRedirectReturnsClearError for that error's content.
 func TestRedirectNotFollowed(t *testing.T) {
 	var targetHits int32
 	mux := http.NewServeMux()
@@ -367,17 +368,33 @@ func TestRedirectNotFollowed(t *testing.T) {
 	defer server.Close()
 
 	c := NewGraylogClientWithToken(server.URL, "t")
-	resp, err := c.do(context.Background(), http.MethodGet, "/source", nil)
-	if err != nil {
-		t.Fatalf("do() returned an unexpected error: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusFound {
-		t.Errorf("status = %d, want 302 (redirect returned, not followed)", resp.StatusCode)
+	_, err := c.do(context.Background(), http.MethodGet, "/source", nil)
+	if err == nil {
+		t.Fatal("expected an error for a redirect, got nil")
 	}
 	if got := atomic.LoadInt32(&targetHits); got != 0 {
 		t.Errorf("redirect target was requested %d times, want 0", got)
+	}
+}
+
+// TestRedirectReturnsClearError verifies a refused redirect (see
+// TestRedirectNotFollowed) surfaces as a specific, actionable error instead
+// of falling through to apiError's unhelpful "API error 3xx: " (redirect
+// responses are typically body-less) — audit n°28's finding, since 0.1.3
+// and earlier would have silently followed the same redirect.
+func TestRedirectReturnsClearError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://elsewhere.example.com/api", http.StatusMovedPermanently)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	_, err := c.do(context.Background(), http.MethodGet, "/whatever", nil)
+	if err == nil {
+		t.Fatal("expected an error for a refused redirect, got nil")
+	}
+	if !strings.Contains(err.Error(), "301") || !strings.Contains(err.Error(), "https://elsewhere.example.com/api") {
+		t.Errorf("error %q should mention the status code and the Location header", err.Error())
 	}
 }
 

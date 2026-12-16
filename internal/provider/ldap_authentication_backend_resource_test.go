@@ -31,24 +31,87 @@ func TestAccLDAPAuthenticationBackendResource(t *testing.T) {
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},
-			// ImportState — system_user_password can't round-trip (see
-			// the resource's doc comment), so it's excluded from the
-			// verification diff.
+			// ImportState — system_user_password_wo is WriteOnly, it can't
+			// round-trip, so it's excluded from the verification diff.
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"system_user_password"},
+				ImportStateVerifyIgnore: []string{"system_user_password_wo", "system_user_password_wo_version"},
 			},
 			// Update (user_search_base + transport_security)
 			{
 				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourceConfig(title, "dc=example,dc=com,dc=updated"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "user_search_base", "dc=example,dc=com,dc=updated"),
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "false"),
 				),
 			},
 		},
 	})
+}
+
+// TestAccLDAPAuthenticationBackendResourcePassword proves
+// system_user_password_wo round-trips functionally (system_user_password_set
+// flips to true once set), and that omitting it on a later Update clears
+// it — confirmed empirically against a real Graylog instance before this
+// resource was written this way (see the package doc comment), and
+// exercised again here end-to-end.
+func TestAccLDAPAuthenticationBackendResourcePassword(t *testing.T) {
+	resourceName := "graylog_ldap_authentication_backend.pwd_test"
+	title := acctest.RandomWithPrefix("tf-acc-ldap-backend-pwd")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckLDAPAuthenticationBackendDestroy,
+		Steps: []resource.TestStep{
+			// Create with a password set.
+			{
+				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "true"),
+				),
+			},
+			// Update that omits system_user_password_wo (title change
+			// forces an Update) clears it — proving the "resend every
+			// time" design, not "preserve on omit".
+			{
+				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title+"_renamed", false),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "false"),
+				),
+			},
+		},
+	})
+}
+
+func testAccLDAPAuthenticationBackendResourcePasswordConfig(title string, withPassword bool) string {
+	passwordBlock := ""
+	if withPassword {
+		passwordBlock = `
+  system_user_password_wo         = "s3cr3t"
+  system_user_password_wo_version = "1"
+`
+	}
+	return fmt.Sprintf(`
+resource "graylog_ldap_authentication_backend" "pwd_test" {
+  title = %q
+
+  servers = [
+    {
+      host = "ldap.example.com"
+      port = 389
+    }
+  ]
+
+  transport_security       = "none"
+  user_search_base         = "dc=example,dc=com"
+  user_search_pattern      = "(uid={0})"
+  user_name_attribute      = "uid"
+  user_full_name_attribute = "cn"
+%s}
+`, title, passwordBlock)
 }
 
 func testAccCheckLDAPAuthenticationBackendDestroy(s *terraform.State) error {

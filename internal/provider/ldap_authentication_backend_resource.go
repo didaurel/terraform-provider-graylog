@@ -6,18 +6,28 @@
 // though the underlying API also supports other backend types (e.g. Active
 // Directory), since only LDAP has been empirically verified so far.
 //
-// system_user_password is a genuine write-only secret: Graylog never
-// echoes the real value back (see the client package's doc comment), so
-// Read must not overwrite it from the API response — doing so would wipe
-// it to empty on every refresh. Instead, Read preserves whatever value is
-// already in state, the standard pattern for a field the server
-// legitimately cannot give back.
+// system_user_password_wo is WriteOnly (same idiom as graylog_input's
+// secret_configuration and graylog_event_notification's secret_config),
+// not just Sensitive — audit n°28's finding on the first version of this
+// resource, which stored it in plaintext in state via a plain Sensitive
+// string. Confirmed empirically (2026-12-16) that Graylog CLEARS the bind
+// password when a PUT omits it entirely (is_set flips to false right in
+// the PUT response, same behavior as graylog_event_notification's
+// secret_config, NOT graylog_input's secret_configuration, which
+// preserves an omitted field) — so, like secret_config,
+// system_user_password_wo must be resent on every Update for as long as
+// it should stay set, not just when system_user_password_wo_version
+// changes. Unlike secret_config, Graylog's response DOES carry a live
+// is_set signal here (system_user_password_set, Computed, read from it on
+// every Read), so ModifyPlan's clearing warning is based on server truth
+// rather than what this provider last sent.
 package provider
 
 import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -37,9 +47,11 @@ import (
 )
 
 var (
-	_ resource.Resource                = &ldapAuthenticationBackendResource{}
-	_ resource.ResourceWithConfigure   = &ldapAuthenticationBackendResource{}
-	_ resource.ResourceWithImportState = &ldapAuthenticationBackendResource{}
+	_ resource.Resource                     = &ldapAuthenticationBackendResource{}
+	_ resource.ResourceWithConfigure        = &ldapAuthenticationBackendResource{}
+	_ resource.ResourceWithImportState      = &ldapAuthenticationBackendResource{}
+	_ resource.ResourceWithModifyPlan       = &ldapAuthenticationBackendResource{}
+	_ resource.ResourceWithConfigValidators = &ldapAuthenticationBackendResource{}
 )
 
 // ldapAuthenticationBackendResource implements the
@@ -56,22 +68,24 @@ type ldapServerModel struct {
 
 // ldapAuthenticationBackendResourceModel maps the Terraform schema to Go types.
 type ldapAuthenticationBackendResourceModel struct {
-	ID                    types.String      `tfsdk:"id"`
-	Title                 types.String      `tfsdk:"title"`
-	Description           types.String      `tfsdk:"description"`
-	DefaultRoles          types.Set         `tfsdk:"default_roles"`
-	DefaultUserTimezone   types.String      `tfsdk:"default_user_timezone"`
-	Servers               []ldapServerModel `tfsdk:"servers"`
-	TransportSecurity     types.String      `tfsdk:"transport_security"`
-	VerifyCertificates    types.Bool        `tfsdk:"verify_certificates"`
-	SystemUserDN          types.String      `tfsdk:"system_user_dn"`
-	SystemUserPassword    types.String      `tfsdk:"system_user_password"`
-	UserSearchBase        types.String      `tfsdk:"user_search_base"`
-	UserSearchPattern     types.String      `tfsdk:"user_search_pattern"`
-	UserUniqueIDAttribute types.String      `tfsdk:"user_unique_id_attribute"`
-	UserNameAttribute     types.String      `tfsdk:"user_name_attribute"`
-	UserFullNameAttribute types.String      `tfsdk:"user_full_name_attribute"`
-	EmailAttributes       types.List        `tfsdk:"email_attributes"`
+	ID                      types.String      `tfsdk:"id"`
+	Title                   types.String      `tfsdk:"title"`
+	Description             types.String      `tfsdk:"description"`
+	DefaultRoles            types.Set         `tfsdk:"default_roles"`
+	DefaultUserTimezone     types.String      `tfsdk:"default_user_timezone"`
+	Servers                 []ldapServerModel `tfsdk:"servers"`
+	TransportSecurity       types.String      `tfsdk:"transport_security"`
+	VerifyCertificates      types.Bool        `tfsdk:"verify_certificates"`
+	SystemUserDN            types.String      `tfsdk:"system_user_dn"`
+	SystemUserPasswordWO    types.String      `tfsdk:"system_user_password_wo"`
+	SystemUserPasswordWOVer types.String      `tfsdk:"system_user_password_wo_version"`
+	SystemUserPasswordSet   types.Bool        `tfsdk:"system_user_password_set"`
+	UserSearchBase          types.String      `tfsdk:"user_search_base"`
+	UserSearchPattern       types.String      `tfsdk:"user_search_pattern"`
+	UserUniqueIDAttribute   types.String      `tfsdk:"user_unique_id_attribute"`
+	UserNameAttribute       types.String      `tfsdk:"user_name_attribute"`
+	UserFullNameAttribute   types.String      `tfsdk:"user_full_name_attribute"`
+	EmailAttributes         types.List        `tfsdk:"email_attributes"`
 }
 
 // NewLDAPAuthenticationBackendResource is the constructor called by the provider
@@ -152,15 +166,32 @@ func (r *ldapAuthenticationBackendResource) Schema(ctx context.Context, req reso
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
 			},
-			// Genuine write-only secret — see the package doc comment.
-			// Optional, not Optional+Computed: there is no server value to
-			// compute a default from, and "" (anonymous bind) is itself a
-			// meaningful, intentional value, not an absence to fall back
-			// from.
-			"system_user_password": schema.StringAttribute{
-				Description: "Bind password for system_user_dn. Defaults to \"\" (anonymous bind, paired with an empty system_user_dn). Graylog never returns this value back once set (confirmed empirically — responses only indicate whether one is set), so this provider cannot detect out-of-band drift on this one attribute; it always sends the configured value on create/update.",
+			// WriteOnly — see the package doc comment for the empirical
+			// basis (Graylog clears this on an omitted PUT, so it must be
+			// resent every update) and why that rules out graylog_input's
+			// "only resend on version change" idiom in favor of
+			// graylog_event_notification's "resend unconditionally" one.
+			"system_user_password_wo": schema.StringAttribute{
+				Description: "Bind password for system_user_dn. WriteOnly: never stored in plan or state. Leave unset (or \"\") for anonymous bind. Graylog clears the backend's bind password if this is omitted on an update (confirmed empirically) — it must be resent on every apply for as long as it should stay set, not just when system_user_password_wo_version changes. See system_user_password_set and ModifyPlan's clearing warning.",
 				Optional:    true,
+				WriteOnly:   true,
 				Sensitive:   true,
+			},
+			"system_user_password_wo_version": schema.StringAttribute{
+				Description: "Arbitrary value paired with system_user_password_wo; bump it to signal that the password should be considered changed even if nothing else about this resource is. Required whenever system_user_password_wo is set (including to an explicit \"\").",
+				Optional:    true,
+			},
+			// Computed from Graylog's own is_set signal on every Read —
+			// unlike graylog_lookup_data_adapter's secret_keys_set, this
+			// reflects server truth, not just what this provider last
+			// sent (there's a real is_set field here, confirmed
+			// empirically — see the package doc comment). Deliberately no
+			// UseStateForUnknown: this DOES change across an Update that
+			// sets or clears the password, same reasoning as every other
+			// secret-tracking Computed attribute in this provider.
+			"system_user_password_set": schema.BoolAttribute{
+				Description: "Whether Graylog currently has a bind password set for this backend (never the value itself) — read from the server's own is_set signal, used by ModifyPlan's clearing warning.",
+				Computed:    true,
 			},
 			"user_search_base": schema.StringAttribute{
 				Description: "Base DN to search for users under (e.g. 'ou=users,dc=example,dc=com').",
@@ -198,6 +229,18 @@ func (r *ldapAuthenticationBackendResource) Schema(ctx context.Context, req reso
 	}
 }
 
+// ConfigValidators requires system_user_password_wo_version whenever
+// system_user_password_wo is set — same reasoning as
+// graylog_input/graylog_event_notification/graylog_lookup_data_adapter.
+func (r *ldapAuthenticationBackendResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{
+		resourcevalidator.RequiredTogether(
+			path.MatchRoot("system_user_password_wo"),
+			path.MatchRoot("system_user_password_wo_version"),
+		),
+	}
+}
+
 // Configure receives the API client from the provider
 func (r *ldapAuthenticationBackendResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	c, diags := clientFromProviderData(req.ProviderData, "Resource")
@@ -215,7 +258,16 @@ func (r *ldapAuthenticationBackendResource) Create(ctx context.Context, req reso
 		return
 	}
 
-	backend, diags := backendFromModel(ctx, &plan)
+	// system_user_password_wo is WriteOnly: the framework nulls it out of
+	// Plan, so the real value for this apply must come from Config
+	// instead — same reasoning as graylog_input/graylog_event_notification.
+	var config ldapAuthenticationBackendResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	backend, diags := backendFromModel(ctx, &plan, config.SystemUserPasswordWO)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -257,15 +309,16 @@ func (r *ldapAuthenticationBackendResource) Read(ctx context.Context, req resour
 		return
 	}
 
-	// Preserve system_user_password across refresh — see the package doc
-	// comment. mapBackendToState never touches it, so state's existing
-	// value survives into the merged model below, untouched.
 	diags := mapBackendToState(backend, &state)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Update sends the new attribute values to the API
+// Update sends the new attribute values to the API. system_user_password_wo
+// is resent unconditionally whenever it's set in config — NOT gated on
+// system_user_password_wo_version having changed, unlike
+// graylog_input's secret_configuration — see the package doc comment for
+// why (Graylog clears an omitted password here, it does not preserve it).
 func (r *ldapAuthenticationBackendResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan ldapAuthenticationBackendResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -279,7 +332,14 @@ func (r *ldapAuthenticationBackendResource) Update(ctx context.Context, req reso
 		return
 	}
 
-	backend, diags := backendFromModel(ctx, &plan)
+	// See Create: system_user_password_wo must come from Config, not Plan.
+	var config ldapAuthenticationBackendResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	backend, diags := backendFromModel(ctx, &plan, config.SystemUserPasswordWO)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -316,15 +376,54 @@ func (r *ldapAuthenticationBackendResource) Delete(ctx context.Context, req reso
 }
 
 // ImportState allows `terraform import graylog_ldap_authentication_backend.example <id>`.
-// system_user_password cannot be recovered from the API (write-only, see
-// the package doc comment) — an imported resource's first plan will show
-// it changing from "" to whatever the real config sets, which is expected.
+// system_user_password_wo cannot be recovered from the API (write-only) —
+// system_user_password_set still reflects reality via is_set, but the
+// password itself must be re-applied explicitly (with a bumped
+// system_user_password_wo_version) to be managed going forward.
 func (r *ldapAuthenticationBackendResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
+// ModifyPlan warns, on an actual Update, about a bind password Graylog is
+// about to clear: system_user_password_wo must be resent every update for
+// it to stay set (see the package doc comment), so any Update that omits
+// it while Graylog currently has one set WILL clear it, not just an
+// Update that happens to touch some other secret-adjacent attribute.
+func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Destroy, or Create (no prior state — nothing to clear yet): skip.
+	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+		return
+	}
+	// A true no-op plan means no Update will run at all.
+	if req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+
+	var config ldapAuthenticationBackendResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	var state ldapAuthenticationBackendResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	provided := !config.SystemUserPasswordWO.IsNull() && !config.SystemUserPasswordWO.IsUnknown()
+	if !provided && state.SystemUserPasswordSet.ValueBool() {
+		resp.Diagnostics.AddAttributeWarning(
+			path.Root("system_user_password_wo"),
+			"Password will be cleared",
+			"system_user_password_wo isn't set for this apply, but Graylog currently has a bind password set for this backend; this field must be resent on every update to stay set (Graylog clears it when omitted), so this apply will clear it. Include it (with a bumped system_user_password_wo_version) if it should stay set.",
+		)
+	}
+}
+
 // backendFromModel converts the Terraform plan into the API struct.
-func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResourceModel) (*client.AuthenticationBackend, diag.Diagnostics) {
+// password is system_user_password_wo's real value, read from Config by
+// the caller (WriteOnly, never present on model itself).
+func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResourceModel, password types.String) (*client.AuthenticationBackend, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	defaultRoles, rolesDiags := extractStringSet(ctx, model.DefaultRoles)
@@ -361,7 +460,7 @@ func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResou
 			TransportSecurity:     model.TransportSecurity.ValueString(),
 			VerifyCertificates:    model.VerifyCertificates.ValueBool(),
 			SystemUserDN:          model.SystemUserDN.ValueString(),
-			SystemUserPassword:    model.SystemUserPassword.ValueString(),
+			SystemUserPassword:    password.ValueString(),
 			UserSearchBase:        model.UserSearchBase.ValueString(),
 			UserSearchPattern:     model.UserSearchPattern.ValueString(),
 			UserUniqueIDAttribute: model.UserUniqueIDAttribute.ValueString(),
@@ -373,9 +472,23 @@ func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResou
 	return backend, diags
 }
 
-// mapBackendToState maps API response fields to the Terraform state model.
-// Deliberately does NOT touch model.SystemUserPassword — see the package
-// doc comment.
+// ldapPasswordIsSet reads the {"is_set": bool} shape Graylog always
+// echoes back for config.system_user_password (see the client package's
+// doc comment) — false for anything unexpected rather than erroring,
+// since this is purely informational.
+func ldapPasswordIsSet(raw interface{}) bool {
+	m, ok := raw.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	isSet, _ := m["is_set"].(bool)
+	return isSet
+}
+
+// mapBackendToState maps API response fields to the Terraform state
+// model. Deliberately does NOT set model.SystemUserPasswordWO (WriteOnly,
+// never populated from a response) — system_user_password_set is the
+// read-back signal instead, from Graylog's own is_set.
 func mapBackendToState(backend *client.AuthenticationBackend, model *ldapAuthenticationBackendResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 
@@ -405,6 +518,7 @@ func mapBackendToState(backend *client.AuthenticationBackend, model *ldapAuthent
 	model.TransportSecurity = types.StringValue(backend.Config.TransportSecurity)
 	model.VerifyCertificates = types.BoolValue(backend.Config.VerifyCertificates)
 	model.SystemUserDN = types.StringValue(backend.Config.SystemUserDN)
+	model.SystemUserPasswordSet = types.BoolValue(ldapPasswordIsSet(backend.Config.SystemUserPassword))
 	model.UserSearchBase = types.StringValue(backend.Config.UserSearchBase)
 	model.UserSearchPattern = types.StringValue(backend.Config.UserSearchPattern)
 	model.UserUniqueIDAttribute = types.StringValue(backend.Config.UserUniqueIDAttribute)

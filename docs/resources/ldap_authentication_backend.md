@@ -17,6 +17,12 @@ Manages a Graylog LDAP authentication service backend (/system/authentication/se
 # time; this resource does not manage which backend is active (see
 # GET/PUT /system/authentication/services/backends/active-backend on your
 # instance for that).
+#
+# system_user_password_wo is write-only (never stored in plan or state —
+# use an ephemeral resource or a sensitive variable for the real value)
+# and Graylog CLEARS it if it's ever omitted from an apply, so it must
+# stay set on every apply, not just the first one; bump
+# system_user_password_wo_version whenever the password itself changes.
 resource "graylog_ldap_authentication_backend" "example" {
   title       = "Corporate LDAP"
   description = "Managed by Terraform"
@@ -28,10 +34,12 @@ resource "graylog_ldap_authentication_backend" "example" {
     }
   ]
 
-  transport_security   = "start_tls"
-  verify_certificates  = true
-  system_user_dn       = "cn=graylog,ou=services,dc=example,dc=com"
-  system_user_password = var.ldap_bind_password
+  transport_security  = "start_tls"
+  verify_certificates = true
+  system_user_dn      = "cn=graylog,ou=services,dc=example,dc=com"
+
+  system_user_password_wo         = var.ldap_bind_password
+  system_user_password_wo_version = "1"
 
   user_search_base         = "ou=users,dc=example,dc=com"
   user_search_pattern      = "(uid={0})"
@@ -57,18 +65,22 @@ resource "graylog_ldap_authentication_backend" "example" {
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
 - `default_roles` (Set of String) Roles automatically granted to a user authenticating through this backend. Defaults to an empty set.
 - `default_user_timezone` (String) Default timezone assigned to a user authenticating through this backend, if not otherwise set on their account. Defaults to null (no override).
 - `description` (String) Description of the authentication backend. Defaults to "".
 - `email_attributes` (List of String) LDAP attributes tried, in order, for the user's email address. Defaults to ['mail', 'rfc822Mailbox'].
 - `system_user_dn` (String) Bind DN used to search the directory. Defaults to "" (anonymous bind).
-- `system_user_password` (String, Sensitive) Bind password for system_user_dn. Defaults to "" (anonymous bind, paired with an empty system_user_dn). Graylog never returns this value back once set (confirmed empirically — responses only indicate whether one is set), so this provider cannot detect out-of-band drift on this one attribute; it always sends the configured value on create/update.
+- `system_user_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Bind password for system_user_dn. WriteOnly: never stored in plan or state. Leave unset (or "") for anonymous bind. Graylog clears the backend's bind password if this is omitted on an update (confirmed empirically) — it must be resent on every apply for as long as it should stay set, not just when system_user_password_wo_version changes. See system_user_password_set and ModifyPlan's clearing warning.
+- `system_user_password_wo_version` (String) Arbitrary value paired with system_user_password_wo; bump it to signal that the password should be considered changed even if nothing else about this resource is. Required whenever system_user_password_wo is set (including to an explicit "").
 - `user_unique_id_attribute` (String) LDAP attribute Graylog uses as a user's stable unique identifier. Defaults to 'entryUUID'.
 - `verify_certificates` (Boolean) Whether to verify the LDAP server's TLS certificate. Defaults to true.
 
 ### Read-Only
 
 - `id` (String) Server-assigned backend ID (used for import)
+- `system_user_password_set` (Boolean) Whether Graylog currently has a bind password set for this backend (never the value itself) — read from the server's own is_set signal, used by ModifyPlan's clearing warning.
 
 <a id="nestedatt--servers"></a>
 ### Nested Schema for `servers`
@@ -86,8 +98,12 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 
 ```shell
 # LDAP authentication backends are imported using their server-assigned ID.
-# system_user_password cannot be recovered from the API (write-only) —
-# the first plan after import will show it changing from "" to your
-# configured value, which is expected.
+# system_user_password_wo is write-only and cannot be recovered from the
+# API — system_user_password_set will correctly reflect whether a
+# password is currently set, but the password itself must be re-applied
+# (with system_user_password_wo_version set) for this resource to manage
+# it going forward; until then, leaving it unset on an apply that changes
+# anything else will CLEAR the existing password (see the resource's
+# ModifyPlan warning).
 terraform import graylog_ldap_authentication_backend.example 6b205632afdc76f8059bf2d9
 ```

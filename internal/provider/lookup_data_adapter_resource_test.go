@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -142,6 +143,55 @@ func TestAccLookupDataAdapterResourceSecretConfig(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccLookupDataAdapterResourceDuplicateSecretKey proves ModifyPlan
+// rejects a key set in both config and secret_config outright (an error,
+// unlike graylog_event_notification's identical-looking check, which only
+// warns — see ModifyPlan's doc comment for why this one can't be just a
+// warning: the key would otherwise land back in state in plain text).
+func TestAccLookupDataAdapterResourceDuplicateSecretKey(t *testing.T) {
+	name := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_adapter_dup"), "-", "_")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccProviderConfig() + testAccLookupDataAdapterResourceDuplicateSecretKeyConfig(name),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`set in both config and secret_config`),
+			},
+		},
+	})
+}
+
+func testAccLookupDataAdapterResourceDuplicateSecretKeyConfig(name string) string {
+	return fmt.Sprintf(`
+resource "graylog_lookup_data_adapter" "dup_secret" {
+  title       = %[1]q
+  description = "Created by an acceptance test"
+  name        = %[1]q
+
+  config = jsonencode({
+    type                    = "csvfile"
+    path                    = "/tmp/tf-acc-lookup-dup.csv"
+    separator               = ","
+    quotechar               = "\""
+    key_column              = "key"
+    value_column            = "value"
+    check_interval          = 60
+    case_insensitive_lookup = false
+    multi_value_lookup      = false
+    cidr_lookup             = false
+  })
+
+  secret_config = jsonencode({
+    path = "/tmp/tf-acc-lookup-dup-secret.csv"
+  })
+  secret_config_version = "1"
+}
+`, name)
 }
 
 // testAccCheckLookupDataAdapterDestroy verifies every

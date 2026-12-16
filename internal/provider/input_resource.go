@@ -431,20 +431,19 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 	// No bulk-replace endpoint (see the schema's doc comment): remove keys
-	// no longer present, then upsert every key in the new map — an upsert
-	// covers both "added" and "value changed" in one call.
-	for key := range oldStaticFields {
-		if _, stillPresent := newStaticFields[key]; !stillPresent {
-			if err := r.client.DeleteInputStaticField(ctx, state.ID.ValueString(), key); err != nil {
-				resp.Diagnostics.AddError(
-					"Error removing static field",
-					fmt.Sprintf("Could not remove static field %q from input %s: %s", key, state.ID.ValueString(), err),
-				)
-				return
-			}
+	// no longer present, then upsert only keys that are new or whose value
+	// changed — see staticFieldsDiff's doc comment.
+	toDelete, toUpsert := staticFieldsDiff(oldStaticFields, newStaticFields)
+	for _, key := range toDelete {
+		if err := r.client.DeleteInputStaticField(ctx, state.ID.ValueString(), key); err != nil {
+			resp.Diagnostics.AddError(
+				"Error removing static field",
+				fmt.Sprintf("Could not remove static field %q from input %s: %s", key, state.ID.ValueString(), err),
+			)
+			return
 		}
 	}
-	for key, value := range newStaticFields {
+	for key, value := range toUpsert {
 		if err := r.client.AddInputStaticField(ctx, state.ID.ValueString(), key, value); err != nil {
 			resp.Diagnostics.AddError(
 				"Error setting static field",
@@ -749,4 +748,28 @@ func decodeInputConfiguration(raw string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
 	}
 	return configuration, nil
+}
+
+// staticFieldsDiff is the pure part of Update's static_fields sync (no
+// bulk-replace endpoint — see that schema attribute's doc comment): which
+// keys to delete (present in old, gone from new), and which to upsert (new,
+// or present in both but with a different value). A key present in both
+// with the SAME value needs no request at all — audit n°28's finding: this
+// used to upsert every key in new unconditionally, one unnecessary POST
+// per unchanged key on every Update.
+func staticFieldsDiff(oldFields, newFields map[string]string) (toDelete []string, toUpsert map[string]string) {
+	for key := range oldFields {
+		if _, stillPresent := newFields[key]; !stillPresent {
+			toDelete = append(toDelete, key)
+		}
+	}
+
+	toUpsert = make(map[string]string)
+	for key, value := range newFields {
+		if oldValue, present := oldFields[key]; present && oldValue == value {
+			continue
+		}
+		toUpsert[key] = value
+	}
+	return toDelete, toUpsert
 }

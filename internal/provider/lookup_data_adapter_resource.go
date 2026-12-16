@@ -353,24 +353,25 @@ func (r *lookupDataAdapterResource) ImportState(ctx context.Context, req resourc
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// ModifyPlan warns, on Update only, about a secret this resource is about
-// to silently clear — same reasoning and same secretsToBeCleared helper as
-// graylog_event_notification's ModifyPlan (reused as-is from
-// event_notification_resource.go). There's no equivalent here of that
-// resource's OTHER check (a secret placed in the wrong attribute): that
-// relies on a per-type secret-key registry this resource doesn't have —
-// see this file's top comment.
+// ModifyPlan runs two independent checks:
+//
+//  1. A key set in both config and secret_config, checked on every plan
+//     including Create — NOT just a cosmetic "which value wins" question
+//     like graylog_event_notification's identical-looking check (a
+//     warning there): here, mergeSecretConfig sends secret_config's value
+//     to Graylog, but since the key is ALSO present in config (and
+//     therefore in the reference filterToReference filters against — see
+//     this file's top comment), the live value Graylog echoes back for
+//     that key — the real secret, in plain text — lands right back in
+//     config's own state value. There's no per-type secret-key metadata
+//     to exclude it unconditionally the way graylog_event_notification
+//     does, so this is a hard error, not a warning.
+//  2. A secret this resource is about to silently clear on an actual
+//     Update, reusing secretsToBeCleared as-is from
+//     event_notification_resource.go.
 func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	// Destroy, or Create (no prior state to compare against): nothing to
-	// warn about yet.
-	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
-		return
-	}
-	// A true no-op plan means no Update will run, so nothing will be sent
-	// to Graylog either — same reasoning as graylog_event_notification's
-	// ModifyPlan for why this is checked explicitly instead of warning on
-	// every plan.
-	if req.Plan.Raw.Equal(req.State.Raw) {
+	// Destroy: nothing to validate.
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 
@@ -379,19 +380,39 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	provided := secretConfigProvidedKeys(config.SecretConfig)
+
+	if !config.Config.IsUnknown() && !config.Config.IsNull() {
+		if public, err := decodeDataAdapterConfig(config.Config.ValueString()); err == nil {
+			for k := range provided {
+				if _, ok := public[k]; ok {
+					resp.Diagnostics.AddAttributeError(
+						path.Root("secret_config"),
+						"Key set in both config and secret_config",
+						fmt.Sprintf(
+							"%q is set in both config and secret_config; the secret_config value is sent to Graylog, but since %q is also in config, it stays in state too once Graylog echoes it back (there's no per-type secret-key metadata to exclude it, unlike graylog_event_notification) — defeating the point of secret_config. Remove it from config.",
+							k, k,
+						),
+					)
+				}
+			}
+		}
+		// A decode error here is surfaced by Create/Update themselves.
+	}
+
+	// Secret-clearing warning only applies to a real Update: a no-op plan
+	// (nothing changing) won't call Update at all, and Create has no
+	// prior state to compare against — same reasoning as
+	// graylog_event_notification's ModifyPlan.
+	if req.State.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+
 	var state lookupDataAdapterResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
-	}
-
-	provided := map[string]bool{}
-	if !config.SecretConfig.IsNull() && !config.SecretConfig.IsUnknown() && config.SecretConfig.ValueString() != "" {
-		if secretValues, err := decodeDataAdapterConfig(config.SecretConfig.ValueString()); err == nil {
-			for k := range secretValues {
-				provided[k] = true
-			}
-		}
 	}
 
 	var previouslySet []string
@@ -497,23 +518,34 @@ func decodeDataAdapterConfig(raw string) (map[string]interface{}, error) {
 	return decoded, nil
 }
 
-// secretConfigKeysSet decodes secret's keys into the types.Set
-// secret_keys_set stores — an empty set (not null) when secret_config
-// isn't set, so this resource's own schema contract ("Computed", never
-// null) holds regardless of whether a secret was ever provided.
-func secretConfigKeysSet(ctx context.Context, secret jsontypes.Normalized) (types.Set, diag.Diagnostics) {
+// secretConfigProvidedKeys decodes secret's keys into a set — nil (not an
+// error) when secret isn't meaningfully set or fails to decode, since
+// every caller here treats "nothing provided" and "couldn't be decoded"
+// the same way (Create/Update themselves already surface a decode error).
+// Shared by ModifyPlan's two checks and secretConfigKeysSet.
+func secretConfigProvidedKeys(secret jsontypes.Normalized) map[string]bool {
 	if secret.IsNull() || secret.IsUnknown() || secret.ValueString() == "" {
-		return types.SetValueMust(types.StringType, nil), nil
+		return nil
 	}
-
 	values, err := decodeDataAdapterConfig(secret.ValueString())
 	if err != nil {
-		// Create/Update will already surface this error themselves.
-		return types.SetValueMust(types.StringType, nil), nil
+		return nil
 	}
-
-	keys := make([]string, 0, len(values))
+	keys := make(map[string]bool, len(values))
 	for k := range values {
+		keys[k] = true
+	}
+	return keys
+}
+
+// secretConfigKeysSet converts secretConfigProvidedKeys into the
+// types.Set secret_keys_set stores — an empty set (not null) when
+// secret_config isn't set, so this resource's own schema contract
+// ("Computed", never null) holds regardless.
+func secretConfigKeysSet(ctx context.Context, secret jsontypes.Normalized) (types.Set, diag.Diagnostics) {
+	provided := secretConfigProvidedKeys(secret)
+	keys := make([]string, 0, len(provided))
+	for k := range provided {
 		keys = append(keys, k)
 	}
 	set, diags := types.SetValueFrom(ctx, types.StringType, keys)
