@@ -73,6 +73,19 @@ func TestAccLDAPAuthenticationBackendResourcePassword(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "true"),
 				),
 			},
+			// Update that changes an unrelated attribute (title) while
+			// RESENDING system_user_password_wo keeps the password set —
+			// this is the actual justification for resending it
+			// unconditionally rather than gating on the version: the
+			// common case is "something else about this resource
+			// changed", not "the password changed" (audit n°29's
+			// finding — this step was missing).
+			{
+				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title+"_kept", true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "true"),
+				),
+			},
 			// Update that omits system_user_password_wo (title change
 			// forces an Update) clears it — proving the "resend every
 			// time" design, not "preserve on omit".

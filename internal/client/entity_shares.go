@@ -32,6 +32,15 @@
 // safe regardless, since json.Unmarshal ignores fields it doesn't know
 // about.
 //
+// Graylog does NOT auto-grant the creating user an "own" (or any) share on
+// an entity — confirmed empirically (2026-12-16, audit n°29's concern)
+// with a genuinely non-root user: creating a stream and immediately
+// calling prepare on it returns active_shares: [], not a self-grant. A
+// graylog_entity_share resource's full-replace Update is therefore safe
+// to use even when the entity's creator differs from whoever runs
+// Terraform — there is no owner capability this provider would need to
+// preserve or exclude.
+//
 // Important gap, confirmed empirically: this API does NOT validate that
 // the entity (or even the grantee) actually exists — sharing a completely
 // nonexistent stream ID succeeds with 200 and a real grant is persisted.

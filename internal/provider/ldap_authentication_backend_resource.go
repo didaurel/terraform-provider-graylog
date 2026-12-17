@@ -390,12 +390,8 @@ func (r *ldapAuthenticationBackendResource) ImportState(ctx context.Context, req
 // it while Graylog currently has one set WILL clear it, not just an
 // Update that happens to touch some other secret-adjacent attribute.
 func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	// Destroy, or Create (no prior state — nothing to clear yet): skip.
-	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
-		return
-	}
-	// A true no-op plan means no Update will run at all.
-	if req.Plan.Raw.Equal(req.State.Raw) {
+	// Destroy: no plan to modify.
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 
@@ -404,13 +400,45 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	// Unknown (e.g. derived from a resource not yet applied): can't tell
+	// yet whether a password will actually be provided, so neither the
+	// correction below nor the clearing warning can be computed reliably
+	// without risking a false positive (audit n°29's finding) — skip
+	// both; they'll run again, with a known value, on the next plan.
+	if config.SystemUserPasswordWO.IsUnknown() {
+		return
+	}
+	provided := !config.SystemUserPasswordWO.IsNull()
+
+	// Proactive correction: system_user_password_wo is resent on every
+	// Update regardless of what else is changing (see the package doc
+	// comment), so system_user_password_set's real post-apply value is
+	// knowable from config alone — "" means an anonymous bind (is_set:
+	// false), anything else means is_set: true. Without this, a password
+	// cleared OUTSIDE Terraform (e.g. the Graylog UI) is never
+	// re-detected as something to fix: refresh picks up the new is_set
+	// into state, but a bare Computed attribute changing on refresh
+	// alone produces no diff, so the plan would stay empty and the real
+	// password would never actually get resent (audit n°29's finding).
+	// Also gives this value at plan time on Create, not just Update —
+	// same idea as graylog_pipeline_rule/graylog_pipeline's title.
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("system_user_password_set"),
+		types.BoolValue(provided && config.SystemUserPasswordWO.ValueString() != ""))...)
+
+	// Clearing warning only applies to an actual Update: Create has no
+	// prior state, and a true no-op plan (state already corrected above
+	// if needed) means no Update will run.
+	if req.State.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+
 	var state ldapAuthenticationBackendResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	provided := !config.SystemUserPasswordWO.IsNull() && !config.SystemUserPasswordWO.IsUnknown()
 	if !provided && state.SystemUserPasswordSet.ValueBool() {
 		resp.Diagnostics.AddAttributeWarning(
 			path.Root("system_user_password_wo"),

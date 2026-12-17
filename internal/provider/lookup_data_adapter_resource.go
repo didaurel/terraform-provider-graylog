@@ -381,6 +381,16 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 		return
 	}
 
+	// secret_config being Unknown (e.g. derived from a resource not yet
+	// applied) is treated the same as "nothing provided" by
+	// secretConfigProvidedKeys, which would make the clearing warning
+	// below fire for a secret that's about to be resent once the value
+	// resolves — audit n°29's finding. Skip both checks; they'll run
+	// again, with a known value, on the next plan.
+	if config.SecretConfig.IsUnknown() {
+		return
+	}
+
 	provided := secretConfigProvidedKeys(config.SecretConfig)
 
 	if !config.Config.IsUnknown() && !config.Config.IsNull() {
