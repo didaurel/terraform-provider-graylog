@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -430,6 +433,81 @@ func TestStaticFieldsDiff(t *testing.T) {
 				t.Errorf("toUpsert = %v, want %v", gotToUpsert, tt.wantToUpsert)
 			}
 		})
+	}
+}
+
+// TestInputPresentInStates covers the pure presence check in isolation.
+func TestInputPresentInStates(t *testing.T) {
+	states := map[string][]client.InputState{
+		"node-1": {{ID: "input-1", State: "RUNNING"}},
+		"node-2": {},
+	}
+	if !inputPresentInStates(states, "input-1") {
+		t.Error("expected input-1 to be present")
+	}
+	if inputPresentInStates(states, "input-2") {
+		t.Error("expected input-2 to NOT be present")
+	}
+	if inputPresentInStates(map[string][]client.InputState{}, "input-1") {
+		t.Error("expected no input present in an empty states map")
+	}
+}
+
+// TestWaitForInputPresence proves the retry actually happens: a server
+// that reports the input absent for the first two calls, then present,
+// must still be retried until it succeeds — this is the exact scenario
+// that caused a real acceptance-test failure (see the function's doc
+// comment) when a brand-new input hadn't yet propagated into Graylog's
+// own run-state bookkeeping.
+func TestWaitForInputPresence(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusOK)
+		if n < 3 {
+			_, _ = w.Write([]byte(`{"node-1":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"node-1":[{"id":"input-1","state":"RUNNING"}]}`))
+	}))
+	defer server.Close()
+
+	c := client.NewGraylogClientWithToken(server.URL, "t")
+	states, err := waitForInputPresence(context.Background(), c, "input-1")
+	if err != nil {
+		t.Fatalf("waitForInputPresence() returned an unexpected error: %v", err)
+	}
+	if !inputPresentInStates(states, "input-1") {
+		t.Errorf("expected input-1 to be present after retrying, got: %+v", states)
+	}
+	if got := atomic.LoadInt32(&calls); got != 3 {
+		t.Errorf("server received %d calls, want 3 (2 absent + 1 present)", got)
+	}
+}
+
+// TestWaitForInputPresenceGivesUp verifies an input that's genuinely,
+// persistently absent doesn't retry forever — the caller gets back the
+// last (empty) snapshot after maxPresenceCheckAttempts, same as if this
+// fix didn't exist, just with a bounded grace period first.
+func TestWaitForInputPresenceGivesUp(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"node-1":[]}`))
+	}))
+	defer server.Close()
+
+	c := client.NewGraylogClientWithToken(server.URL, "t")
+	states, err := waitForInputPresence(context.Background(), c, "input-1")
+	if err != nil {
+		t.Fatalf("waitForInputPresence() returned an unexpected error: %v", err)
+	}
+	if inputPresentInStates(states, "input-1") {
+		t.Errorf("expected input-1 to still be absent, got: %+v", states)
+	}
+	if got := atomic.LoadInt32(&calls); got != maxPresenceCheckAttempts {
+		t.Errorf("server received %d calls, want %d (maxPresenceCheckAttempts)", got, maxPresenceCheckAttempts)
 	}
 }
 

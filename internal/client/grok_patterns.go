@@ -47,6 +47,61 @@ func (c *GraylogClient) GetGrokPattern(ctx context.Context, id string) (*GrokPat
 	return &pattern, nil
 }
 
+// grokPatternsResponse is the envelope GET /system/grok returns.
+type grokPatternsResponse struct {
+	Patterns []GrokPattern `json:"patterns"`
+}
+
+// ListGrokPatterns retrieves every grok pattern (including Graylog's own
+// built-in ones, e.g. MINUTE/BASE10NUM — confirmed empirically).
+// Endpoint: GET /system/grok
+func (c *GraylogClient) ListGrokPatterns(ctx context.Context) ([]GrokPattern, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/grok", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list grokPatternsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Patterns, nil
+}
+
+// GetGrokPatternByName finds a grok pattern by its name. Returns nil (no
+// error) if none has that name, and an error if more than one does — same
+// non-unique-name reasoning as GetStreamByTitle/GetIndexSetByTitle (not
+// independently re-verified for grok pattern names specifically, but
+// cheap insurance against assuming a constraint this provider doesn't
+// control).
+func (c *GraylogClient) GetGrokPatternByName(ctx context.Context, name string) (*GrokPattern, error) {
+	patterns, err := c.ListGrokPatterns(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []GrokPattern
+	for i := range patterns {
+		if patterns[i].Name == name {
+			matches = append(matches, patterns[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d grok patterns match name %q, use id instead", len(matches), name)
+	}
+}
+
 // CreateGrokPattern creates a new grok pattern.
 // Endpoint: POST /system/grok
 func (c *GraylogClient) CreateGrokPattern(ctx context.Context, pattern *GrokPattern) (*GrokPattern, error) {

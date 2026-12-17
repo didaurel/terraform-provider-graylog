@@ -46,6 +46,58 @@ func (c *GraylogClient) GetCache(ctx context.Context, id string) (*Cache, error)
 	return &cache, nil
 }
 
+// cachesResponse is the paginated envelope GET /system/lookup/caches returns.
+type cachesResponse struct {
+	Caches []Cache `json:"caches"`
+}
+
+// ListCaches retrieves every cache (confirmed empirically to return
+// everything on one page by default).
+// Endpoint: GET /system/lookup/caches
+func (c *GraylogClient) ListCaches(ctx context.Context) ([]Cache, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/caches", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list cachesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Caches, nil
+}
+
+// GetCacheByTitle finds a cache by its title. Returns nil (no error) if
+// none has that title, and an error if more than one does — same
+// non-unique-title reasoning as GetStreamByTitle/GetIndexSetByTitle.
+func (c *GraylogClient) GetCacheByTitle(ctx context.Context, title string) (*Cache, error) {
+	caches, err := c.ListCaches(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []Cache
+	for i := range caches {
+		if caches[i].Title == title {
+			matches = append(matches, caches[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d caches match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreateCache creates a new cache.
 // Endpoint: POST /system/lookup/caches
 func (c *GraylogClient) CreateCache(ctx context.Context, cache *Cache) (*Cache, error) {

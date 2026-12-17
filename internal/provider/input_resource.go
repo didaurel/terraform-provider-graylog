@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
@@ -261,18 +262,6 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	// Graylog starts every input automatically, cluster-wide — only stop
-	// it if the plan wants started=false.
-	if !plan.Started.ValueBool() {
-		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
-			resp.Diagnostics.AddError(
-				"Error stopping input",
-				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
-			)
-			return
-		}
-	}
-
 	staticFields, diags := extractStringMap(ctx, plan.StaticFields)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -288,6 +277,39 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		}
 	}
 
+	// Graylog starts every input automatically, cluster-wide — but
+	// confirmed empirically (2026-12-17, via Graylog's own server log)
+	// that EACH AddInputStaticField call triggers an internal stop+
+	// restart cycle of the input, and adding more than one in quick
+	// succession (exactly what the loop above does) can race against
+	// itself and leave the input TERMINATED — a genuinely dead state,
+	// not just "not started yet" (InputStateListener logged
+	// STARTING -> RUNNING -> STOPPING -> STOPPED -> STARTING ->
+	// STOPPING -> STOPPED -> TERMINATED -> RUNNING -> TERMINATED for
+	// two back-to-back static field adds on one input). Asserting the
+	// desired run state AFTER static fields are set, unconditionally
+	// rather than only ever stopping when Started is false, is what
+	// actually fixes this: Start is idempotent-safe to call on an
+	// already-running input, so this costs nothing in the common case
+	// and recovers from the TERMINATED case when it happens.
+	if plan.Started.ValueBool() {
+		if err := r.client.StartInputCluster(ctx, created.ID); err != nil {
+			resp.Diagnostics.AddError(
+				"Error starting input",
+				fmt.Sprintf("Input %s was created but could not be started: %s", created.ID, err),
+			)
+			return
+		}
+	} else {
+		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
+			resp.Diagnostics.AddError(
+				"Error stopping input",
+				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
+			)
+			return
+		}
+	}
+
 	refreshed, err := r.client.GetInput(ctx, created.ID)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -297,7 +319,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	states, err := r.client.ListClusterInputStates(ctx)
+	states, err := waitForInputPresence(ctx, r.client, created.ID)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading input state",
@@ -339,7 +361,7 @@ func (r *inputResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 
-	states, err := r.client.ListClusterInputStates(ctx)
+	states, err := waitForInputPresence(ctx, r.client, state.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading input state",
@@ -408,21 +430,6 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	if plan.Started.ValueBool() != state.Started.ValueBool() {
-		if plan.Started.ValueBool() {
-			err = r.client.StartInputCluster(ctx, state.ID.ValueString())
-		} else {
-			err = r.client.StopInputCluster(ctx, state.ID.ValueString())
-		}
-		if err != nil {
-			resp.Diagnostics.AddError(
-				"Error changing input run state",
-				fmt.Sprintf("Could not change run state for input %s: %s", state.ID.ValueString(), err),
-			)
-			return
-		}
-	}
-
 	oldStaticFields, diags := extractStringMap(ctx, state.StaticFields)
 	resp.Diagnostics.Append(diags...)
 	newStaticFields, newSfDiags := extractStringMap(ctx, plan.StaticFields)
@@ -453,6 +460,25 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
+	// Asserted AFTER static fields, unconditionally (not gated on
+	// plan.Started != state.Started) — see Create's identical logic for
+	// why: each static field add/delete triggers an internal stop+
+	// restart cycle, and the toDelete/toUpsert loops above can fire
+	// several of those in quick succession, which can leave the input
+	// TERMINATED even when the desired started value never changed.
+	if plan.Started.ValueBool() {
+		err = r.client.StartInputCluster(ctx, state.ID.ValueString())
+	} else {
+		err = r.client.StopInputCluster(ctx, state.ID.ValueString())
+	}
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error changing input run state",
+			fmt.Sprintf("Could not change run state for input %s: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
 	refreshed, err := r.client.GetInput(ctx, state.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -462,7 +488,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	states, err := r.client.ListClusterInputStates(ctx)
+	states, err := waitForInputPresence(ctx, r.client, state.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading input state",
@@ -635,6 +661,64 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 	model.StaticFields = staticFields
 
 	return diags
+}
+
+// waitForInputPresence calls ListClusterInputStates, retrying a few times
+// with a short delay if the given input isn't present in the result at
+// all yet. Confirmed empirically (2026-12-17, against a disposable
+// single-node Graylog + Data Node stack used to validate CI feasibility):
+// a brand-new or just-updated input can take a short but non-negligible
+// moment to actually appear in Graylog's live run-state bookkeeping — long
+// enough that an immediate read sees it as entirely absent, not just
+// transiently non-RUNNING, which aggregateInputState (below) would
+// otherwise report as a real "STOPPED". The window was wide enough to
+// make graylog_input's static_fields acceptance test fail 100% of the
+// time on that stack, but not reproducible via any manually-timed curl
+// sequence — consistent with it being a genuine, if narrow, race that
+// only a tight loop of back-to-back native HTTP calls (no per-request
+// process-spawn overhead) can actually hit.
+//
+// Bounded, not infinite: if the input still isn't present after
+// maxPresenceCheckAttempts, callers get back the last observed snapshot
+// and treat "still absent" as a real stop, exactly as before this fix —
+// this only buys a brief, cheap grace period, it doesn't change behavior
+// for an input that's genuinely, persistently stopped.
+const (
+	maxPresenceCheckAttempts = 5
+	presenceCheckDelay       = 200 * time.Millisecond
+)
+
+func waitForInputPresence(ctx context.Context, c *client.GraylogClient, id string) (map[string][]client.InputState, error) {
+	var states map[string][]client.InputState
+	for attempt := 0; attempt < maxPresenceCheckAttempts; attempt++ {
+		var err error
+		states, err = c.ListClusterInputStates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if inputPresentInStates(states, id) {
+			return states, nil
+		}
+		select {
+		case <-ctx.Done():
+			return states, nil
+		case <-time.After(presenceCheckDelay):
+		}
+	}
+	return states, nil
+}
+
+// inputPresentInStates reports whether id appears in states at all, on
+// any node, regardless of what state it's reported in.
+func inputPresentInStates(states map[string][]client.InputState, id string) bool {
+	for _, nodeStates := range states {
+		for _, s := range nodeStates {
+			if s.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // aggregateInputState reconciles one input's run state across every
