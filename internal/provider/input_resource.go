@@ -262,18 +262,6 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	// Graylog starts every input automatically, cluster-wide — only stop
-	// it if the plan wants started=false.
-	if !plan.Started.ValueBool() {
-		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
-			resp.Diagnostics.AddError(
-				"Error stopping input",
-				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
-			)
-			return
-		}
-	}
-
 	staticFields, diags := extractStringMap(ctx, plan.StaticFields)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -284,6 +272,39 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 			resp.Diagnostics.AddError(
 				"Error adding static field",
 				fmt.Sprintf("Input %s was created but static field %q could not be added: %s", created.ID, key, err),
+			)
+			return
+		}
+	}
+
+	// Graylog starts every input automatically, cluster-wide — but
+	// confirmed empirically (2026-12-17, via Graylog's own server log)
+	// that EACH AddInputStaticField call triggers an internal stop+
+	// restart cycle of the input, and adding more than one in quick
+	// succession (exactly what the loop above does) can race against
+	// itself and leave the input TERMINATED — a genuinely dead state,
+	// not just "not started yet" (InputStateListener logged
+	// STARTING -> RUNNING -> STOPPING -> STOPPED -> STARTING ->
+	// STOPPING -> STOPPED -> TERMINATED -> RUNNING -> TERMINATED for
+	// two back-to-back static field adds on one input). Asserting the
+	// desired run state AFTER static fields are set, unconditionally
+	// rather than only ever stopping when Started is false, is what
+	// actually fixes this: Start is idempotent-safe to call on an
+	// already-running input, so this costs nothing in the common case
+	// and recovers from the TERMINATED case when it happens.
+	if plan.Started.ValueBool() {
+		if err := r.client.StartInputCluster(ctx, created.ID); err != nil {
+			resp.Diagnostics.AddError(
+				"Error starting input",
+				fmt.Sprintf("Input %s was created but could not be started: %s", created.ID, err),
+			)
+			return
+		}
+	} else {
+		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
+			resp.Diagnostics.AddError(
+				"Error stopping input",
+				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
 			)
 			return
 		}
@@ -409,21 +430,6 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	if plan.Started.ValueBool() != state.Started.ValueBool() {
-		if plan.Started.ValueBool() {
-			err = r.client.StartInputCluster(ctx, state.ID.ValueString())
-		} else {
-			err = r.client.StopInputCluster(ctx, state.ID.ValueString())
-		}
-		if err != nil {
-			resp.Diagnostics.AddError(
-				"Error changing input run state",
-				fmt.Sprintf("Could not change run state for input %s: %s", state.ID.ValueString(), err),
-			)
-			return
-		}
-	}
-
 	oldStaticFields, diags := extractStringMap(ctx, state.StaticFields)
 	resp.Diagnostics.Append(diags...)
 	newStaticFields, newSfDiags := extractStringMap(ctx, plan.StaticFields)
@@ -452,6 +458,25 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 			)
 			return
 		}
+	}
+
+	// Asserted AFTER static fields, unconditionally (not gated on
+	// plan.Started != state.Started) — see Create's identical logic for
+	// why: each static field add/delete triggers an internal stop+
+	// restart cycle, and the toDelete/toUpsert loops above can fire
+	// several of those in quick succession, which can leave the input
+	// TERMINATED even when the desired started value never changed.
+	if plan.Started.ValueBool() {
+		err = r.client.StartInputCluster(ctx, state.ID.ValueString())
+	} else {
+		err = r.client.StopInputCluster(ctx, state.ID.ValueString())
+	}
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error changing input run state",
+			fmt.Sprintf("Could not change run state for input %s: %s", state.ID.ValueString(), err),
+		)
+		return
 	}
 
 	refreshed, err := r.client.GetInput(ctx, state.ID.ValueString())
