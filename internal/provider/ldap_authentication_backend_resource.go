@@ -405,7 +405,9 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 	// yet whether a password will actually be provided, so neither the
 	// correction below nor the clearing warning can be computed reliably
 	// without risking a false positive (audit n°29's finding) — skip
-	// both; they'll run again, with a known value, on the next plan.
+	// both. ModifyPlan runs again with the real value at apply time
+	// (Terraform re-plans once dependencies resolve), not on some
+	// separate future "plan".
 	if config.SystemUserPasswordWO.IsUnknown() {
 		return
 	}
@@ -427,9 +429,15 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 		types.BoolValue(provided && config.SystemUserPasswordWO.ValueString() != ""))...)
 
 	// Clearing warning only applies to an actual Update: Create has no
-	// prior state, and a true no-op plan (state already corrected above
-	// if needed) means no Update will run.
-	if req.State.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+	// prior state. The no-op check compares resp.Plan (the corrected
+	// plan, after the SetAttribute above), not req.Plan — audit n°30's
+	// finding: comparing the ORIGINAL incoming plan meant the correction
+	// itself (true -> false, with nothing else changing) was exactly the
+	// one case this check would wrongly call a no-op, skipping the
+	// warning for precisely the scenario it exists to catch (an import,
+	// or a password set via the Graylog UI, with system_user_password_wo
+	// left unset in config).
+	if req.State.Raw.IsNull() || resp.Plan.Raw.Equal(req.State.Raw) {
 		return
 	}
 

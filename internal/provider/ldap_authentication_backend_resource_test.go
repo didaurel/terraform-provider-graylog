@@ -7,7 +7,10 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 func TestAccLDAPAuthenticationBackendResource(t *testing.T) {
@@ -125,6 +128,126 @@ resource "graylog_ldap_authentication_backend" "pwd_test" {
   user_full_name_attribute = "cn"
 %s}
 `, title, passwordBlock)
+}
+
+// TestAccLDAPAuthenticationBackendResourceExternalPasswordClear proves
+// ModifyPlan's proactive correction actually detects a password cleared
+// OUTSIDE Terraform (e.g. the Graylog UI): nothing in the Terraform
+// config changes, but the plan must still be non-empty — audit n°30's
+// motivating scenario for fixing the no-op check to compare the
+// corrected plan, not the original incoming one.
+func TestAccLDAPAuthenticationBackendResourceExternalPasswordClear(t *testing.T) {
+	// testAccLDAPAuthenticationBackendResourcePasswordConfig always names
+	// its resource "pwd_test", regardless of which test function uses it.
+	resourceName := "graylog_ldap_authentication_backend.pwd_test"
+	title := acctest.RandomWithPrefix("tf-acc-ldap-backend-extclear")
+	var backendID string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckLDAPAuthenticationBackendDestroy,
+		Steps: []resource.TestStep{
+			// Create with a password set, capturing the ID for the
+			// out-of-band mutation in the next step.
+			{
+				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "true"),
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources[resourceName]
+						if !ok {
+							return fmt.Errorf("resource not found: %s", resourceName)
+						}
+						backendID = rs.Primary.Attributes["id"]
+						return nil
+					},
+				),
+			},
+			// Same Terraform config as the step above (nothing the user
+			// wrote is changing), but the password was just cleared
+			// directly via the API in PreConfig — the plan must still be
+			// non-empty, proving the drift is detected rather than
+			// silently accepted.
+			{
+				PreConfig: func() {
+					backend, err := testAccClient().GetAuthenticationBackend(context.Background(), backendID)
+					if err != nil || backend == nil {
+						t.Fatalf("could not fetch backend %s to clear its password out-of-band: %v", backendID, err)
+					}
+					backend.Config.SystemUserPassword = ""
+					if _, err := testAccClient().UpdateAuthenticationBackend(context.Background(), backendID, backend); err != nil {
+						t.Fatalf("could not clear backend %s's password out-of-band: %v", backendID, err)
+					}
+				},
+				Config:             testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title, true),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			// A real apply (not PlanOnly) actually resends the password
+			// and fixes the drift back to true.
+			{
+				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "true"),
+				),
+			},
+		},
+	})
+}
+
+// TestAccLDAPAuthenticationBackendResourceEmptyPassword proves an
+// explicit system_user_password_wo = "" (anonymous bind) is reported as
+// system_user_password_set = false, both at plan time (ModifyPlan's
+// proactive correction) and after apply (Graylog's real is_set) — the one
+// assumption that correction depends on (audit n°30's finding: this
+// hadn't actually been checked against a real Graylog response).
+func TestAccLDAPAuthenticationBackendResourceEmptyPassword(t *testing.T) {
+	resourceName := "graylog_ldap_authentication_backend.empty_pw_test"
+	title := acctest.RandomWithPrefix("tf-acc-ldap-backend-emptypw")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckLDAPAuthenticationBackendDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourceEmptyPasswordConfig(title),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue(resourceName, tfjsonpath.New("system_user_password_set"), knownvalue.Bool(false)),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "system_user_password_set", "false"),
+				),
+			},
+		},
+	})
+}
+
+func testAccLDAPAuthenticationBackendResourceEmptyPasswordConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_ldap_authentication_backend" "empty_pw_test" {
+  title = %q
+
+  servers = [
+    {
+      host = "ldap.example.com"
+      port = 389
+    }
+  ]
+
+  transport_security       = "none"
+  user_search_base         = "dc=example,dc=com"
+  user_search_pattern      = "(uid={0})"
+  user_name_attribute      = "uid"
+  user_full_name_attribute = "cn"
+
+  system_user_password_wo         = ""
+  system_user_password_wo_version = "1"
+}
+`, title)
 }
 
 func testAccCheckLDAPAuthenticationBackendDestroy(s *terraform.State) error {

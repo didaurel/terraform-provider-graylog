@@ -395,8 +395,9 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 	// yet applied) is deliberately excluded here: we can't tell yet
 	// whether a secret will actually be provided, so warning now would
 	// risk a false "will be cleared" for a secret that's about to be
-	// resent once the value resolves — audit n°29's finding. It'll run
-	// again, with a known value, on the next plan.
+	// resent once the value resolves — audit n°29's finding. ModifyPlan
+	// runs again with the real value at apply time (Terraform re-plans
+	// once dependencies resolve), not on some separate future "plan".
 	if !req.State.Raw.IsNull() && !req.Plan.Raw.Equal(req.State.Raw) && !config.SecretConfig.IsUnknown() {
 		var state eventNotificationResourceModel
 		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
