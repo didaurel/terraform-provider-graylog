@@ -114,6 +114,61 @@ jobs:
           cache: true
       - run: go test -v -cover ./...
 
+  # Runs the full TestAcc* suite against the disposable Graylog + Data
+  # Node + MongoDB + Mailpit stack in testacc/docker-compose.yml — the
+  # same stack validated locally (see its own top-of-file comment) when
+  # it caught a real graylog_input run-state race (fixed in v0.1.5). No
+  # secrets involved: the stack's admin password is a fixed, throwaway
+  # value meant only for this disposable instance.
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - name: Start Graylog stack
+        working-directory: testacc
+        run: docker compose up -d
+      - name: Wait for Graylog to be ready
+        run: |
+          code=000
+          for i in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin -H 'X-Requested-By: cli' http://localhost:9000/api/system || echo 000)"
+            if [ "$code" = "200" ]; then
+              echo "Graylog ready after $((i * 5))s"
+              break
+            fi
+            sleep 5
+          done
+          if [ "$code" != "200" ]; then
+            echo "Graylog never became ready (last HTTP $code) — dumping logs:"
+            docker compose -f testacc/docker-compose.yml logs
+            exit 1
+          fi
+      - name: Create an API token for the acceptance tests
+        id: token
+        run: |
+          user_id="$(curl -s -u admin:admin -H 'X-Requested-By: cli' http://localhost:9000/api/users/admin | jq -r '.id')"
+          token="$(curl -s -u admin:admin -H 'X-Requested-By: cli' -X POST "http://localhost:9000/api/users/${user_id}/tokens/ci" | jq -r '.token')"
+          if [ -z "$token" ] || [ "$token" = "null" ]; then
+            echo "Failed to create an API token"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - name: go test (TF_ACC=1)
+        env:
+          TF_ACC: "1"
+          GRAYLOG_ENDPOINT: "http://localhost:9000/api"
+          GRAYLOG_TOKEN: ${{ steps.token.outputs.token }}
+        run: go test -v -cover ./... -timeout 30m
+      - name: Stop Graylog stack
+        if: always()
+        working-directory: testacc
+        run: docker compose down -v
+
   # Intentionally run as @latest rather than a pinned SHA/tag, unlike
   # every other action/tool in this workflow: govulncheck's own guidance
   # is that its vulnerability feed and its checking logic evolve together,
