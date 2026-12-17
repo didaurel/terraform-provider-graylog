@@ -391,7 +391,14 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 	// fire on every single "tofu plan" for a notification whose secret
 	// is managed outside Terraform entirely, training users to ignore
 	// it by the time it's ever actually accurate.
-	if !req.State.Raw.IsNull() && !req.Plan.Raw.Equal(req.State.Raw) {
+	// config.SecretConfig.IsUnknown() (e.g. derived from a resource not
+	// yet applied) is deliberately excluded here: we can't tell yet
+	// whether a secret will actually be provided, so warning now would
+	// risk a false "will be cleared" for a secret that's about to be
+	// resent once the value resolves — audit n°29's finding. ModifyPlan
+	// runs again with the real value at apply time (Terraform re-plans
+	// once dependencies resolve), not on some separate future "plan".
+	if !req.State.Raw.IsNull() && !req.Plan.Raw.Equal(req.State.Raw) && !config.SecretConfig.IsUnknown() {
 		var state eventNotificationResourceModel
 		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 		if resp.Diagnostics.HasError() {
@@ -399,7 +406,7 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 		}
 
 		provided := map[string]bool{}
-		if !config.SecretConfig.IsNull() && !config.SecretConfig.IsUnknown() && config.SecretConfig.ValueString() != "" {
+		if !config.SecretConfig.IsNull() && config.SecretConfig.ValueString() != "" {
 			if secretValues, err := decodeNotificationConfig(config.SecretConfig.ValueString()); err == nil {
 				for k := range secretValues {
 					provided[k] = true

@@ -19,11 +19,13 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -57,6 +59,7 @@ type inputResourceModel struct {
 	CreatedAt                  types.String         `tfsdk:"created_at"`
 	Started                    types.Bool           `tfsdk:"started"`
 	State                      types.String         `tfsdk:"state"`
+	StaticFields               types.Map            `tfsdk:"static_fields"`
 }
 
 // NewInputResource is the constructor called by the provider
@@ -169,6 +172,20 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Description: "The input's current run state, aggregated across every cluster node: \"RUNNING\" if running on every node where present, otherwise the first other state found (e.g. FAILED on one node while RUNNING on another); \"STOPPED\" if present on no node. A transient value like STARTING can briefly appear right after a change.",
 				Computed:    true,
 			},
+			// There is no bulk-replace endpoint for static fields, only a
+			// per-key add (an upsert) and a per-key delete (see
+			// internal/client/inputs.go's AddInputStaticField/
+			// DeleteInputStaticField) — Update diffs old vs. new and calls
+			// those accordingly. Always present as {} in Graylog's own
+			// response (confirmed empirically), so Computed with an empty
+			// default matches that rather than needing a null case.
+			"static_fields": schema.MapAttribute{
+				Description: "Static key/value fields Graylog adds to every message from this input. Defaults to {}.",
+				Optional:    true,
+				Computed:    true,
+				ElementType: types.StringType,
+				Default:     mapdefault.StaticValue(types.MapValueMust(types.StringType, map[string]attr.Value{})),
+			},
 		},
 	}
 }
@@ -256,6 +273,30 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		}
 	}
 
+	staticFields, diags := extractStringMap(ctx, plan.StaticFields)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	for key, value := range staticFields {
+		if err := r.client.AddInputStaticField(ctx, created.ID, key, value); err != nil {
+			resp.Diagnostics.AddError(
+				"Error adding static field",
+				fmt.Sprintf("Input %s was created but static field %q could not be added: %s", created.ID, key, err),
+			)
+			return
+		}
+	}
+
+	refreshed, err := r.client.GetInput(ctx, created.ID)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading input",
+			fmt.Sprintf("Could not read input %s after setting static fields: %s", created.ID, err),
+		)
+		return
+	}
+
 	states, err := r.client.ListClusterInputStates(ctx)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -265,7 +306,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	diags := r.mapInputToState(ctx, created, &plan)
+	diags = r.mapInputToState(ctx, refreshed, &plan)
 	resp.Diagnostics.Append(diags...)
 	// plan.Started already holds the value just acted on — leave it as
 	// is (see aggregateInputState's doc comment for why reading it back
@@ -358,7 +399,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
-	updated, err := r.client.UpdateInput(ctx, state.ID.ValueString(), plan.Title.ValueString(), plan.Type.ValueString(), configuration)
+	_, err = r.client.UpdateInput(ctx, state.ID.ValueString(), plan.Title.ValueString(), plan.Type.ValueString(), configuration)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error updating input",
@@ -382,6 +423,45 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
+	oldStaticFields, diags := extractStringMap(ctx, state.StaticFields)
+	resp.Diagnostics.Append(diags...)
+	newStaticFields, newSfDiags := extractStringMap(ctx, plan.StaticFields)
+	resp.Diagnostics.Append(newSfDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	// No bulk-replace endpoint (see the schema's doc comment): remove keys
+	// no longer present, then upsert only keys that are new or whose value
+	// changed — see staticFieldsDiff's doc comment.
+	toDelete, toUpsert := staticFieldsDiff(oldStaticFields, newStaticFields)
+	for _, key := range toDelete {
+		if err := r.client.DeleteInputStaticField(ctx, state.ID.ValueString(), key); err != nil {
+			resp.Diagnostics.AddError(
+				"Error removing static field",
+				fmt.Sprintf("Could not remove static field %q from input %s: %s", key, state.ID.ValueString(), err),
+			)
+			return
+		}
+	}
+	for key, value := range toUpsert {
+		if err := r.client.AddInputStaticField(ctx, state.ID.ValueString(), key, value); err != nil {
+			resp.Diagnostics.AddError(
+				"Error setting static field",
+				fmt.Sprintf("Could not set static field %q on input %s: %s", key, state.ID.ValueString(), err),
+			)
+			return
+		}
+	}
+
+	refreshed, err := r.client.GetInput(ctx, state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading input",
+			fmt.Sprintf("Could not read input %s after setting static fields: %s", state.ID.ValueString(), err),
+		)
+		return
+	}
+
 	states, err := r.client.ListClusterInputStates(ctx)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -391,7 +471,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	diags := r.mapInputToState(ctx, updated, &plan)
+	diags = r.mapInputToState(ctx, refreshed, &plan)
 	resp.Diagnostics.Append(diags...)
 	// plan.Started already holds the value just acted on — same reasoning
 	// as Create, see aggregateInputState's doc comment.
@@ -549,6 +629,11 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 		return diags
 	}
 	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
+
+	staticFields, sfDiags := types.MapValueFrom(ctx, types.StringType, input.StaticFields)
+	diags.Append(sfDiags...)
+	model.StaticFields = staticFields
+
 	return diags
 }
 
@@ -663,4 +748,28 @@ func decodeInputConfiguration(raw string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
 	}
 	return configuration, nil
+}
+
+// staticFieldsDiff is the pure part of Update's static_fields sync (no
+// bulk-replace endpoint — see that schema attribute's doc comment): which
+// keys to delete (present in old, gone from new), and which to upsert (new,
+// or present in both but with a different value). A key present in both
+// with the SAME value needs no request at all — audit n°28's finding: this
+// used to upsert every key in new unconditionally, one unnecessary POST
+// per unchanged key on every Update.
+func staticFieldsDiff(oldFields, newFields map[string]string) (toDelete []string, toUpsert map[string]string) {
+	for key := range oldFields {
+		if _, stillPresent := newFields[key]; !stillPresent {
+			toDelete = append(toDelete, key)
+		}
+	}
+
+	toUpsert = make(map[string]string)
+	for key, value := range newFields {
+		if oldValue, present := oldFields[key]; present && oldValue == value {
+			continue
+		}
+		toUpsert[key] = value
+	}
+	return toDelete, toUpsert
 }

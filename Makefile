@@ -12,7 +12,7 @@ export CGO_ENABLED=0
 
 # Variables
 BINARY_NAME=terraform-provider-graylog
-VERSION=0.1.0
+VERSION=0.1.3
 OS_ARCH=$(shell go env GOOS)_$(shell go env GOARCH)
 
 # Local install directory for Terraform

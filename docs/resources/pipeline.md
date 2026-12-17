@@ -61,7 +61,7 @@ resource "graylog_pipeline" "example" {
 - `id` (String) Server-assigned pipeline ID (used for import)
 - `modified_at` (String) Timestamp the pipeline was last modified at (computed by Graylog, changes on every update)
 - `scope` (String) Graylog's internal scope for this pipeline (computed; always "DEFAULT" for pipelines managed by this provider)
-- `title` (String) Title of the pipeline (read-only — derived by Graylog from the `pipeline "NAME"` line inside source, not settable here). Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).
+- `title` (String) Title of the pipeline (read-only — derived by Graylog from the `pipeline "NAME"` line inside source, not settable here). Shown at plan time whenever source starts with that exact form; otherwise "(known after apply)" as usual. Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).
 
 ## Import
 

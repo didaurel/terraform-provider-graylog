@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -67,6 +69,76 @@ func TestAccInputResource(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccInputResourceStaticFields proves static_fields round-trips
+// through the per-key add/delete API (there's no bulk-replace endpoint —
+// see the schema's doc comment): create with two fields, then a second
+// step removes one and changes the other's value, proving both the
+// "remove a key no longer in the map" and the "upsert a changed value"
+// paths in Update.
+func TestAccInputResourceStaticFields(t *testing.T) {
+	resourceName := "graylog_input.static_fields_test"
+	title := acctest.RandomWithPrefix("tf-acc-input-staticfields")
+	port := 20000 + rand.Intn(10000)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckInputDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccInputResourceStaticFieldsConfig(title, port, map[string]string{
+					"environment": "staging",
+					"team":        "sre",
+				}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "static_fields.%", "2"),
+					resource.TestCheckResourceAttr(resourceName, "static_fields.environment", "staging"),
+					resource.TestCheckResourceAttr(resourceName, "static_fields.team", "sre"),
+				),
+			},
+			// Remove "team", change "environment"'s value.
+			{
+				Config: testAccProviderConfig() + testAccInputResourceStaticFieldsConfig(title, port, map[string]string{
+					"environment": "production",
+				}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "static_fields.%", "1"),
+					resource.TestCheckResourceAttr(resourceName, "static_fields.environment", "production"),
+				),
+			},
+			// Back to an empty map (the default).
+			{
+				Config: testAccProviderConfig() + testAccInputResourceStaticFieldsConfig(title, port, map[string]string{}),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "static_fields.%", "0"),
+				),
+			},
+		},
+	})
+}
+
+func testAccInputResourceStaticFieldsConfig(title string, port int, staticFields map[string]string) string {
+	var fields strings.Builder
+	for k, v := range staticFields {
+		fmt.Fprintf(&fields, "    %s = %q\n", k, v)
+	}
+
+	return fmt.Sprintf(`
+resource "graylog_input" "static_fields_test" {
+  title = %q
+  type  = "org.graylog2.inputs.gelf.http.GELFHttpInput"
+
+  configuration = jsonencode({
+    bind_address = "0.0.0.0"
+    port         = %d
+  })
+
+  static_fields = {
+%s  }
+}
+`, title, port, fields.String())
 }
 
 // TestAccInputResourceWithSecretField proves the secret_configuration
@@ -300,6 +372,67 @@ resource "graylog_input" "test" {
 // TestAggregateInputState covers aggregateInputState's multi-node
 // reconciliation logic with plain maps — the only way to exercise it
 // without an actual multi-node Graylog cluster (audit n°25).
+// TestStaticFieldsDiff covers Update's pure diff logic: a key unchanged
+// between old and new must NOT be in toUpsert (audit n°28's finding — this
+// used to upsert every key in new unconditionally).
+func TestStaticFieldsDiff(t *testing.T) {
+	tests := []struct {
+		name         string
+		old, new     map[string]string
+		wantToDelete []string
+		wantToUpsert map[string]string
+	}{
+		{
+			name:         "no change",
+			old:          map[string]string{"environment": "staging"},
+			new:          map[string]string{"environment": "staging"},
+			wantToDelete: nil,
+			wantToUpsert: map[string]string{},
+		},
+		{
+			name:         "value changed",
+			old:          map[string]string{"environment": "staging"},
+			new:          map[string]string{"environment": "production"},
+			wantToDelete: nil,
+			wantToUpsert: map[string]string{"environment": "production"},
+		},
+		{
+			name:         "key added, one unchanged",
+			old:          map[string]string{"environment": "staging"},
+			new:          map[string]string{"environment": "staging", "team": "sre"},
+			wantToDelete: nil,
+			wantToUpsert: map[string]string{"team": "sre"},
+		},
+		{
+			name:         "key removed",
+			old:          map[string]string{"environment": "staging", "team": "sre"},
+			new:          map[string]string{"environment": "staging"},
+			wantToDelete: []string{"team"},
+			wantToUpsert: map[string]string{},
+		},
+		{
+			name:         "empty to empty",
+			old:          map[string]string{},
+			new:          map[string]string{},
+			wantToDelete: nil,
+			wantToUpsert: map[string]string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotToDelete, gotToUpsert := staticFieldsDiff(tt.old, tt.new)
+			sort.Strings(gotToDelete)
+			if !reflect.DeepEqual(gotToDelete, tt.wantToDelete) {
+				t.Errorf("toDelete = %v, want %v", gotToDelete, tt.wantToDelete)
+			}
+			if !reflect.DeepEqual(gotToUpsert, tt.wantToUpsert) {
+				t.Errorf("toUpsert = %v, want %v", gotToUpsert, tt.wantToUpsert)
+			}
+		})
+	}
+}
+
 func TestAggregateInputState(t *testing.T) {
 	const id = "input-1"
 

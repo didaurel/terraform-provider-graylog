@@ -8,6 +8,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -182,6 +184,18 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		)
 		return
 	}
+	// A non-HTTPS endpoint sends every request (Basic Auth credentials or
+	// an API token, plus any custom header) in clear text. This is only a
+	// warning, not an error, since http:// is a legitimate choice for a
+	// local/throwaway instance (e.g. acceptance-testing against a
+	// container on localhost).
+	if !strings.HasPrefix(endpoint, "https://") {
+		resp.Diagnostics.AddAttributeWarning(
+			path.Root("endpoint"),
+			"Insecure Graylog API Endpoint",
+			fmt.Sprintf("The configured endpoint %q does not use https://. Credentials and any custom header will be sent in clear text. Use https:// unless this is a local/throwaway instance.", endpoint),
+		)
+	}
 	token := stringOrEnv(config.Token, "GRAYLOG_TOKEN")
 	username := stringOrEnv(config.Username, "GRAYLOG_USERNAME")
 	password := stringOrEnv(config.Password, "GRAYLOG_PASSWORD")
@@ -275,5 +289,8 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewLookupDataAdapterResource,
 		NewLookupCacheResource,
 		NewLookupTableResource,
+		NewOutputResource,
+		NewLDAPAuthenticationBackendResource,
+		NewEntityShareResource,
 	}
 }

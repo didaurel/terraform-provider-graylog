@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.4 (Unreleased)
+
+NOTES:
+
+* `provider`: if your `endpoint` was being transparently redirected (e.g. `http://` to `https://` by a reverse proxy), requests will now fail with a clear "API endpoint redirected" error instead of silently following it — update `endpoint` to the final URL directly.
+
+FEATURES:
+
+* **New Resource:** `graylog_output`
+* **New Resource:** `graylog_ldap_authentication_backend`
+* **New Resource:** `graylog_entity_share`
+
+ENHANCEMENTS:
+
+* `graylog_input`: new `static_fields` attribute (key/value fields added to every message from the input)
+* `provider`: `endpoint` not using `https://` now produces a warning (credentials and custom `headers` would otherwise be sent in clear text)
+* `provider`: a 429/503 response is now retried with backoff (honoring `Retry-After`); a 500/502/504 is also retried, but only for GET, since retrying it for a POST/PUT/DELETE could duplicate a side effect that already took place server-side
+* `provider`: no longer follows HTTP redirects — Graylog's API has no legitimate reason to issue one, and following one could leak custom `headers` to an unintended host
+* `graylog_pipeline_rule`/`graylog_pipeline`: `title` is now shown at plan time (derived from `source`'s `rule "NAME"`/`pipeline "NAME"` line) instead of always "(known after apply)" on an update
+* `graylog_lookup_data_adapter`: new `secret_config`/`secret_config_version`/`secret_keys_set` attributes, the same write-only pattern as `graylog_input`/`graylog_event_notification`, so credential-bearing config keys (API keys, bind passwords, ...) no longer have to be stored in plaintext in state via `config` — a key set in both `config` and `secret_config` is rejected at plan time, since it would otherwise land back in state in plain text
+
+BUG FIXES:
+
+* Bumped to Go 1.26.12, `golang.org/x/net` to v0.64.0, and `google.golang.org/grpc` to v1.83.2, fixing 8 vulnerabilities flagged by `govulncheck`: 5 in the Go toolchain's `net/http`/`crypto/x509` and `x/net`'s HTTP/2 code (GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-6859, GO-2026-6809), and 3 in `grpc`'s HTTP/2 transport, used by the Terraform plugin protocol (GO-2026-6443, GO-2026-6348, GO-2026-6061)
+
 ## 0.1.3 (December 14, 2026)
 
 NOTES:

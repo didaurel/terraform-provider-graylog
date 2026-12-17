@@ -24,6 +24,7 @@ var (
 	_ resource.Resource                = &pipelineResource{}
 	_ resource.ResourceWithConfigure   = &pipelineResource{}
 	_ resource.ResourceWithImportState = &pipelineResource{}
+	_ resource.ResourceWithModifyPlan  = &pipelineResource{}
 )
 
 // pipelineResource implements the graylog_pipeline resource
@@ -73,7 +74,7 @@ func (r *pipelineResource) Schema(ctx context.Context, req resource.SchemaReques
 			// duplicate surfaces as a raw HTTP 500 (write error), not a
 			// clean 400.
 			"title": schema.StringAttribute{
-				Description: "Title of the pipeline (read-only — derived by Graylog from the `pipeline \"NAME\"` line inside source, not settable here). Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
+				Description: "Title of the pipeline (read-only — derived by Graylog from the `pipeline \"NAME\"` line inside source, not settable here). Shown at plan time whenever source starts with that exact form; otherwise \"(known after apply)\" as usual. Must be unique across all pipelines (a duplicate fails with an opaque Graylog write error, not a clear validation message).",
 				Computed:    true,
 			},
 			// Optional only, NOT Computed+Default — same as
@@ -236,6 +237,28 @@ func (r *pipelineResource) Delete(ctx context.Context, req resource.DeleteReques
 // ImportState allows `terraform import graylog_pipeline.example <id>`
 func (r *pipelineResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// ModifyPlan derives title from source's `pipeline "NAME"` line — see
+// graylog_pipeline_rule's identical ModifyPlan for the full reasoning.
+func (r *pipelineResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Destroy: no plan to modify.
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var source types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("source"), &source)...)
+	if resp.Diagnostics.HasError() || source.IsUnknown() || source.IsNull() {
+		return
+	}
+
+	title, ok := deriveTitleFromSource(pipelineTitleFromSourceRegex, source.ValueString())
+	if !ok {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("title"), types.StringValue(title))...)
 }
 
 // mapPipelineToState maps API response fields to the Terraform state model.

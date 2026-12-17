@@ -51,7 +51,7 @@ resource "graylog_pipeline_rule" "example" {
 - `id` (String) Server-assigned pipeline rule ID (used for import)
 - `modified_at` (String) Timestamp the rule was last modified at (computed by Graylog, changes on every update)
 - `scope` (String) Graylog's internal scope for this rule (computed; always "DEFAULT" for rules managed by this provider)
-- `title` (String) Title of the rule (read-only — derived by Graylog from the `rule "NAME"` line inside source, not settable here). Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).
+- `title` (String) Title of the rule (read-only — derived by Graylog from the `rule "NAME"` line inside source, not settable here). Shown at plan time whenever source starts with that exact form; otherwise "(known after apply)" as usual. Must be unique across all pipeline rules (a duplicate fails with an opaque Graylog write error, not a clear validation message).
 
 ## Import
 

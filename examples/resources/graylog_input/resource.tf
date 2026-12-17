@@ -9,6 +9,12 @@ resource "graylog_input" "gelf_http" {
     port             = 12201
     recv_buffer_size = 262144
   })
+
+  # Added to every message ingested by this input. Defaults to {}.
+  static_fields = {
+    environment = "production"
+    team        = "sre"
+  }
 }
 
 # An input type with a secret/encrypted configuration field (TLS key
