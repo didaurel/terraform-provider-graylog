@@ -8,6 +8,10 @@ FEATURES:
 * **New Data Source:** `graylog_output`
 * **New Data Source:** `graylog_pipeline`
 * **New Data Source:** `graylog_lookup_table`
+* **New Data Source:** `graylog_lookup_cache`
+* **New Data Source:** `graylog_lookup_data_adapter`
+* **New Data Source:** `graylog_grok_pattern`
+* **New Data Source:** `graylog_pipeline_rule`
 
 BUG FIXES:
 

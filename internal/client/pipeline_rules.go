@@ -75,6 +75,55 @@ func (c *GraylogClient) GetPipelineRule(ctx context.Context, id string) (*Pipeli
 	return &rule, nil
 }
 
+// ListPipelineRules retrieves every pipeline rule. Like
+// ListPipelines, this returns a bare JSON array, not an {"x": [...]}
+// envelope — confirmed empirically.
+// Endpoint: GET /system/pipelines/rule
+func (c *GraylogClient) ListPipelineRules(ctx context.Context) ([]PipelineRule, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/rule", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var rules []PipelineRule
+	if err := json.NewDecoder(resp.Body).Decode(&rules); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return rules, nil
+}
+
+// GetPipelineRuleByTitle finds a pipeline rule by its title. Pipeline
+// rule titles are enforced unique by a MongoDB index (see this
+// package's doc comment), but the same ambiguous-match handling as
+// GetPipelineByTitle is kept here anyway, for the same reasons.
+func (c *GraylogClient) GetPipelineRuleByTitle(ctx context.Context, title string) (*PipelineRule, error) {
+	rules, err := c.ListPipelineRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []PipelineRule
+	for i := range rules {
+		if rules[i].Title == title {
+			matches = append(matches, rules[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d pipeline rules match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreatePipelineRule creates a new pipeline rule.
 // Endpoint: POST /system/pipelines/rule
 func (c *GraylogClient) CreatePipelineRule(ctx context.Context, rule *PipelineRule) (*PipelineRule, error) {

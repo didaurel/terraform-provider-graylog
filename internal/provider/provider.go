@@ -270,6 +270,10 @@ func (p *GraylogProvider) DataSources(ctx context.Context) []func() datasource.D
 		NewOutputDataSource,
 		NewPipelineDataSource,
 		NewLookupTableDataSource,
+		NewLookupCacheDataSource,
+		NewLookupDataAdapterDataSource,
+		NewGrokPatternDataSource,
+		NewPipelineRuleDataSource,
 	}
 }
 

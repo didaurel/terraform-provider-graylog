@@ -80,6 +80,59 @@ func (c *GraylogClient) GetDataAdapter(ctx context.Context, id string) (*DataAda
 	return &adapter, nil
 }
 
+// dataAdaptersResponse is the paginated envelope GET /system/lookup/adapters
+// returns.
+type dataAdaptersResponse struct {
+	DataAdapters []DataAdapter `json:"data_adapters"`
+}
+
+// ListDataAdapters retrieves every data adapter (confirmed empirically to
+// return everything on one page by default).
+// Endpoint: GET /system/lookup/adapters
+func (c *GraylogClient) ListDataAdapters(ctx context.Context) ([]DataAdapter, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/adapters", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list dataAdaptersResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.DataAdapters, nil
+}
+
+// GetDataAdapterByTitle finds a data adapter by its title. Returns nil
+// (no error) if none has that title, and an error if more than one does
+// — same non-unique-title reasoning as GetStreamByTitle/GetIndexSetByTitle.
+func (c *GraylogClient) GetDataAdapterByTitle(ctx context.Context, title string) (*DataAdapter, error) {
+	adapters, err := c.ListDataAdapters(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []DataAdapter
+	for i := range adapters {
+		if adapters[i].Title == title {
+			matches = append(matches, adapters[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d data adapters match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreateDataAdapter creates a new data adapter.
 // Endpoint: POST /system/lookup/adapters
 func (c *GraylogClient) CreateDataAdapter(ctx context.Context, adapter *DataAdapter) (*DataAdapter, error) {
