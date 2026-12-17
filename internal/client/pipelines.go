@@ -60,6 +60,57 @@ func (c *GraylogClient) GetPipeline(ctx context.Context, id string) (*Pipeline, 
 	return &pipeline, nil
 }
 
+// ListPipelines retrieves every pipeline. Unlike most list endpoints in
+// this provider, this one returns a bare JSON array, not an {"x": [...]}
+// envelope — confirmed empirically.
+// Endpoint: GET /system/pipelines/pipeline
+func (c *GraylogClient) ListPipelines(ctx context.Context) ([]Pipeline, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/pipeline", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var pipelines []Pipeline
+	if err := json.NewDecoder(resp.Body).Decode(&pipelines); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return pipelines, nil
+}
+
+// GetPipelineByTitle finds a pipeline by its title. Pipeline titles are
+// enforced unique by a MongoDB index (see this package's doc comment),
+// but the same ambiguous-match handling as GetStreamByTitle is kept here
+// anyway, consistent with every other *ByTitle lookup in this provider
+// rather than assuming that constraint can never be bypassed (e.g. two
+// pipelines imported from different content packs).
+func (c *GraylogClient) GetPipelineByTitle(ctx context.Context, title string) (*Pipeline, error) {
+	pipelines, err := c.ListPipelines(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []Pipeline
+	for i := range pipelines {
+		if pipelines[i].Title == title {
+			matches = append(matches, pipelines[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d pipelines match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreatePipeline creates a new pipeline.
 // Endpoint: POST /system/pipelines/pipeline
 func (c *GraylogClient) CreatePipeline(ctx context.Context, pipeline *Pipeline) (*Pipeline, error) {

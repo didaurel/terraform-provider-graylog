@@ -266,6 +266,10 @@ func (p *GraylogProvider) DataSources(ctx context.Context) []func() datasource.D
 		NewUserDataSource,
 		NewIndexSetDataSource,
 		NewStreamDataSource,
+		NewInputDataSource,
+		NewOutputDataSource,
+		NewPipelineDataSource,
+		NewLookupTableDataSource,
 	}
 }
 

@@ -151,6 +151,57 @@ func (c *GraylogClient) GetInput(ctx context.Context, id string) (*Input, error)
 	return &input, nil
 }
 
+// inputsResponse is the envelope GET /system/inputs returns.
+type inputsResponse struct {
+	Inputs []Input `json:"inputs"`
+}
+
+// ListInputs retrieves every input.
+// Endpoint: GET /system/inputs
+func (c *GraylogClient) ListInputs(ctx context.Context) ([]Input, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/inputs", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list inputsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Inputs, nil
+}
+
+// GetInputByTitle finds an input by its title. Returns nil (no error) if
+// no input has that title, and an error if more than one does — same
+// non-unique-title reasoning as GetStreamByTitle/GetIndexSetByTitle.
+func (c *GraylogClient) GetInputByTitle(ctx context.Context, title string) (*Input, error) {
+	inputs, err := c.ListInputs(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []Input
+	for i := range inputs {
+		if inputs[i].Title == title {
+			matches = append(matches, inputs[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d inputs match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreateInput creates a new global input and returns the full object (the
 // create response only contains the new ID).
 // Endpoint: POST /system/inputs

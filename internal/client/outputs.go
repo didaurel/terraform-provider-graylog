@@ -62,6 +62,57 @@ func (c *GraylogClient) GetOutput(ctx context.Context, id string) (*Output, erro
 	return &output, nil
 }
 
+// outputsResponse is the envelope GET /system/outputs returns.
+type outputsResponse struct {
+	Outputs []Output `json:"outputs"`
+}
+
+// ListOutputs retrieves every output.
+// Endpoint: GET /system/outputs
+func (c *GraylogClient) ListOutputs(ctx context.Context) ([]Output, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/outputs", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list outputsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Outputs, nil
+}
+
+// GetOutputByTitle finds an output by its title. Returns nil (no error)
+// if no output has that title, and an error if more than one does — same
+// non-unique-title reasoning as GetStreamByTitle/GetIndexSetByTitle.
+func (c *GraylogClient) GetOutputByTitle(ctx context.Context, title string) (*Output, error) {
+	outputs, err := c.ListOutputs(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []Output
+	for i := range outputs {
+		if outputs[i].Title == title {
+			matches = append(matches, outputs[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d outputs match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreateOutput creates a new output.
 // Endpoint: POST /system/outputs
 func (c *GraylogClient) CreateOutput(ctx context.Context, title, outputType string, configuration map[string]interface{}) (*Output, error) {

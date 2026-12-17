@@ -76,6 +76,54 @@ func (c *GraylogClient) GetLookupTable(ctx context.Context, id string) (*LookupT
 	return &list.LookupTables[0], nil
 }
 
+// ListLookupTables retrieves every lookup table (same paginated envelope
+// as GetLookupTable — confirmed empirically to return everything on one
+// page by default, same assumption GetLookupTable already relies on).
+// Endpoint: GET /system/lookup/tables
+func (c *GraylogClient) ListLookupTables(ctx context.Context) ([]LookupTable, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/tables", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list lookupTablesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.LookupTables, nil
+}
+
+// GetLookupTableByTitle finds a lookup table by its title. Returns nil
+// (no error) if none has that title, and an error if more than one does
+// — same non-unique-title reasoning as GetStreamByTitle/GetIndexSetByTitle.
+func (c *GraylogClient) GetLookupTableByTitle(ctx context.Context, title string) (*LookupTable, error) {
+	tables, err := c.ListLookupTables(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []LookupTable
+	for i := range tables {
+		if tables[i].Title == title {
+			matches = append(matches, tables[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d lookup tables match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreateLookupTable creates a new lookup table.
 // Endpoint: POST /system/lookup/tables
 func (c *GraylogClient) CreateLookupTable(ctx context.Context, table *LookupTable) (*LookupTable, error) {

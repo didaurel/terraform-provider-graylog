@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.5 (Unreleased)
+
+FEATURES:
+
+* **New Data Source:** `graylog_input`
+* **New Data Source:** `graylog_output`
+* **New Data Source:** `graylog_pipeline`
+* **New Data Source:** `graylog_lookup_table`
+
+BUG FIXES:
+
+* `graylog_input`: fixed a race where creating/updating an input with more than one `static_fields` entry could leave it `TERMINATED` instead of `RUNNING` — each static field add/delete triggers an internal restart on Graylog's side, and doing several back to back (with no delay between them) could make two of those restarts overlap and leave the input dead rather than running. `started`/`state` are now asserted explicitly after static field changes instead of only on a desired-value change.
+
 ## 0.1.4 (December 17, 2026)
 
 NOTES:
