@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.6 (Unreleased)
+
+FEATURES:
+
+* **New Data Source:** `graylog_stream_rule`
+* **New Data Source:** `graylog_pipeline_connection`
+* **New Data Source:** `graylog_entity_share`
+* **New Data Source:** `graylog_user_token`
+* **New Data Source:** `graylog_extractor`
+* **New Data Source:** `graylog_event_notification`
+* **New Data Source:** `graylog_event_definition`
+* **New Data Source:** `graylog_ldap_authentication_backend`
+
 ## 0.1.5 (December 17, 2026)
 
 FEATURES:

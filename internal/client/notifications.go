@@ -198,6 +198,60 @@ func (c *GraylogClient) GetEventNotification(ctx context.Context, id string) (*E
 	return &notification, nil
 }
 
+// eventNotificationsResponse wraps the GET /events/notifications list
+// response shape (confirmed empirically, 2026-12-17): a paginated
+// envelope (total/page/per_page/count/query) with bare EventNotification
+// objects under "notifications".
+type eventNotificationsResponse struct {
+	Notifications []EventNotification `json:"notifications"`
+}
+
+// ListEventNotifications retrieves every event notification.
+// Endpoint: GET /events/notifications
+func (c *GraylogClient) ListEventNotifications(ctx context.Context) ([]EventNotification, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/events/notifications", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list eventNotificationsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Notifications, nil
+}
+
+// GetEventNotificationByTitle finds a single event notification by title.
+// Graylog does not enforce notification title uniqueness, so this errors
+// on more than one match — same pattern as GetStreamByTitle.
+func (c *GraylogClient) GetEventNotificationByTitle(ctx context.Context, title string) (*EventNotification, error) {
+	notifications, err := c.ListEventNotifications(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []EventNotification
+	for i := range notifications {
+		if notifications[i].Title == title {
+			matches = append(matches, notifications[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d event notifications match title %q, use id instead", len(matches), title)
+	}
+}
+
 // UpdateEventNotification updates an existing event notification.
 //
 // Two things confirmed empirically (2026-12-11) that make this different

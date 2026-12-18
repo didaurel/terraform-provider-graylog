@@ -91,6 +91,33 @@ func (c *GraylogClient) GetToken(ctx context.Context, userID, tokenID string) (*
 	return nil, nil
 }
 
+// GetTokenByName finds a single token by name within a user's token list.
+// Graylog does not enforce token name uniqueness (confirmed: nothing stops
+// generating two tokens with the same name for the same user), so this
+// errors on more than one match the same way GetStreamByTitle does.
+func (c *GraylogClient) GetTokenByName(ctx context.Context, userID, name string) (*Token, error) {
+	tokens, err := c.ListTokens(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []Token
+	for i := range tokens {
+		if tokens[i].Name == name {
+			matches = append(matches, tokens[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d tokens for user %s match name %q, use id instead", len(matches), userID, name)
+	}
+}
+
 // GenerateToken creates a new API token for a user. ttl is an optional
 // ISO-8601 duration string (e.g. "P90D"); pass "" to use Graylog's default.
 //
