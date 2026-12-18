@@ -168,6 +168,29 @@ func TestGetStreamByTitleAmbiguous(t *testing.T) {
 	}
 }
 
+// TestGetTokenByNameAmbiguous mirrors TestGetStreamByTitleAmbiguous: Graylog
+// does not enforce token name uniqueness for a user, so two tokens sharing
+// a name must error rather than silently pick one.
+func TestGetTokenByNameAmbiguous(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"tokens":[
+			{"id":"token-1","name":"cronjob","last_access":"1970-01-01T00:00:00.000Z"},
+			{"id":"token-2","name":"cronjob","last_access":"1970-01-01T00:00:00.000Z"}
+		]}`))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	token, err := c.GetTokenByName(context.Background(), "user-1", "cronjob")
+	if err == nil {
+		t.Fatalf("expected an error for an ambiguous name, got token: %+v", token)
+	}
+	if !strings.Contains(err.Error(), "2") || !strings.Contains(err.Error(), "cronjob") {
+		t.Errorf("error %q should mention the match count and the name", err.Error())
+	}
+}
+
 // TestGetInputTypeEncryptedFieldNames verifies EncryptedFieldNames only
 // picks up fields with is_encrypted: true from a real-shaped response
 // (modeled on GELF TCP's actual /system/inputs/types/{type} output).

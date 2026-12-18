@@ -19,9 +19,9 @@
 # TestAccEventNotificationResourceEmailType pass too (it needs a
 # configured SMTP transport, confirmed via a real "Email transport is not
 # configured in graylog.conf" 400) — these are a best-effort guess at the
-# docker env var equivalents of the Helm chart's graylog.config.email.*
-# values (see ~/homelabs/homelabs/opentofu-apps/graylog.tf), not yet
-# confirmed against this image.
+# docker env var equivalents of the graylog.config.email.* values used by
+# a real Helm-based Graylog deployment, not yet confirmed against this
+# image.
 services:
   mongodb:
     image: mongo:9.0

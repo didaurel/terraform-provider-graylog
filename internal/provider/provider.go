@@ -274,6 +274,14 @@ func (p *GraylogProvider) DataSources(ctx context.Context) []func() datasource.D
 		NewLookupDataAdapterDataSource,
 		NewGrokPatternDataSource,
 		NewPipelineRuleDataSource,
+		NewStreamRuleDataSource,
+		NewPipelineConnectionDataSource,
+		NewEntityShareDataSource,
+		NewUserTokenDataSource,
+		NewExtractorDataSource,
+		NewEventNotificationDataSource,
+		NewEventDefinitionDataSource,
+		NewLDAPAuthenticationBackendDataSource,
 	}
 }
 

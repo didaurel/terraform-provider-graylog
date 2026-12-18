@@ -242,6 +242,63 @@ func (c *GraylogClient) GetEventDefinition(ctx context.Context, id string) (*Eve
 	return &definition, nil
 }
 
+// eventDefinitionsResponse wraps the GET /events/definitions list
+// response shape (confirmed empirically, 2026-12-17): a paginated
+// envelope (total/page/per_page/count/query/context) with bare
+// EventDefinition-compatible objects (plus several fields this provider
+// doesn't model, like _scope/_entity_source/updated_at/matched_at/
+// scheduler, harmlessly ignored by json.Unmarshal) under
+// "event_definitions".
+type eventDefinitionsResponse struct {
+	EventDefinitions []EventDefinition `json:"event_definitions"`
+}
+
+// ListEventDefinitions retrieves every event definition.
+// Endpoint: GET /events/definitions
+func (c *GraylogClient) ListEventDefinitions(ctx context.Context) ([]EventDefinition, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/events/definitions", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list eventDefinitionsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.EventDefinitions, nil
+}
+
+// GetEventDefinitionByTitle finds a single event definition by title.
+// Graylog does not enforce title uniqueness, so this errors on more than
+// one match — same pattern as GetStreamByTitle.
+func (c *GraylogClient) GetEventDefinitionByTitle(ctx context.Context, title string) (*EventDefinition, error) {
+	definitions, err := c.ListEventDefinitions(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []EventDefinition
+	for i := range definitions {
+		if definitions[i].Title == title {
+			matches = append(matches, definitions[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d event definitions match title %q, use id instead", len(matches), title)
+	}
+}
+
 // UpdateEventDefinition updates an existing event definition. def.ID is
 // set to id before sending — confirmed empirically that, like
 // EventNotification, the body must include "id" matching the path.

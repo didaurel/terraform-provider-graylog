@@ -61,6 +61,61 @@ func extractorPath(inputID, extractorID string) string {
 	return fmt.Sprintf("/system/inputs/%s/extractors/%s", url.PathEscape(inputID), url.PathEscape(extractorID))
 }
 
+// extractorsResponse wraps the GET .../extractors list response shape
+// (confirmed empirically, 2026-12-17) — bare Extractor-shaped objects
+// (plus several fields this provider doesn't model, like creator_user_id/
+// metrics, harmlessly ignored by json.Unmarshal), under "extractors".
+type extractorsResponse struct {
+	Extractors []Extractor `json:"extractors"`
+}
+
+// ListExtractors retrieves every extractor on an input.
+// Endpoint: GET /system/inputs/{inputID}/extractors
+func (c *GraylogClient) ListExtractors(ctx context.Context, inputID string) ([]Extractor, error) {
+	path := fmt.Sprintf("/system/inputs/%s/extractors", url.PathEscape(inputID))
+	resp, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list extractorsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Extractors, nil
+}
+
+// GetExtractorByTitle finds a single extractor on an input by title.
+// Graylog does not enforce extractor title uniqueness, so this errors on
+// more than one match — same pattern as GetStreamByTitle.
+func (c *GraylogClient) GetExtractorByTitle(ctx context.Context, inputID, title string) (*Extractor, error) {
+	extractors, err := c.ListExtractors(ctx, inputID)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []Extractor
+	for i := range extractors {
+		if extractors[i].Title == title {
+			matches = append(matches, extractors[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d extractors on input %s match title %q, use id instead", len(matches), inputID, title)
+	}
+}
+
 // GetExtractor retrieves a single extractor on an input.
 // Endpoint: GET /system/inputs/{inputID}/extractors/{extractorID}
 func (c *GraylogClient) GetExtractor(ctx context.Context, inputID, extractorID string) (*Extractor, error) {

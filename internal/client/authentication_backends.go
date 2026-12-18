@@ -105,6 +105,64 @@ func (c *GraylogClient) GetAuthenticationBackend(ctx context.Context, id string)
 	return &envelope.Backend, nil
 }
 
+// authenticationBackendsResponse wraps the GET
+// /system/authentication/services/backends list response shape (confirmed
+// empirically, 2026-12-17): a paginated envelope (total/page/per_page/
+// count/context) with bare AuthenticationBackend objects under
+// "backends" — NOT individually wrapped in {"backend": {...}} the way a
+// single GET-by-id response is. This asymmetry was confirmed directly
+// (create one, then compare its single-GET response against its entry in
+// the list response) rather than assumed from the single-GET shape.
+type authenticationBackendsResponse struct {
+	Backends []AuthenticationBackend `json:"backends"`
+}
+
+// ListAuthenticationBackends retrieves every authentication backend.
+// Endpoint: GET /system/authentication/services/backends
+func (c *GraylogClient) ListAuthenticationBackends(ctx context.Context) ([]AuthenticationBackend, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/system/authentication/services/backends", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, apiError(resp)
+	}
+
+	var list authenticationBackendsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return list.Backends, nil
+}
+
+// GetAuthenticationBackendByTitle finds a single authentication backend by
+// title. Graylog does not enforce title uniqueness, so this errors on
+// more than one match — same pattern as GetStreamByTitle.
+func (c *GraylogClient) GetAuthenticationBackendByTitle(ctx context.Context, title string) (*AuthenticationBackend, error) {
+	backends, err := c.ListAuthenticationBackends(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var matches []AuthenticationBackend
+	for i := range backends {
+		if backends[i].Title == title {
+			matches = append(matches, backends[i])
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &matches[0], nil
+	default:
+		return nil, fmt.Errorf("%d authentication backends match title %q, use id instead", len(matches), title)
+	}
+}
+
 // CreateAuthenticationBackend creates a new authentication backend.
 // Endpoint: POST /system/authentication/services/backends
 func (c *GraylogClient) CreateAuthenticationBackend(ctx context.Context, backend *AuthenticationBackend) (*AuthenticationBackend, error) {
