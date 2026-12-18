@@ -53,8 +53,8 @@ type eventDefinitionDataSourceModel struct {
 	State                     types.String                               `tfsdk:"state"`
 	NotificationGracePeriodMs types.Int64                                `tfsdk:"notification_grace_period_ms"`
 	NotificationBacklogSize   types.Int64                                `tfsdk:"notification_backlog_size"`
-	Notifications             []eventDefinitionNotificationHandlerModel `tfsdk:"notifications"`
-	Config                    jsontypes.Normalized                      `tfsdk:"config"`
+	Notifications             []eventDefinitionNotificationHandlerModel  `tfsdk:"notifications"`
+	Config                    jsontypes.Normalized                       `tfsdk:"config"`
 }
 
 func NewEventDefinitionDataSource() datasource.DataSource {
