@@ -44,17 +44,17 @@ type eventDefinitionDataSource struct {
 // and notificationHandlersToModel — that type/function are plain,
 // resource-agnostic mapping helpers, not tied to the resource itself.
 type eventDefinitionDataSourceModel struct {
-	ID                        types.String                               `tfsdk:"id"`
-	Title                     types.String                               `tfsdk:"title"`
-	Description               types.String                               `tfsdk:"description"`
-	Type                      types.String                               `tfsdk:"type"`
-	Priority                  types.Int64                                `tfsdk:"priority"`
-	Alert                     types.Bool                                 `tfsdk:"alert"`
-	State                     types.String                               `tfsdk:"state"`
-	NotificationGracePeriodMs types.Int64                                `tfsdk:"notification_grace_period_ms"`
-	NotificationBacklogSize   types.Int64                                `tfsdk:"notification_backlog_size"`
-	Notifications             []eventDefinitionNotificationHandlerModel  `tfsdk:"notifications"`
-	Config                    jsontypes.Normalized                       `tfsdk:"config"`
+	ID                        types.String                              `tfsdk:"id"`
+	Title                     types.String                              `tfsdk:"title"`
+	Description               types.String                              `tfsdk:"description"`
+	Type                      types.String                              `tfsdk:"type"`
+	Priority                  types.Int64                               `tfsdk:"priority"`
+	Alert                     types.Bool                                `tfsdk:"alert"`
+	State                     types.String                              `tfsdk:"state"`
+	NotificationGracePeriodMs types.Int64                               `tfsdk:"notification_grace_period_ms"`
+	NotificationBacklogSize   types.Int64                               `tfsdk:"notification_backlog_size"`
+	Notifications             []eventDefinitionNotificationHandlerModel `tfsdk:"notifications"`
+	Config                    jsontypes.Normalized                      `tfsdk:"config"`
 }
 
 func NewEventDefinitionDataSource() datasource.DataSource {
