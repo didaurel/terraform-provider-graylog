@@ -41,7 +41,7 @@ services:
       - "127.0.0.1:1025:1025" # SMTP
 
   datanode:
-    image: graylog/graylog-datanode:7.1.13
+    image: graylog/graylog-datanode:7.2.3-1
     environment:
       GRAYLOG_DATANODE_NODE_ID_FILE: "/var/lib/graylog-datanode/node-id"
       GRAYLOG_DATANODE_PASSWORD_SECRET: "ci-test-password-secret-01234567"
