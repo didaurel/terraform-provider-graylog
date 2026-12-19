@@ -1,30 +1,34 @@
 # Throwaway local stack for validating that Graylog's acceptance tests can
-# run against a disposable Graylog + Data Node + MongoDB instance (as a
-# precursor to a CI job). NOT meant to be left running or reused — tear it
-# down with `docker compose down -v` when done with a given check.
+# run against a disposable Graylog + Data Node + MongoDB instance. Also
+# what the CI acceptance job (.github/workflows/test.yml) runs against.
+# NOT meant to be left running or reused — tear it down with
+# `docker compose down -v` when done with a given check.
 #
 # Password secret and root password below are fixed, throwaway values for
 # this local-only stack — not real credentials, never used anywhere else.
 # root password is "admin" (GRAYLOG_ROOT_PASSWORD_SHA2 is its sha256sum).
 #
 # Confirmed working (2026-12-17): GRAYLOG_DATANODE_INSECURE_STARTUP skips
-# Data Node's preflight wizard cleanly, mongo:9.0 satisfies Graylog 7.1's
+# Data Node's preflight wizard cleanly, mongo satisfies Graylog 7.1's
 # MongoDB >= 7.0.0 preflight check, and the full acceptance suite passes
 # against this stack after fixing a real input run-state race it exposed
-# (see fix/input-run-state-race) — everything below this point is now a
-# validated baseline, not a guess.
+# (see PR #20) — everything below this point is now a validated baseline,
+# not a guess.
 #
-# UNVERIFIED as of writing: the GRAYLOG_TRANSPORT_EMAIL_* variable names
-# on the graylog service below, added to let
-# TestAccEventNotificationResourceEmailType pass too (it needs a
-# configured SMTP transport, confirmed via a real "Email transport is not
-# configured in graylog.conf" 400) — these are a best-effort guess at the
-# docker env var equivalents of the graylog.config.email.* values used by
-# a real Helm-based Graylog deployment, not yet confirmed against this
-# image.
+# Image tags are pinned to the exact patch version confirmed working
+# (2026-12-18, via each image's own version label / the Graylog API's own
+# "version" field), not a floating minor-version tag — a new 7.1.x could
+# otherwise break CI on a day no code here changed. Dependabot
+# (package-ecosystem: docker-compose) proposes bumps.
+#
+# The GRAYLOG_TRANSPORT_EMAIL_* variable names on the graylog service below
+# (added to let TestAccEventNotificationResourceEmailType pass — it needs
+# a configured SMTP transport, confirmed via a real "Email transport is
+# not configured in graylog.conf" 400) are confirmed working: the
+# acceptance suite's email-notification test passes against this image.
 services:
   mongodb:
-    image: mongo:9.0
+    image: mongo:9.0.9
     volumes:
       - mongodb_data:/data/db
 
@@ -33,11 +37,11 @@ services:
     # not a real mail relay, purely to unblock email-notification-v1.
     image: axllent/mailpit:v1.29.6
     ports:
-      - "8025:8025" # web UI
-      - "1025:1025" # SMTP
+      - "127.0.0.1:8025:8025" # web UI
+      - "127.0.0.1:1025:1025" # SMTP
 
   datanode:
-    image: graylog/graylog-datanode:7.1
+    image: graylog/graylog-datanode:7.1.13
     environment:
       GRAYLOG_DATANODE_NODE_ID_FILE: "/var/lib/graylog-datanode/node-id"
       GRAYLOG_DATANODE_PASSWORD_SECRET: "ci-test-password-secret-01234567"
@@ -45,15 +49,15 @@ services:
       GRAYLOG_DATANODE_MONGODB_URI: "mongodb://mongodb:27017/graylog"
       GRAYLOG_DATANODE_INSECURE_STARTUP: "true"
     ports:
-      - "8999:8999" # Data Node API
-      - "9200:9200" # OpenSearch-compatible
+      - "127.0.0.1:8999:8999" # Data Node API
+      - "127.0.0.1:9200:9200" # OpenSearch-compatible
     volumes:
       - datanode_data:/var/lib/graylog-datanode
     depends_on:
       - mongodb
 
   graylog:
-    image: graylog/graylog:7.1
+    image: graylog/graylog:7.1.13
     environment:
       GRAYLOG_PASSWORD_SECRET: "ci-test-password-secret-01234567"
       GRAYLOG_ROOT_PASSWORD_SHA2: "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918"
@@ -68,7 +72,7 @@ services:
       GRAYLOG_TRANSPORT_EMAIL_FROM_EMAIL: "graylog@example.com"
       GRAYLOG_TRANSPORT_EMAIL_WEB_INTERFACE_URL: "http://localhost:9000/"
     ports:
-      - "9000:9000"
+      - "127.0.0.1:9000:9000"
     depends_on:
       - mongodb
       - datanode
