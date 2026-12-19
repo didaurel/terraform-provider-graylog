@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -64,40 +63,6 @@ data "graylog_grok_pattern" "missing" {
 	})
 }
 
-// TestAccGrokPatternDataSourceAmbiguousName proves that two grok patterns
-// sharing a name (Graylog doesn't enforce uniqueness) errors instead of
-// silently picking one — the other negative path audit n°32 flagged.
-func TestAccGrokPatternDataSourceAmbiguousName(t *testing.T) {
-	name := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_grok_ds_dup"), "-", "_")
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		CheckDestroy:             testAccCheckGrokPatternDestroy,
-		Steps: []resource.TestStep{
-			{
-				Config: testAccProviderConfig() + fmt.Sprintf(`
-resource "graylog_grok_pattern" "dup1" {
-  name    = %[1]q
-  pattern = "\\d+"
-}
-
-resource "graylog_grok_pattern" "dup2" {
-  name    = %[1]q
-  pattern = "\\w+"
-}
-
-data "graylog_grok_pattern" "ambiguous" {
-  name       = %[1]q
-  depends_on = [graylog_grok_pattern.dup1, graylog_grok_pattern.dup2]
-}
-`, name),
-				ExpectError: regexp.MustCompile(`match name`),
-			},
-		},
-	})
-}
-
 // TestAccGrokPatternDataSourceExactlyOneOf proves the ConfigValidators
 // check (shared machinery across every title/name-keyed data source) does
 // fire at plan time when neither name nor id is set — the third negative
@@ -112,7 +77,7 @@ func TestAccGrokPatternDataSourceExactlyOneOf(t *testing.T) {
 data "graylog_grok_pattern" "neither" {
 }
 `,
-				ExpectError: regexp.MustCompile(`(?i)invalid attribute combination`),
+				ExpectError: regexp.MustCompile(`(?i)exactly one of these attributes must be configured`),
 			},
 		},
 	})

@@ -74,11 +74,14 @@ func (c *GraylogClient) ListGrokPatterns(ctx context.Context) ([]GrokPattern, er
 }
 
 // GetGrokPatternByName finds a grok pattern by its name. Returns nil (no
-// error) if none has that name, and an error if more than one does — same
-// non-unique-name reasoning as GetStreamByTitle/GetIndexSetByTitle (not
-// independently re-verified for grok pattern names specifically, but
-// cheap insurance against assuming a constraint this provider doesn't
-// control).
+// error) if none has that name. The "more than one match" branch is dead
+// code in practice — confirmed empirically (2026-12-19, audit n°32's
+// negative-path test) that Graylog enforces name uniqueness for grok
+// patterns via a MongoDB unique index (idx_name_asc_unique): creating a
+// second pattern with an existing name fails outright with a 500 "E11000
+// duplicate key error" at create time, unlike stream/index_set titles
+// which Graylog happily duplicates. Left in as defensive insurance in
+// case that constraint is ever relaxed, not because it's reachable today.
 func (c *GraylogClient) GetGrokPatternByName(ctx context.Context, name string) (*GrokPattern, error) {
 	patterns, err := c.ListGrokPatterns(ctx)
 	if err != nil {
