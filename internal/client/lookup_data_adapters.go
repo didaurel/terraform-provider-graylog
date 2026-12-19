@@ -80,31 +80,11 @@ func (c *GraylogClient) GetDataAdapter(ctx context.Context, id string) (*DataAda
 	return &adapter, nil
 }
 
-// dataAdaptersResponse is the paginated envelope GET /system/lookup/adapters
-// returns.
-type dataAdaptersResponse struct {
-	DataAdapters []DataAdapter `json:"data_adapters"`
-}
-
-// ListDataAdapters retrieves every data adapter (confirmed empirically to
-// return everything on one page by default).
+// ListDataAdapters retrieves every data adapter, walking every page (see
+// pagination.go's doc comment — this endpoint defaults to 50 per page).
 // Endpoint: GET /system/lookup/adapters
 func (c *GraylogClient) ListDataAdapters(ctx context.Context) ([]DataAdapter, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/adapters", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list dataAdaptersResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return list.DataAdapters, nil
+	return listAllPages[DataAdapter](ctx, c, "/system/lookup/adapters", "data_adapters")
 }
 
 // GetDataAdapterByTitle finds a data adapter by its title. Returns nil

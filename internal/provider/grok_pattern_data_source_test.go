@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -36,6 +37,47 @@ data "graylog_grok_pattern" "by_id" {
 					resource.TestCheckResourceAttrPair("data.graylog_grok_pattern.by_id", "name", "graylog_grok_pattern.test", "name"),
 					resource.TestCheckResourceAttrPair("data.graylog_grok_pattern.by_id", "pattern", "graylog_grok_pattern.test", "pattern"),
 				),
+			},
+		},
+	})
+}
+
+// TestAccGrokPatternDataSourceNotFound proves the "not found" error path a
+// user actually hits (a typo'd name/id) surfaces a clear error instead of
+// an empty/zero-value result — audit n°32 flagged that no data source had
+// any negative-path test coverage at all.
+func TestAccGrokPatternDataSourceNotFound(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + `
+data "graylog_grok_pattern" "missing" {
+  name = "tf-acc-grok-pattern-that-does-not-exist"
+}
+`,
+				ExpectError: regexp.MustCompile(`(?i)not found`),
+			},
+		},
+	})
+}
+
+// TestAccGrokPatternDataSourceExactlyOneOf proves the ConfigValidators
+// check (shared machinery across every title/name-keyed data source) does
+// fire at plan time when neither name nor id is set — the third negative
+// path audit n°32 flagged.
+func TestAccGrokPatternDataSourceExactlyOneOf(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + `
+data "graylog_grok_pattern" "neither" {
+}
+`,
+				ExpectError: regexp.MustCompile(`(?i)exactly one of these attributes must be configured`),
 			},
 		},
 	})
