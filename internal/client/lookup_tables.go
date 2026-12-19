@@ -76,26 +76,11 @@ func (c *GraylogClient) GetLookupTable(ctx context.Context, id string) (*LookupT
 	return &list.LookupTables[0], nil
 }
 
-// ListLookupTables retrieves every lookup table (same paginated envelope
-// as GetLookupTable — confirmed empirically to return everything on one
-// page by default, same assumption GetLookupTable already relies on).
+// ListLookupTables retrieves every lookup table, walking every page (see
+// pagination.go's doc comment — this endpoint defaults to 50 per page).
 // Endpoint: GET /system/lookup/tables
 func (c *GraylogClient) ListLookupTables(ctx context.Context) ([]LookupTable, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/tables", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list lookupTablesResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return list.LookupTables, nil
+	return listAllPages[LookupTable](ctx, c, "/system/lookup/tables", "lookup_tables")
 }
 
 // GetLookupTableByTitle finds a lookup table by its title. Returns nil

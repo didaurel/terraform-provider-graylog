@@ -46,30 +46,11 @@ func (c *GraylogClient) GetCache(ctx context.Context, id string) (*Cache, error)
 	return &cache, nil
 }
 
-// cachesResponse is the paginated envelope GET /system/lookup/caches returns.
-type cachesResponse struct {
-	Caches []Cache `json:"caches"`
-}
-
-// ListCaches retrieves every cache (confirmed empirically to return
-// everything on one page by default).
+// ListCaches retrieves every cache, walking every page (see
+// pagination.go's doc comment — this endpoint defaults to 50 per page).
 // Endpoint: GET /system/lookup/caches
 func (c *GraylogClient) ListCaches(ctx context.Context) ([]Cache, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/caches", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list cachesResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return list.Caches, nil
+	return listAllPages[Cache](ctx, c, "/system/lookup/caches", "caches")
 }
 
 // GetCacheByTitle finds a cache by its title. Returns nil (no error) if

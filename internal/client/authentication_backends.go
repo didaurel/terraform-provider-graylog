@@ -105,36 +105,16 @@ func (c *GraylogClient) GetAuthenticationBackend(ctx context.Context, id string)
 	return &envelope.Backend, nil
 }
 
-// authenticationBackendsResponse wraps the GET
-// /system/authentication/services/backends list response shape (confirmed
-// empirically, 2026-12-17): a paginated envelope (total/page/per_page/
-// count/context) with bare AuthenticationBackend objects under
+// ListAuthenticationBackends retrieves every authentication backend,
+// walking every page (see pagination.go's doc comment — this endpoint
+// defaults to 50 per page). Bare AuthenticationBackend objects under
 // "backends" — NOT individually wrapped in {"backend": {...}} the way a
 // single GET-by-id response is. This asymmetry was confirmed directly
 // (create one, then compare its single-GET response against its entry in
 // the list response) rather than assumed from the single-GET shape.
-type authenticationBackendsResponse struct {
-	Backends []AuthenticationBackend `json:"backends"`
-}
-
-// ListAuthenticationBackends retrieves every authentication backend.
 // Endpoint: GET /system/authentication/services/backends
 func (c *GraylogClient) ListAuthenticationBackends(ctx context.Context) ([]AuthenticationBackend, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/authentication/services/backends", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list authenticationBackendsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return list.Backends, nil
+	return listAllPages[AuthenticationBackend](ctx, c, "/system/authentication/services/backends", "backends")
 }
 
 // GetAuthenticationBackendByTitle finds a single authentication backend by

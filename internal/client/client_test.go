@@ -440,3 +440,51 @@ func TestAPIErrorBodyTruncated(t *testing.T) {
 		t.Errorf("error message is %d bytes, want it capped near maxErrorBodyBytes (%d)", len(err.Error()), maxErrorBodyBytes)
 	}
 }
+
+// TestListAllPagesWalksEveryPage guards against the exact regression audit
+// n°32 flagged: every Get*ByTitle built on a paginated list endpoint
+// (event definitions, notifications, lookup tables/caches/adapters,
+// authentication backends) used to only read the first page, silently
+// missing a match — or a duplicate-title ambiguity — past that page.
+func TestListAllPagesWalksEveryPage(t *testing.T) {
+	type item struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	}
+
+	pages := map[string]string{
+		"1": `{"total":3,"page":1,"per_page":2,"count":2,"items":[{"id":"a","title":"first"},{"id":"b","title":"second"}]}`,
+		"2": `{"total":3,"page":2,"per_page":2,"count":1,"items":[{"id":"c","title":"on-page-two"}]}`,
+	}
+
+	var gotPages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		gotPages = append(gotPages, page)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(pages[page]))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	items, err := listAllPages[item](context.Background(), c, "/whatever", "items")
+	if err != nil {
+		t.Fatalf("listAllPages returned an unexpected error: %v", err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("expected 3 items across 2 pages, got %d: %+v", len(items), items)
+	}
+
+	var foundPageTwo bool
+	for _, it := range items {
+		if it.Title == "on-page-two" {
+			foundPageTwo = true
+		}
+	}
+	if !foundPageTwo {
+		t.Errorf("item only present on page 2 was missed entirely — got %+v", items)
+	}
+	if len(gotPages) != 2 || gotPages[0] != "1" || gotPages[1] != "2" {
+		t.Errorf("expected exactly 2 requests, for page=1 then page=2, got %v", gotPages)
+	}
+}

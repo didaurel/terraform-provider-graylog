@@ -242,35 +242,12 @@ func (c *GraylogClient) GetEventDefinition(ctx context.Context, id string) (*Eve
 	return &definition, nil
 }
 
-// eventDefinitionsResponse wraps the GET /events/definitions list
-// response shape (confirmed empirically, 2026-12-17): a paginated
-// envelope (total/page/per_page/count/query/context) with bare
-// EventDefinition-compatible objects (plus several fields this provider
-// doesn't model, like _scope/_entity_source/updated_at/matched_at/
-// scheduler, harmlessly ignored by json.Unmarshal) under
-// "event_definitions".
-type eventDefinitionsResponse struct {
-	EventDefinitions []EventDefinition `json:"event_definitions"`
-}
-
-// ListEventDefinitions retrieves every event definition.
+// ListEventDefinitions retrieves every event definition, walking every
+// page (see pagination.go's doc comment — this endpoint defaults to 50
+// per page).
 // Endpoint: GET /events/definitions
 func (c *GraylogClient) ListEventDefinitions(ctx context.Context) ([]EventDefinition, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/events/definitions", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list eventDefinitionsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return list.EventDefinitions, nil
+	return listAllPages[EventDefinition](ctx, c, "/events/definitions", "event_definitions")
 }
 
 // GetEventDefinitionByTitle finds a single event definition by title.

@@ -198,32 +198,12 @@ func (c *GraylogClient) GetEventNotification(ctx context.Context, id string) (*E
 	return &notification, nil
 }
 
-// eventNotificationsResponse wraps the GET /events/notifications list
-// response shape (confirmed empirically, 2026-12-17): a paginated
-// envelope (total/page/per_page/count/query) with bare EventNotification
-// objects under "notifications".
-type eventNotificationsResponse struct {
-	Notifications []EventNotification `json:"notifications"`
-}
-
-// ListEventNotifications retrieves every event notification.
+// ListEventNotifications retrieves every event notification, walking
+// every page (see pagination.go's doc comment — this endpoint defaults
+// to 50 per page).
 // Endpoint: GET /events/notifications
 func (c *GraylogClient) ListEventNotifications(ctx context.Context) ([]EventNotification, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/events/notifications", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list eventNotificationsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return list.Notifications, nil
+	return listAllPages[EventNotification](ctx, c, "/events/notifications", "notifications")
 }
 
 // GetEventNotificationByTitle finds a single event notification by title.
