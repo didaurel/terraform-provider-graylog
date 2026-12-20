@@ -15,3 +15,12 @@ updates:
     directory: "/testacc"
     schedule:
       interval: "weekly"
+    groups:
+      # graylog/graylog and graylog/graylog-datanode must move together —
+      # confirmed the hard way (2026-12-19): a PR bumping datanode alone
+      # to 7.2.3-1 while graylog stayed on 7.1.13 made Graylog never
+      # become ready in CI (version-mismatched server/datanode pair).
+      graylog:
+        patterns:
+          - "graylog/graylog"
+          - "graylog/graylog-datanode"
