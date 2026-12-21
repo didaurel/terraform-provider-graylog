@@ -126,7 +126,7 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
 				Optional:    true,
 			},
-			// No UseStateForUnknown here — a real user report (2026-12-22)
+			// No UseStateForUnknown here — a real user report (2026-12-21)
 			// confirmed Graylog re-stamps creator_user_id to whatever
 			// identity performs an update (not just create), the same
 			// "assumed never changes" mistake already made and reverted
@@ -657,7 +657,7 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 	}
 
 	// Graylog pads a minimal configuration back with extra keys at
-	// server-side defaults (confirmed empirically, 2026-12-22, via a real
+	// server-side defaults (confirmed empirically, 2026-12-21, via a real
 	// user-reported "Provider produced inconsistent result after apply"
 	// on org.graylog2.inputs.gelf.http.GELFHttpInput: a 4-key
 	// configuration came back with 7 extra keys like

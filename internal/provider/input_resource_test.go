@@ -196,8 +196,8 @@ func TestAccInputResourceWithSecretField(t *testing.T) {
 }
 
 // TestAccInputResourceGELFHTTPTLSPadding is a regression test for a real
-// user-reported bug (2026-12-22): a GELFHttpInput with TLS enabled, set
-// up with only 7 configuration keys, got back a "Provider produced
+// user-reported bug (2026-12-21): a GELFHttpInput with TLS enabled, set
+// up with only 6 configuration keys, got back a "Provider produced
 // inconsistent result after apply" on a plain Update (toggling started),
 // because Graylog's GELFHttpInput config padded the response with extra
 // server-side-default keys (decompress_size_limit, enable_bulk_receiving,

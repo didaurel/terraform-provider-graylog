@@ -95,6 +95,10 @@ func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Sensitive:   true,
 			},
 			// UseStateForUnknown: creator never changes after creation.
+			// Unlike graylog_input (see input_resource.go), verified with
+			// two identities (2026-12-21): an output updated by a different
+			// user than its creator keeps its original creator_user_id and
+			// created_at unchanged.
 			"creator_user_id": schema.StringAttribute{
 				Description: "ID of the user that created the output (computed by Graylog)",
 				Computed:    true,
