@@ -126,13 +126,18 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
 				Optional:    true,
 			},
-			// UseStateForUnknown: creator never changes after creation.
+			// No UseStateForUnknown here — a real user report (2026-12-22)
+			// confirmed Graylog re-stamps creator_user_id to whatever
+			// identity performs an update (not just create), the same
+			// "assumed never changes" mistake already made and reverted
+			// for created_at (see below): an input originally created by
+			// a different token/user than the one running
+			// Terraform/OpenTofu got its creator_user_id silently
+			// overwritten on update, which UseStateForUnknown masked
+			// from Create but not from a real Update apply.
 			"creator_user_id": schema.StringAttribute{
-				Description: "ID of the user that created the input (computed by Graylog)",
+				Description: "ID of the user that most recently created or updated the input (computed by Graylog; Graylog re-stamps this on every update, not just creation)",
 				Computed:    true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
 			},
 			// No UseStateForUnknown here, unlike graylog_index_set/
 			// graylog_stream's created_at — confirmed via a real
@@ -623,6 +628,8 @@ func (r *inputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input, model *inputResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 
+	reference := model.Configuration // captured before being overwritten below
+
 	model.ID = types.StringValue(input.ID)
 	model.Title = types.StringValue(input.Title)
 	model.Type = types.StringValue(input.Type)
@@ -649,7 +656,24 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 		public[k] = v
 	}
 
-	configJSON, err := json.Marshal(public)
+	// Graylog pads a minimal configuration back with extra keys at
+	// server-side defaults (confirmed empirically, 2026-12-22, via a real
+	// user-reported "Provider produced inconsistent result after apply"
+	// on org.graylog2.inputs.gelf.http.GELFHttpInput: a 4-key
+	// configuration came back with 7 extra keys like
+	// decompress_size_limit/enable_cors/number_worker_threads). Same
+	// padding problem as event_definition/event_notification/lookup_
+	// cache/lookup_data_adapter (see config_filter.go's top comment) —
+	// filtered the same way. There's no static per-input-type key
+	// registry here either (far more input types than notification/event
+	// processor types, and this provider doesn't maintain one), so the
+	// no-reference fallback (terraform import's first Read) is
+	// nonNullKeys, same as the lookup resources.
+	filtered := filterToReference(public, reference, func() (map[string]bool, bool) {
+		return nonNullKeys(public), true
+	})
+
+	configJSON, err := json.Marshal(filtered)
 	if err != nil {
 		diags.AddError("Error encoding configuration", err.Error())
 		return diags

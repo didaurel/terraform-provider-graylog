@@ -9,6 +9,7 @@ NOTES:
 BUG FIXES:
 
 * `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_table`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`, `graylog_ldap_authentication_backend` data sources (lookup by title/name): fixed a title/name lookup only reading the first page (50 items) of Graylog's paginated list endpoints — on an instance with more than 50 of one of these, a title past the first page could wrongly report "not found", or a duplicate title past the first page could go undetected instead of erroring as ambiguous. Resources aren't affected — they only ever look up by id.
+* `graylog_input`: fixed two "Provider produced inconsistent result after apply" bugs on update, both real-world-reported — (1) `creator_user_id` was treated as immutable (`UseStateForUnknown`), but Graylog re-stamps it to whoever performs the update, not just whoever created the input; (2) some input types (confirmed on GELF HTTP with TLS enabled) pad `configuration`'s response with extra server-side-default keys the user never set, which were being stored verbatim instead of filtered down to the user's own configuration — same padding problem already fixed for `graylog_event_definition`/`graylog_event_notification`/`graylog_lookup_cache`/`graylog_lookup_data_adapter`, now applied here too.
 
 ## 0.1.6 (December 18, 2026)
 

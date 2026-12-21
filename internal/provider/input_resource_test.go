@@ -195,6 +195,81 @@ func TestAccInputResourceWithSecretField(t *testing.T) {
 	})
 }
 
+// TestAccInputResourceGELFHTTPTLSPadding is a regression test for a real
+// user-reported bug (2026-12-22): a GELFHttpInput with TLS enabled, set
+// up with only 7 configuration keys, got back a "Provider produced
+// inconsistent result after apply" on a plain Update (toggling started),
+// because Graylog's GELFHttpInput config padded the response with extra
+// server-side-default keys (decompress_size_limit, enable_bulk_receiving,
+// enable_cors, idle_writer_timeout, max_chunk_size, max_message_size,
+// number_worker_threads, override_source, tls_client_auth_cert_file) that
+// mapInputToState used to store verbatim instead of filtering to the
+// user's own configuration (see filterToReference in config_filter.go,
+// the same fix already applied to event_definition/event_notification/
+// lookup_cache/lookup_data_adapter). GELF TCP's existing secret-field
+// test also enables TLS but never caught this: GELFTCPInput's config
+// doesn't have these HTTP-transport-specific tuning keys at all.
+func TestAccInputResourceGELFHTTPTLSPadding(t *testing.T) {
+	resourceName := "graylog_input.tls_padding_test"
+	title := acctest.RandomWithPrefix("tf-acc-input-tls-padding")
+	port := 20000 + rand.Intn(10000)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckInputDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccInputResourceGELFHTTPTLSConfig(title, port, false),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+					testAccCheckConfigurationExcludesKey(resourceName, "enable_cors"),
+					testAccCheckConfigurationExcludesKey(resourceName, "number_worker_threads"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			// A real Update (toggling started, not just a refresh) is
+			// exactly the path the original bug report hit — Create
+			// alone never exercised it.
+			{
+				Config: testAccProviderConfig() + testAccInputResourceGELFHTTPTLSConfig(title, port, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					testAccCheckConfigurationExcludesKey(resourceName, "enable_cors"),
+					testAccCheckConfigurationExcludesKey(resourceName, "number_worker_threads"),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		},
+	})
+}
+
+func testAccInputResourceGELFHTTPTLSConfig(title string, port int, started bool) string {
+	return fmt.Sprintf(`
+resource "graylog_input" "tls_padding_test" {
+  title   = %q
+  type    = "org.graylog2.inputs.gelf.http.GELFHttpInput"
+  started = %t
+
+  configuration = jsonencode({
+    bind_address    = "0.0.0.0"
+    port            = %d
+    tls_enable      = true
+    tls_client_auth = "disabled"
+    tls_cert_file   = "/etc/graylog/cert.pem"
+    tls_key_file    = "/etc/graylog/key.pem"
+  })
+}
+`, title, started, port)
+}
+
 // TestAccInputResourceSecretKeyInConfiguration proves ModifyPlan catches a
 // secret/encrypted key placed in "configuration" instead of
 // "secret_configuration" at plan time, rather than letting it apply and
