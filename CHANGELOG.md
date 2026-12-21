@@ -2,9 +2,13 @@
 
 ## 0.1.7 (Unreleased)
 
+NOTES:
+
+* Tested against Graylog 7.2.3.
+
 BUG FIXES:
 
-* `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_table`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`, `graylog_ldap_authentication_backend` (resources and data sources, lookup by title/name): fixed a title/name lookup only reading the first page (50 items) of Graylog's paginated list endpoints — on an instance with more than 50 of one of these, a title past the first page could wrongly report "not found", or a duplicate title past the first page could go undetected instead of erroring as ambiguous.
+* `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_table`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`, `graylog_ldap_authentication_backend` data sources (lookup by title/name): fixed a title/name lookup only reading the first page (50 items) of Graylog's paginated list endpoints — on an instance with more than 50 of one of these, a title past the first page could wrongly report "not found", or a duplicate title past the first page could go undetected instead of erroring as ambiguous. Resources aren't affected — they only ever look up by id.
 
 ## 0.1.6 (December 18, 2026)
 
