@@ -488,3 +488,29 @@ func TestListAllPagesWalksEveryPage(t *testing.T) {
 		t.Errorf("expected exactly 2 requests, for page=1 then page=2, got %v", gotPages)
 	}
 }
+
+// TestListAllPagesMissingItemsKeyErrors guards against audit n°34's
+// finding: a response missing itemsKey entirely (e.g. a typo'd key, or a
+// future Graylog API rename) used to be silently treated as "0 items",
+// which a Get*ByTitle caller then reports as a false "not found" instead
+// of surfacing the real problem.
+func TestListAllPagesMissingItemsKeyErrors(t *testing.T) {
+	type item struct {
+		ID string `json:"id"`
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"total":0,"page":1,"per_page":100,"count":0}`))
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	items, err := listAllPages[item](context.Background(), c, "/whatever", "items")
+	if err == nil {
+		t.Fatalf("expected an error for a response missing the items key, got items: %+v", items)
+	}
+	if !strings.Contains(err.Error(), "items") {
+		t.Errorf("error %q should mention the missing key name", err.Error())
+	}
+}

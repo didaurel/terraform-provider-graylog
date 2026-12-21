@@ -57,11 +57,11 @@ func TestAccStreamDataSourceAmbiguousTitle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: testAccProviderConfig() + fmt.Sprintf(`
-resource "graylog_index_set" "dup1" {
-  title       = "%[1]s-index-set-1"
+resource "graylog_index_set" "dup" {
+  title       = "%[1]s-index-set"
   description = "Index set used by the stream data source ambiguous-title test"
 
-  index_prefix   = "%[1]s-index-1"
+  index_prefix   = "%[1]s-index"
   shards         = 1
   replicas       = 0
   index_analyzer = "standard"
@@ -77,32 +77,16 @@ resource "graylog_stream" "dup1" {
   title       = %[1]q
   description = "Created for the stream data source ambiguous-title test"
 
-  index_set_id                       = graylog_index_set.dup1.id
+  index_set_id                       = graylog_index_set.dup.id
   matching_type                      = "AND"
   remove_matches_from_default_stream = false
-}
-
-resource "graylog_index_set" "dup2" {
-  title       = "%[1]s-index-set-2"
-  description = "Index set used by the stream data source ambiguous-title test"
-
-  index_prefix   = "%[1]s-index-2"
-  shards         = 1
-  replicas       = 0
-  index_analyzer = "standard"
-
-  rotation_min_lifetime = "P30D"
-  rotation_max_lifetime = "P40D"
-  max_number_of_indices = 20
-
-  delete_indices_on_destroy = true
 }
 
 resource "graylog_stream" "dup2" {
   title       = %[1]q
   description = "Created for the stream data source ambiguous-title test"
 
-  index_set_id                       = graylog_index_set.dup2.id
+  index_set_id                       = graylog_index_set.dup.id
   matching_type                      = "AND"
   remove_matches_from_default_stream = false
 }

@@ -9,16 +9,16 @@
 # root password is "admin" (GRAYLOG_ROOT_PASSWORD_SHA2 is its sha256sum).
 #
 # Confirmed working (2026-12-17): GRAYLOG_DATANODE_INSECURE_STARTUP skips
-# Data Node's preflight wizard cleanly, mongo satisfies Graylog 7.1's
+# Data Node's preflight wizard cleanly, mongo satisfies Graylog's
 # MongoDB >= 7.0.0 preflight check, and the full acceptance suite passes
 # against this stack after fixing a real input run-state race it exposed
 # (see PR #20) — everything below this point is now a validated baseline,
 # not a guess.
 #
 # Image tags are pinned to the exact patch version confirmed working
-# (2026-12-18, via each image's own version label / the Graylog API's own
-# "version" field), not a floating minor-version tag — a new 7.1.x could
-# otherwise break CI on a day no code here changed. Dependabot
+# (2026-12-20, via each image's own version label / the Graylog API's own
+# "version" field), not a floating minor-version tag — a new patch release
+# could otherwise break CI on a day no code here changed. Dependabot
 # (package-ecosystem: docker-compose) proposes bumps, grouped so
 # graylog/graylog and graylog/graylog-datanode always bump together —
 # Dependabot bumped them independently once (2026-12-19) and a

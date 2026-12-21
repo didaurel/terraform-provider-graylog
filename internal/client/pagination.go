@@ -51,11 +51,13 @@ func listAllPages[T any](ctx context.Context, c *GraylogClient, path, itemsKey s
 			return nil, fmt.Errorf("error decoding total: %w", err)
 		}
 
+		rawItems, ok := raw[itemsKey]
+		if !ok {
+			return nil, fmt.Errorf("response has no %q key — expected item array", itemsKey)
+		}
 		var items []T
-		if rawItems, ok := raw[itemsKey]; ok {
-			if err := json.Unmarshal(rawItems, &items); err != nil {
-				return nil, fmt.Errorf("error decoding %s: %w", itemsKey, err)
-			}
+		if err := json.Unmarshal(rawItems, &items); err != nil {
+			return nil, fmt.Errorf("error decoding %s: %w", itemsKey, err)
 		}
 		all = append(all, items...)
 
