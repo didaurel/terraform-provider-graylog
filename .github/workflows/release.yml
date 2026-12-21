@@ -24,6 +24,8 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           grep -qE "^## ${v//./\\.} \([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4}\)" CHANGELOG.md || {
             echo "CHANGELOG.md has no dated '## ${v} (Month D, YYYY)' heading"; exit 1; }
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Import GPG key
         uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
         id: import_gpg
