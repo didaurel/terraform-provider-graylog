@@ -1,0 +1,39 @@
+name: govulncheck
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1' # Monday 6am UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      # Intentionally run as @latest rather than a pinned SHA/tag, unlike
+      # every other action/tool in this repo's workflows: govulncheck's
+      # own guidance is that its vulnerability feed and its checking logic
+      # evolve together, so pinning an old binary against today's feed can
+      # under-report. It still can't modify anything in this repo
+      # (go.sum/go.mod are untouched by a vuln scan), so the usual
+      # supply-chain concern about an unpinned dependency doesn't apply
+      # the same way here.
+      #
+      # Not in test.yml and not a required Ruleset check: a newly
+      # published vulnerability in a dependency would otherwise block
+      # every PR — including one that only touches docs — for a problem
+      # it didn't introduce. Informational on PR/push, enforced for real
+      # at release.yml's own govulncheck step (which blocks a tag from
+      # being published, not an unrelated PR from being merged), and
+      # caught within a week either way via the Monday schedule.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
