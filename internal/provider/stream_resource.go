@@ -122,7 +122,10 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			},
 			// UseStateForUnknown: neither of these ever changes after
 			// creation, so there's no reason for every subsequent plan to
-			// show them as "(known after apply)".
+			// show them as "(known after apply)". Unlike graylog_input (see
+			// input_resource.go), verified with two identities (2026-12-21):
+			// a stream updated by a different user than its creator keeps
+			// its original creator_user_id and created_at unchanged.
 			"creator_user_id": schema.StringAttribute{
 				Description: "ID of the user that created the stream (computed by Graylog)",
 				Computed:    true,

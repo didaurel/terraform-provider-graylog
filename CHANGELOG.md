@@ -5,6 +5,7 @@
 NOTES:
 
 * Tested against Graylog 7.2.3.
+* `graylog_input`: if you already manage an input whose `configuration` was padded by one of the bugs fixed below, your first `apply` after upgrading will show an in-place update to `configuration` (dropping the extra server-side-default keys that had been stored in state). This is expected, not a regression — it settles after that one `apply`.
 
 BUG FIXES:
 
