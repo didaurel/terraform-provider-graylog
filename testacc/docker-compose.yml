@@ -19,7 +19,11 @@
 # (2026-12-18, via each image's own version label / the Graylog API's own
 # "version" field), not a floating minor-version tag — a new 7.1.x could
 # otherwise break CI on a day no code here changed. Dependabot
-# (package-ecosystem: docker-compose) proposes bumps.
+# (package-ecosystem: docker-compose) proposes bumps, grouped so
+# graylog/graylog and graylog/graylog-datanode always bump together —
+# Dependabot bumped them independently once (2026-12-19) and a
+# datanode-alone bump to 7.2.3-1 against a 7.1.13 server made Graylog
+# never become ready in CI, confirming they need to stay matched.
 #
 # The GRAYLOG_TRANSPORT_EMAIL_* variable names on the graylog service below
 # (added to let TestAccEventNotificationResourceEmailType pass — it needs
@@ -41,7 +45,7 @@ services:
       - "127.0.0.1:1025:1025" # SMTP
 
   datanode:
-    image: graylog/graylog-datanode:7.1.13
+    image: graylog/graylog-datanode:7.2.3-1
     environment:
       GRAYLOG_DATANODE_NODE_ID_FILE: "/var/lib/graylog-datanode/node-id"
       GRAYLOG_DATANODE_PASSWORD_SECRET: "ci-test-password-secret-01234567"
