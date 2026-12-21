@@ -489,7 +489,7 @@ func TestListAllPagesWalksEveryPage(t *testing.T) {
 	}
 }
 
-// TestListAllPagesMissingItemsKeyErrors guards against audit n°34's
+// TestListAllPagesMissingItemsKeyErrors guards against audit n°33's
 // finding: a response missing itemsKey entirely (e.g. a typo'd key, or a
 // future Graylog API rename) used to be silently treated as "0 items",
 // which a Get*ByTitle caller then reports as a false "not found" instead

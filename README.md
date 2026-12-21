@@ -7,7 +7,7 @@ Full resource and data source documentation is on the [Terraform Registry](https
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) or [OpenTofu](https://opentofu.org/docs/intro/install/) >= 1.11 (a few resources use write-only attributes for secrets, which need this version)
-- [Go](https://go.dev/doc/install) >= 1.25 (only to build the provider from source)
+- [Go](https://go.dev/doc/install) >= 1.26 (only to build the provider from source)
 - A Graylog instance reachable over HTTP(S), and either a username/password or an API token — tested against Graylog 7.2.3
 
 ## Using the provider
