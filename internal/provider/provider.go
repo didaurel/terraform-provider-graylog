@@ -252,6 +252,18 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		}
 	}
 
+	// Fail fast on an endpoint that isn't a Graylog API: otherwise every
+	// Read would see a 404 and silently drop its resource from state (see
+	// CheckEndpoint's doc comment).
+	if _, err := graylogClient.CheckEndpoint(ctx); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("endpoint"),
+			"Invalid Graylog API Endpoint",
+			err.Error(),
+		)
+		return
+	}
+
 	// Store the client so it's available to resources and data sources
 	// resp.DataSourceData is passed to data sources
 	// resp.ResourceData is passed to resources

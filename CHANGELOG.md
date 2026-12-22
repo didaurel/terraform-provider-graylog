@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.8 (Unreleased)
+
+NOTES:
+
+* `graylog_output`: if Graylog pads an output's `configuration` with server-side-default keys, your first `apply` after upgrading may show an in-place update to `configuration` (dropping those keys from state). This is expected and settles after that one `apply`.
+
+BUG FIXES:
+
+* provider: a trailing slash in `endpoint` (e.g. `https://graylog.example.com/api/`) produced double-slash request paths (`/api//roles/...`), which Graylog answers with 404 — so a refresh could silently drop every resource from state. Trailing slashes are now stripped.
+* provider: the endpoint is now checked once at configuration time (`GET <endpoint>/` must return Graylog's API root JSON). A wrong endpoint (missing `/api`, or a reverse proxy answering 404) now fails with a clear error instead of every resource being read as "deleted outside Terraform" and dropped from state.
+* `graylog_output`: `configuration` is now filtered down to the keys in your own configuration, like `graylog_input` and the other resources with a polymorphic config, so server-side-default keys echoed back by Graylog can't cause a "Provider produced inconsistent result after apply" error or a permanent diff.
+
 ## 0.1.7 (December 22, 2026)
 
 NOTES:

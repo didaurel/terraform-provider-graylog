@@ -514,3 +514,74 @@ func TestListAllPagesMissingItemsKeyErrors(t *testing.T) {
 		t.Errorf("error %q should mention the missing key name", err.Error())
 	}
 }
+
+// TestTrailingSlashEndpoint verifies an endpoint ending in "/" doesn't
+// produce a double slash in request paths (".../api//roles/...").
+func TestTrailingSlashEndpoint(t *testing.T) {
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"name":"test-role","permissions":[],"read_only":false}`))
+	}))
+	defer server.Close()
+
+	for _, c := range []*GraylogClient{
+		NewGraylogClient(server.URL+"/api//", "admin", "s3cr3t"),
+		NewGraylogClientWithToken(server.URL+"/api/", "tok"),
+	} {
+		if _, err := c.GetRole(context.Background(), "test-role"); err != nil {
+			t.Fatalf("GetRole: %v", err)
+		}
+		if gotPath != "/api/roles/test-role" {
+			t.Errorf("request path = %q, want %q", gotPath, "/api/roles/test-role")
+		}
+	}
+}
+
+// TestCheckEndpoint covers the API root check run by the provider's
+// Configure: only a JSON response carrying a cluster_id is accepted.
+func TestCheckEndpoint(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		wantErr     string
+	}{
+		{"graylog api", http.StatusOK, "application/json", `{"cluster_id":"abc","version":"7.2.3"}`, ""},
+		{"web interface (missing /api)", http.StatusOK, "text/html", `<!DOCTYPE html><html></html>`, "does not look like a Graylog REST API"},
+		{"json without cluster_id", http.StatusOK, "application/json", `{"status":"ok"}`, "does not look like a Graylog REST API"},
+		{"not found", http.StatusNotFound, "text/plain", `404 page not found`, "API error 404"},
+		{"bad credentials", http.StatusUnauthorized, "application/json", ``, "rejected the configured credentials"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotPath string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				w.Header().Set("Content-Type", tt.contentType)
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+
+			root, err := NewGraylogClient(server.URL+"/api", "admin", "s3cr3t").CheckEndpoint(context.Background())
+			if gotPath != "/api/" {
+				t.Errorf("request path = %q, want %q", gotPath, "/api/")
+			}
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if root.ClusterID != "abc" || root.Version != "7.2.3" {
+					t.Errorf("root = %+v", root)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}

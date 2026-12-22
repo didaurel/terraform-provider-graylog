@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 func TestAccOutputResource(t *testing.T) {
@@ -81,4 +84,55 @@ resource "graylog_output" "test" {
   })
 }
 `, title, hostname)
+}
+
+// TestMapOutputToStateFiltersPadding verifies keys Graylog may echo back
+// at server-side defaults (padding) are filtered out of state, unless the
+// user's own configuration (the reference) has them.
+func TestMapOutputToStateFiltersPadding(t *testing.T) {
+	padded := &client.Output{
+		ID:    "out1",
+		Title: "t",
+		Type:  "org.graylog2.outputs.GelfOutput",
+		Configuration: map[string]interface{}{
+			"hostname":      "relay.example.com",
+			"port":          float64(12201),
+			"protocol":      "UDP",
+			"queue_size":    float64(512),
+			"tls_trust_all": nil,
+		},
+	}
+
+	tests := []struct {
+		name      string
+		reference jsontypes.Normalized
+		want      string
+	}{
+		{
+			name:      "plan or state reference",
+			reference: jsontypes.NewNormalizedValue(`{"hostname":"relay.example.com"}`),
+			want:      `{"hostname":"relay.example.com"}`,
+		},
+		{
+			name:      "explicit null in reference is kept",
+			reference: jsontypes.NewNormalizedValue(`{"hostname":"relay.example.com","tls_trust_all":null}`),
+			want:      `{"hostname":"relay.example.com","tls_trust_all":null}`,
+		},
+		{
+			name:      "import (no reference) keeps every non-null key",
+			reference: jsontypes.NewNormalizedNull(),
+			want:      `{"hostname":"relay.example.com","port":12201,"protocol":"UDP","queue_size":512}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model := outputResourceModel{Configuration: tt.reference}
+			if diags := (&outputResource{}).mapOutputToState(padded, &model); diags.HasError() {
+				t.Fatalf("mapOutputToState: %v", diags)
+			}
+			if got := model.Configuration.ValueString(); got != tt.want {
+				t.Errorf("configuration = %s, want %s", got, tt.want)
+			}
+		})
+	}
 }

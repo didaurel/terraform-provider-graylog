@@ -259,7 +259,16 @@ func (r *outputResource) mapOutputToState(output *client.Output, model *outputRe
 		model.ContentPack = types.StringValue(*output.ContentPack)
 	}
 
-	configJSON, err := json.Marshal(output.Configuration)
+	// The plan (Create/Update) or prior state (Read) is the reference:
+	// keep only the keys the user wrote, so server-side defaults Graylog
+	// may echo back don't cause an "inconsistent result after apply" or a
+	// permanent diff (see config_filter.go). On import there's no
+	// reference yet, so every non-null key is kept.
+	filtered := filterToReference(output.Configuration, model.Configuration, func() (map[string]bool, bool) {
+		return nonNullKeys(output.Configuration), true
+	})
+
+	configJSON, err := json.Marshal(filtered)
 	if err != nil {
 		diags.AddError("Error encoding configuration", err.Error())
 		return diags
