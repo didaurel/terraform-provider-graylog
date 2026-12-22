@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -92,10 +93,16 @@ func newHTTPClient() *http.Client {
 	}
 }
 
+// normalizeBaseURL strips trailing slashes: every request path starts with
+// "/", so ".../api/" would otherwise produce ".../api//roles".
+func normalizeBaseURL(baseURL string) string {
+	return strings.TrimRight(baseURL, "/")
+}
+
 // NewGraylogClient creates a new Graylog client using Basic authentication
 func NewGraylogClient(baseURL, username, password string) *GraylogClient {
 	return &GraylogClient{
-		BaseURL:    baseURL,
+		BaseURL:    normalizeBaseURL(baseURL),
 		AuthType:   AuthTypeBasic,
 		Username:   username,
 		Password:   password,
@@ -107,7 +114,7 @@ func NewGraylogClient(baseURL, username, password string) *GraylogClient {
 // NewGraylogClientWithToken creates a new Graylog client using token authentication
 func NewGraylogClientWithToken(baseURL, token string) *GraylogClient {
 	return &GraylogClient{
-		BaseURL:    baseURL,
+		BaseURL:    normalizeBaseURL(baseURL),
 		AuthType:   AuthTypeToken,
 		Token:      token,
 		Headers:    make(map[string]string),
