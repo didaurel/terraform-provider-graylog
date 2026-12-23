@@ -24,6 +24,11 @@ provider "graylog" {
   endpoint  = "https://graylog.example.com/api"
   auth_type = "token"
   token     = var.graylog_token
+
+  # Optional: trust an internal CA (PEM content) and adjust the
+  # per-request timeout (seconds, default 30)
+  # ca_certificate = file("internal-ca.pem")
+  # timeout        = 60
 }
 
 variable "graylog_token" {
@@ -38,8 +43,11 @@ variable "graylog_token" {
 ### Optional
 
 - `auth_type` (String) Authentication type: 'basic' (default) or 'token'. Inferred as 'token' if a token is set (via 'token' or GRAYLOG_TOKEN) and auth_type is left unset.
+- `ca_certificate` (String) PEM-encoded CA certificate(s) trusted in addition to the system CA pool, for a Graylog behind an internal CA (e.g. ca_certificate = file("ca.pem")). Can also be set via the GRAYLOG_CA_CERTIFICATE environment variable (PEM content, not a path).
 - `endpoint` (String) Graylog API URL (e.g. https://graylog.example.com/api). Can also be set via the GRAYLOG_ENDPOINT environment variable.
 - `headers` (Map of String, Sensitive) Custom headers added to every API request (e.g. a bypass token for an auth proxy in front of Graylog). Marked sensitive since these commonly carry credentials. Applied after this provider's own auth/CSRF headers, so a key matching 'Authorization' or 'X-Requested-By' overrides them — this is intentional, to support proxies that require exactly those headers.
+- `insecure_skip_verify` (Boolean) Skip TLS certificate verification. Insecure: anyone on the network path can impersonate Graylog and read the credentials. Prefer ca_certificate. Defaults to false. Can also be set via the GRAYLOG_INSECURE_SKIP_VERIFY environment variable.
 - `password` (String, Sensitive) Password for Basic authentication. Can also be set via the GRAYLOG_PASSWORD environment variable.
+- `timeout` (Number) Timeout of each API request, in seconds (default 30). Retries get their own timeout. Can also be set via the GRAYLOG_TIMEOUT environment variable.
 - `token` (String, Sensitive) Token for token authentication. Can also be set via the GRAYLOG_TOKEN environment variable.
 - `username` (String) Username for Basic authentication. Can also be set via the GRAYLOG_USERNAME environment variable.

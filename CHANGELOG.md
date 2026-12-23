@@ -8,6 +8,7 @@ FEATURES:
 
 ENHANCEMENTS:
 
+* provider: new `ca_certificate` (PEM CA certificate(s) trusted in addition to the system pool), `insecure_skip_verify` and `timeout` (seconds per request, default 30) attributes, also settable via `GRAYLOG_CA_CERTIFICATE`, `GRAYLOG_INSECURE_SKIP_VERIFY` and `GRAYLOG_TIMEOUT`. `insecure_skip_verify = true` raises a warning. TLS 1.2 is now the minimum version.
 * provider: every Graylog API request is now logged at DEBUG (method, path, status, duration, attempt; never bodies or headers) and every retry at WARN. Enable with `TF_LOG=DEBUG` (or `TF_LOG_PROVIDER=DEBUG`).
 * provider: requests now send `User-Agent: Terraform/<version> terraform-provider-graylog/<version>` (was Go's default `Go-http-client/1.1`), which helps find the provider's calls in Graylog or reverse-proxy logs. A `User-Agent` set in `headers` still takes precedence.
 * `graylog_output`: new write-only `secret_configuration` attribute (with `secret_configuration_version`), like `graylog_input`'s. Its keys are merged into the configuration sent to Graylog on every create/update, but never stored in plan or state. Graylog doesn't encrypt any output field and its `is_sensitive` flag is unreliable (e.g. a private key such as `mtls_client_key` isn't flagged), so you choose which keys are secret. `configuration` itself is still stored in state.

@@ -9,10 +9,15 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -47,6 +52,12 @@ type GraylogProviderModel struct {
 	Token types.String `tfsdk:"token"`
 	// Headers are custom headers added to every request
 	Headers types.Map `tfsdk:"headers"`
+	// CACertificate is extra trusted PEM CA certificate(s)
+	CACertificate types.String `tfsdk:"ca_certificate"`
+	// InsecureSkipVerify disables TLS certificate verification
+	InsecureSkipVerify types.Bool `tfsdk:"insecure_skip_verify"`
+	// Timeout is the per-request timeout in seconds
+	Timeout types.Int64 `tfsdk:"timeout"`
 }
 
 // New creates a new provider instance
@@ -103,6 +114,21 @@ func (p *GraylogProvider) Schema(ctx context.Context, req provider.SchemaRequest
 				Optional:    true,
 				Sensitive:   true,
 				ElementType: types.StringType,
+			},
+			"ca_certificate": schema.StringAttribute{
+				Description: "PEM-encoded CA certificate(s) trusted in addition to the system CA pool, for a Graylog behind an internal CA (e.g. ca_certificate = file(\"ca.pem\")). Can also be set via the GRAYLOG_CA_CERTIFICATE environment variable (PEM content, not a path).",
+				Optional:    true,
+			},
+			"insecure_skip_verify": schema.BoolAttribute{
+				Description: "Skip TLS certificate verification. Insecure: anyone on the network path can impersonate Graylog and read the credentials. Prefer ca_certificate. Defaults to false. Can also be set via the GRAYLOG_INSECURE_SKIP_VERIFY environment variable.",
+				Optional:    true,
+			},
+			"timeout": schema.Int64Attribute{
+				Description: "Timeout of each API request, in seconds (default 30). Retries get their own timeout. Can also be set via the GRAYLOG_TIMEOUT environment variable.",
+				Optional:    true,
+				Validators: []validator.Int64{
+					int64validator.AtLeast(1),
+				},
 			},
 		},
 	}
@@ -166,6 +192,28 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 			path.Root("headers"),
 			"Unknown Graylog API Header Value",
 			"The provider cannot create the Graylog API client as there is an unknown configuration value for headers. Set it statically, or apply the source resource first (e.g. with -target).",
+		)
+	}
+
+	if config.CACertificate.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("ca_certificate"),
+			"Unknown Graylog CA Certificate",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for ca_certificate.",
+		)
+	}
+	if config.InsecureSkipVerify.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("insecure_skip_verify"),
+			"Unknown Graylog insecure_skip_verify",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for insecure_skip_verify.",
+		)
+	}
+	if config.Timeout.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("timeout"),
+			"Unknown Graylog Timeout",
+			"The provider cannot create the Graylog API client as there is an unknown configuration value for timeout.",
 		)
 	}
 
@@ -254,6 +302,23 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		}
 	}
 
+	transportOpts, diags := transportOptions(config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if transportOpts.InsecureSkipVerify {
+		resp.Diagnostics.AddAttributeWarning(
+			path.Root("insecure_skip_verify"),
+			"TLS Certificate Verification Disabled",
+			"insecure_skip_verify is true: the Graylog server certificate is not verified, so credentials can be intercepted. Use ca_certificate to trust an internal CA instead.",
+		)
+	}
+	if err := graylogClient.ConfigureTransport(transportOpts); err != nil {
+		resp.Diagnostics.AddError("Invalid Graylog TLS/Timeout Configuration", err.Error())
+		return
+	}
+
 	// Fail fast on an endpoint that isn't a Graylog API: otherwise every
 	// Read would see a 404 and silently drop its resource from state (see
 	// CheckEndpoint's doc comment).
@@ -324,4 +389,37 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewLDAPAuthenticationBackendResource,
 		NewEntityShareResource,
 	}
+}
+
+// transportOptions resolves ca_certificate, insecure_skip_verify and
+// timeout from the config, falling back to their environment variables.
+func transportOptions(config GraylogProviderModel) (client.TransportOptions, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	opts := client.TransportOptions{
+		CACertificatePEM: stringOrEnv(config.CACertificate, "GRAYLOG_CA_CERTIFICATE"),
+	}
+
+	if !config.InsecureSkipVerify.IsNull() {
+		opts.InsecureSkipVerify = config.InsecureSkipVerify.ValueBool()
+	} else if v := os.Getenv("GRAYLOG_INSECURE_SKIP_VERIFY"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			diags.AddError("Invalid GRAYLOG_INSECURE_SKIP_VERIFY", fmt.Sprintf("Expected a boolean (true/false), got %q.", v))
+		}
+		opts.InsecureSkipVerify = b
+	}
+
+	var seconds int64
+	if !config.Timeout.IsNull() {
+		seconds = config.Timeout.ValueInt64()
+	} else if v := os.Getenv("GRAYLOG_TIMEOUT"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 1 {
+			diags.AddError("Invalid GRAYLOG_TIMEOUT", fmt.Sprintf("Expected a whole number of seconds >= 1, got %q.", v))
+		}
+		seconds = n
+	}
+	opts.Timeout = time.Duration(seconds) * time.Second
+
+	return opts, diags
 }
