@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 // AuthType constants for the authentication type
@@ -46,6 +48,8 @@ const (
 	maxRetryAfterDelay = 30 * time.Second
 )
 
+const defaultUserAgent = "terraform-provider-graylog"
+
 // GraylogClient is the client used to communicate with the Graylog API
 type GraylogClient struct {
 	// BaseURL is the API base URL (e.g. https://graylog.example.com/api)
@@ -59,6 +63,9 @@ type GraylogClient struct {
 	Token string
 	// Headers are custom headers added to every request
 	Headers map[string]string
+	// UserAgent is sent on every request; defaultUserAgent if empty. A
+	// custom "User-Agent" in Headers takes precedence.
+	UserAgent string
 	// HTTPClient is the reusable HTTP client
 	HTTPClient *http.Client
 	// inputTypeCache memoizes GetInputType by input type name: it's called
@@ -149,6 +156,12 @@ func (c *GraylogClient) setHeaders(req *http.Request) {
 	// CSRF header required by Graylog for POST/PUT/DELETE requests
 	req.Header.Set("X-Requested-By", "terraform-provider-graylog")
 
+	userAgent := c.UserAgent
+	if userAgent == "" {
+		userAgent = defaultUserAgent
+	}
+	req.Header.Set("User-Agent", userAgent)
+
 	for key, value := range c.Headers {
 		req.Header.Set(key, value)
 	}
@@ -163,13 +176,19 @@ func (c *GraylogClient) setHeaders(req *http.Request) {
 //
 // It does retry a 429 or 5xx response with bounded exponential backoff
 // (full jitter, capped at maxRetryDelay, honoring a Retry-After header when
-// present up to maxRetryAfterDelay). The retry policy is method-aware: a
-// 429 (Too Many Requests) or 503 (Service Unavailable) is retried for every
-// method, since both conventionally mean the request was rejected before
-// being processed. A 500/502/504 is only retried for GET — for a
-// POST/PUT/DELETE those statuses don't rule out the request having already
-// taken effect server-side, and retrying it could duplicate that effect
-// (e.g. create the same output twice from one apply).
+// present up to maxRetryAfterDelay). The retry policy is method-aware,
+// because retrying a request that already took effect server-side must not
+// duplicate that effect:
+//   - 429 (Too Many Requests) is retried for every method: it means the
+//     request was rejected before being processed.
+//   - 503 is retried for every method except POST. A reverse proxy can
+//     answer 503 after forwarding the request, so a retried POST could
+//     create the same object twice; PUT and DELETE are idempotent.
+//   - 500/502/504 are only retried for GET.
+//
+// Every attempt is logged at DEBUG (method, path, status, duration — never
+// bodies or headers, which carry credentials and secret configuration), and
+// every retry at WARN. Visible with TF_LOG=DEBUG.
 func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
 	var bodyBytes []byte
 	if body != nil {
@@ -198,10 +217,21 @@ func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Rea
 		req.Header.Set("Accept", "application/json")
 		c.setHeaders(req)
 
+		logFields := map[string]interface{}{
+			"method":  method,
+			"path":    path,
+			"attempt": attempt + 1,
+		}
+		start := time.Now()
 		resp, err := c.HTTPClient.Do(req)
+		logFields["duration_ms"] = time.Since(start).Milliseconds()
 		if err != nil {
+			logFields["error"] = err.Error()
+			tflog.Debug(ctx, "Graylog API request failed", logFields)
 			return nil, fmt.Errorf("error calling API: %w", err)
 		}
+		logFields["status"] = resp.StatusCode
+		tflog.Debug(ctx, "Graylog API request", logFields)
 
 		// A redirect isn't followed (see newHTTPClient's doc comment), so
 		// http.Client hands back the 3xx response itself rather than an
@@ -224,6 +254,8 @@ func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Rea
 		}
 
 		delay := retryDelay(resp, attempt)
+		logFields["retry_in_ms"] = delay.Milliseconds()
+		tflog.Warn(ctx, "Graylog API request will be retried", logFields)
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 
@@ -239,8 +271,10 @@ func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Rea
 // do()'s doc comment for the method-aware reasoning.
 func isRetryableStatus(method string, status int) bool {
 	switch status {
-	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+	case http.StatusTooManyRequests:
 		return true
+	case http.StatusServiceUnavailable:
+		return method != http.MethodPost
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout:
 		return method == http.MethodGet
 	default:

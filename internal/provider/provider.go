@@ -240,7 +240,9 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		graylogClient = client.NewGraylogClient(endpoint, username, password)
 	}
 
-	// Add the custom headers
+	graylogClient.UserAgent = fmt.Sprintf("Terraform/%s terraform-provider-graylog/%s", req.TerraformVersion, p.version)
+
+	// Add the custom headers (a custom User-Agent overrides the one above)
 	if !config.Headers.IsNull() {
 		headers := make(map[string]string)
 		resp.Diagnostics.Append(config.Headers.ElementsAs(ctx, &headers, false)...)
