@@ -2,6 +2,10 @@
 
 ## 0.1.8 (Unreleased)
 
+ENHANCEMENTS:
+
+* `graylog_output`: new write-only `secret_configuration` attribute (with `secret_configuration_version`), like `graylog_input`'s. Its keys are merged into the configuration sent to Graylog on every create/update, but never stored in plan or state. Graylog doesn't encrypt any output field and its `is_sensitive` flag is unreliable (e.g. a private key such as `mtls_client_key` isn't flagged), so you choose which keys are secret. `configuration` itself is still stored in state.
+
 NOTES:
 
 * `graylog_output`: if Graylog pads an output's `configuration` with server-side-default keys, your first `apply` after upgrading may show an in-place update to `configuration` (dropping those keys from state). This is expected and settles after that one `apply`.

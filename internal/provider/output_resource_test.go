@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
@@ -135,4 +137,131 @@ func TestMapOutputToStateFiltersPadding(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAccOutputResourceSecretConfiguration proves secret_configuration
+// reaches Graylog but never Terraform state, survives an update that only
+// touches configuration (it's resent every time), and is re-applied when
+// secret_configuration_version is bumped. GelfOutput has no secret field
+// and Graylog rejects unknown keys, so a real optional field
+// (tls_trust_cert_chain) carries a dummy value to observe the round trip.
+func TestAccOutputResourceSecretConfiguration(t *testing.T) {
+	resourceName := "graylog_output.secret_test"
+	title := acctest.RandomWithPrefix("tf-acc-output-secret")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckOutputDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccOutputResourceSecretConfig(title, "relay.example.com", "dummy-key-1", "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "configuration", `{"hostname":"relay.example.com","port":12201,"protocol":"UDP"}`),
+					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
+					testAccCheckOutputSecretValue(resourceName, "dummy-key-1"),
+					testAccCheckStateHasNoValue(resourceName, "dummy-key"),
+				),
+			},
+			// Only configuration changes: the secret must still be there.
+			{
+				Config: testAccProviderConfig() + testAccOutputResourceSecretConfig(title, "relay2.example.com", "dummy-key-1", "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					testAccCheckOutputSecretValue(resourceName, "dummy-key-1"),
+					testAccCheckStateHasNoValue(resourceName, "dummy-key"),
+				),
+			},
+			// Version bump: the new secret value is applied.
+			{
+				Config: testAccProviderConfig() + testAccOutputResourceSecretConfig(title, "relay2.example.com", "dummy-key-2", "2"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					testAccCheckOutputSecretValue(resourceName, "dummy-key-2"),
+					testAccCheckStateHasNoValue(resourceName, "dummy-key"),
+				),
+			},
+		},
+	})
+}
+
+// TestAccOutputResourceSecretWithoutVersion proves secret_configuration
+// without secret_configuration_version is rejected at plan time.
+func TestAccOutputResourceSecretWithoutVersion(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + `
+resource "graylog_output" "no_version" {
+  title         = "tf-acc-output-no-version"
+  type          = "org.graylog2.outputs.GelfOutput"
+  configuration = jsonencode({ hostname = "relay.example.com", port = 12201, protocol = "UDP" })
+
+  secret_configuration = jsonencode({ tls_trust_cert_chain = "dummy" })
+}
+`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`secret_configuration_version`),
+			},
+		},
+	})
+}
+
+// testAccCheckOutputSecretValue verifies Graylog actually received the
+// secret key, by reading the output back through the API.
+func testAccCheckOutputSecretValue(resourceName, want string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("%s not found in state", resourceName)
+		}
+		output, err := testAccClient().GetOutput(context.Background(), rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+		if output == nil {
+			return fmt.Errorf("output %s not found in Graylog", rs.Primary.ID)
+		}
+		if got := output.Configuration["tls_trust_cert_chain"]; got != want {
+			return fmt.Errorf("tls_trust_cert_chain in Graylog = %v, want %q", got, want)
+		}
+		return nil
+	}
+}
+
+// testAccCheckStateHasNoValue fails if any attribute of resourceName in
+// state contains needle — the secret must never be persisted.
+func testAccCheckStateHasNoValue(resourceName, needle string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("%s not found in state", resourceName)
+		}
+		for k, v := range rs.Primary.Attributes {
+			if strings.Contains(v, needle) {
+				return fmt.Errorf("state attribute %q contains the secret value", k)
+			}
+		}
+		return nil
+	}
+}
+
+func testAccOutputResourceSecretConfig(title, hostname, secret, version string) string {
+	return fmt.Sprintf(`
+resource "graylog_output" "secret_test" {
+  title = %q
+  type  = "org.graylog2.outputs.GelfOutput"
+
+  configuration = jsonencode({
+    hostname = %q
+    port     = 12201
+    protocol = "UDP"
+  })
+
+  secret_configuration = jsonencode({
+    tls_trust_cert_chain = %q
+  })
+  secret_configuration_version = %q
+}
+`, title, hostname, secret, version)
 }
