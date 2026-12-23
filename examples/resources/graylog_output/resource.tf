@@ -1,6 +1,4 @@
-# There is no way to attach this output to a stream through Graylog's REST
-# API (confirmed empirically — not supported in this provider's target
-# version). This output exists standalone once created.
+# Attach it to a stream with graylog_stream_output.
 resource "graylog_output" "example" {
   title = "Example GELF forwarder"
   type  = "org.graylog2.outputs.GelfOutput"

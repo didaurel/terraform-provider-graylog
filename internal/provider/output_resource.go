@@ -68,7 +68,7 @@ func (r *outputResource) Metadata(ctx context.Context, req resource.MetadataRequ
 // Schema defines the resource's schema
 func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). There is no way to attach an output to a stream through Graylog's REST API in this version (confirmed empirically, including against this version's own Swagger docs) — an output created here exists standalone.",
+		Description: "Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "Server-assigned output ID (used for import)",
