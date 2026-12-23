@@ -9,13 +9,8 @@
 // configuration: {} for a GelfOutput succeeds with 201. An incomplete
 // config just won't work at runtime, with no apply-time feedback.
 //
-// Attaching an output to a stream (the old "stream_output" concept from a
-// since-unmaintained community provider) has NO public REST route in this
-// Graylog version — confirmed via this instance's own Swagger docs
-// (GET /api-docs/streams lists every /streams/... route, none mention
-// outputs) and via Graylog's own source on master (StreamResource has no
-// output attach/detach endpoint either). graylog_output is standalone;
-// there is nothing this provider can do to wire one into a stream.
+// Attaching an output to a stream is a separate API
+// (/streams/{id}/outputs), see stream_outputs.go and graylog_stream_output.
 package client
 
 import (

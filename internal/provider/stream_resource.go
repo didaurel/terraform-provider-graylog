@@ -4,9 +4,9 @@
 // addresses streams by an opaque server-assigned ID, so "id" is a real
 // Computed attribute and import uses that ID.
 //
-// Stream rules and outputs are out of scope for v1 (same reasoning as
-// index set rotation/retention strategies: a lot of surface area for a
-// first pass) — this resource manages the stream's own routing config
+// Stream rules and attached outputs are separate resources
+// (graylog_stream_rule, graylog_stream_output) — this resource manages the
+// stream's own routing config
 // (title, description, index_set_id, matching_type,
 // remove_matches_from_default_stream) plus its paused/active state via
 // "disabled" (Graylog creates new streams paused — see

@@ -3,19 +3,17 @@
 page_title: "graylog_output Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). There is no way to attach an output to a stream through Graylog's REST API in this version (confirmed empirically, including against this version's own Swagger docs) — an output created here exists standalone.
+  Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output.
 ---
 
 # graylog_output (Resource)
 
-Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). There is no way to attach an output to a stream through Graylog's REST API in this version (confirmed empirically, including against this version's own Swagger docs) — an output created here exists standalone.
+Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output.
 
 ## Example Usage
 
 ```terraform
-# There is no way to attach this output to a stream through Graylog's REST
-# API (confirmed empirically — not supported in this provider's target
-# version). This output exists standalone once created.
+# Attach it to a stream with graylog_stream_output.
 resource "graylog_output" "example" {
   title = "Example GELF forwarder"
   type  = "org.graylog2.outputs.GelfOutput"

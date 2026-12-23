@@ -2,6 +2,10 @@
 
 ## 0.1.8 (Unreleased)
 
+FEATURES:
+
+* **New Resource:** `graylog_stream_output` attaches an output to a stream (`/streams/{id}/outputs`). One resource per stream/output pair; outputs attached outside Terraform are left alone. Import with `<stream_id>/<output_id>`. Earlier docs said Graylog had no API for this, which was wrong.
+
 ENHANCEMENTS:
 
 * `graylog_output`: new write-only `secret_configuration` attribute (with `secret_configuration_version`), like `graylog_input`'s. Its keys are merged into the configuration sent to Graylog on every create/update, but never stored in plan or state. Graylog doesn't encrypt any output field and its `is_sensitive` flag is unreliable (e.g. a private key such as `mtls_client_key` isn't flagged), so you choose which keys are secret. `configuration` itself is still stored in state.
