@@ -99,6 +99,10 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      # Config in .golangci.yml; run locally with `make lint`.
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
 
   # Only the pure unit tests run here (internal/client's, and
   # internal/provider's config_filter_test.go) — every TestAcc* test
