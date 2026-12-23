@@ -8,6 +8,8 @@ FEATURES:
 
 ENHANCEMENTS:
 
+* provider: every Graylog API request is now logged at DEBUG (method, path, status, duration, attempt; never bodies or headers) and every retry at WARN. Enable with `TF_LOG=DEBUG` (or `TF_LOG_PROVIDER=DEBUG`).
+* provider: requests now send `User-Agent: Terraform/<version> terraform-provider-graylog/<version>` (was Go's default `Go-http-client/1.1`), which helps find the provider's calls in Graylog or reverse-proxy logs. A `User-Agent` set in `headers` still takes precedence.
 * `graylog_output`: new write-only `secret_configuration` attribute (with `secret_configuration_version`), like `graylog_input`'s. Its keys are merged into the configuration sent to Graylog on every create/update, but never stored in plan or state. Graylog doesn't encrypt any output field and its `is_sensitive` flag is unreliable (e.g. a private key such as `mtls_client_key` isn't flagged), so you choose which keys are secret. `configuration` itself is still stored in state.
 
 NOTES:
@@ -16,6 +18,7 @@ NOTES:
 
 BUG FIXES:
 
+* provider: a POST answered with 503 is no longer retried (only 429 is). A reverse proxy can return 503 after forwarding the request, so the retry could create the same object twice. PUT/DELETE are still retried on 503, and GET on 500/502/503/504.
 * provider: a trailing slash in `endpoint` (e.g. `https://graylog.example.com/api/`) produced double-slash request paths (`/api//roles/...`), which Graylog answers with 404 — so a refresh could silently drop every resource from state. Trailing slashes are now stripped.
 * provider: the endpoint is now checked once at configuration time (`GET <endpoint>/` must return Graylog's API root JSON). A wrong endpoint (missing `/api`, or a reverse proxy answering 404) now fails with a clear error instead of every resource being read as "deleted outside Terraform" and dropped from state.
 * `graylog_output`: `configuration` is now filtered down to the keys in your own configuration, like `graylog_input` and the other resources with a polymorphic config, so server-side-default keys echoed back by Graylog can't cause a "Provider produced inconsistent result after apply" error or a permanent diff.

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -583,5 +584,106 @@ func TestCheckEndpoint(t *testing.T) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestIsRetryableStatus pins the method-aware retry policy (see do()'s doc
+// comment): POST is only retried on 429, since a 503 from a proxy doesn't
+// rule out the object having been created.
+func TestIsRetryableStatus(t *testing.T) {
+	cases := []struct {
+		method string
+		status int
+		want   bool
+	}{
+		{http.MethodGet, 429, true},
+		{http.MethodPost, 429, true},
+		{http.MethodPut, 429, true},
+		{http.MethodDelete, 429, true},
+		{http.MethodGet, 503, true},
+		{http.MethodPut, 503, true},
+		{http.MethodDelete, 503, true},
+		{http.MethodPost, 503, false},
+		{http.MethodGet, 500, true},
+		{http.MethodGet, 502, true},
+		{http.MethodGet, 504, true},
+		{http.MethodPost, 502, false},
+		{http.MethodPut, 500, false},
+		{http.MethodDelete, 504, false},
+		{http.MethodGet, 404, false},
+		{http.MethodGet, 400, false},
+		{http.MethodGet, 200, false},
+	}
+	for _, tc := range cases {
+		if got := isRetryableStatus(tc.method, tc.status); got != tc.want {
+			t.Errorf("isRetryableStatus(%s, %d) = %t, want %t", tc.method, tc.status, got, tc.want)
+		}
+	}
+}
+
+// TestRetryOn429ForPOST verifies a rate-limited POST is retried end to end.
+func TestRetryOn429ForPOST(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if string(body) != `{"a":1}` {
+			t.Errorf("attempt body = %q, want the original body replayed", body)
+		}
+		if atomic.AddInt32(&attempts, 1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	resp, err := c.do(context.Background(), http.MethodPost, "/whatever", strings.NewReader(`{"a":1}`))
+	if err != nil {
+		t.Fatalf("do() returned an unexpected error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated {
+		t.Errorf("status = %d, want 201 after retry", resp.StatusCode)
+	}
+	if got := atomic.LoadInt32(&attempts); got != 2 {
+		t.Errorf("server received %d requests, want 2 (one retry)", got)
+	}
+}
+
+// TestUserAgent verifies the default User-Agent, a configured one, and that
+// a custom header still overrides it.
+func TestUserAgent(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("User-Agent")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	call := func(c *GraylogClient) string {
+		resp, err := c.do(context.Background(), http.MethodGet, "/", nil)
+		if err != nil {
+			t.Fatalf("do() returned an unexpected error: %v", err)
+		}
+		resp.Body.Close()
+		return got
+	}
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	if ua := call(c); ua != "terraform-provider-graylog" {
+		t.Errorf("default User-Agent = %q, want %q", ua, "terraform-provider-graylog")
+	}
+
+	c.UserAgent = "Terraform/1.12.5 terraform-provider-graylog/0.1.8"
+	if ua := call(c); ua != c.UserAgent {
+		t.Errorf("User-Agent = %q, want %q", ua, c.UserAgent)
+	}
+
+	c.AddHeader("User-Agent", "custom")
+	if ua := call(c); ua != "custom" {
+		t.Errorf("User-Agent with custom header = %q, want %q", ua, "custom")
 	}
 }
