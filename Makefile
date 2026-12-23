@@ -12,11 +12,20 @@ export CGO_ENABLED=0
 
 # Variables
 BINARY_NAME=terraform-provider-graylog
-VERSION=0.1.3
+# Latest git tag without the "v" (e.g. 0.1.7), "dev" outside a tagged
+# checkout. Override with `make build VERSION=x.y.z`.
+VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)
+ifeq ($(VERSION),)
+VERSION = dev
+endif
 OS_ARCH=$(shell go env GOOS)_$(shell go env GOARCH)
 
-# Local install directory for Terraform
-# Terraform looks for providers under ~/.terraform.d/plugins/
+# Local install directory for Terraform/OpenTofu's implicit filesystem
+# mirror (~/.terraform.d/plugins/). Installed under the "local/graylog"
+# address on purpose, so it never shadows the registry's didaurel/graylog:
+# use `source = "local/graylog"` and `version = "<VERSION>"` to pick it up.
+# To test the working copy as didaurel/graylog instead, use `make build`
+# plus a dev_overrides block pointing at this directory (no `init` needed).
 INSTALL_DIR=~/.terraform.d/plugins/registry.terraform.io/local/graylog/$(VERSION)/$(OS_ARCH)
 
 .PHONY: build install clean test testacc fmt lint deps docs help
@@ -73,3 +82,5 @@ help:
 	@echo "  make clean    - Clean up files"
 	@echo "  make deps     - Download dependencies"
 	@echo "  make fmt      - Format the code"
+	@echo "  make lint     - Run golangci-lint (config: .golangci.yml)"
+	@echo "  make docs     - Regenerate docs/"

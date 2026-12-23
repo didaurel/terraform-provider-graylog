@@ -1,0 +1,10 @@
+version: "2"
+
+linters:
+  # standard set: errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  settings:
+    errcheck:
+      exclude-functions:
+        # `defer resp.Body.Close()`: nothing useful to do with that error
+        - (io.ReadCloser).Close
