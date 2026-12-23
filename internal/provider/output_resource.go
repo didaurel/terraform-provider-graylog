@@ -1,6 +1,13 @@
 // output_resource.go - Terraform resource for Graylog outputs (see
-// internal/client/outputs.go's doc comment for the full empirical basis,
-// including why there is no way to attach one to a stream).
+// internal/client/outputs.go's doc comment for the full empirical basis).
+//
+// Secrets: unlike inputs, no output type marks any field is_encrypted
+// (checked against GET /system/outputs/available on Graylog 7.2.3), and
+// the "is_sensitive" attribute is not a reliable signal either — e.g. the
+// journaled TCP outputs flag mtls_server_cert (a public certificate) but
+// not mtls_client_key (a private key). So the user decides which keys are
+// secret by putting them in secret_configuration (WriteOnly), rather than
+// the provider inferring it from type metadata like graylog_input does.
 package provider
 
 import (
@@ -9,21 +16,25 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 var (
-	_ resource.Resource                = &outputResource{}
-	_ resource.ResourceWithConfigure   = &outputResource{}
-	_ resource.ResourceWithImportState = &outputResource{}
+	_ resource.Resource                     = &outputResource{}
+	_ resource.ResourceWithConfigure        = &outputResource{}
+	_ resource.ResourceWithImportState      = &outputResource{}
+	_ resource.ResourceWithConfigValidators = &outputResource{}
+	_ resource.ResourceWithModifyPlan       = &outputResource{}
 )
 
 // outputResource implements the graylog_output resource
@@ -33,13 +44,15 @@ type outputResource struct {
 
 // outputResourceModel maps the Terraform schema to Go types
 type outputResourceModel struct {
-	ID            types.String         `tfsdk:"id"`
-	Title         types.String         `tfsdk:"title"`
-	Type          types.String         `tfsdk:"type"`
-	Configuration jsontypes.Normalized `tfsdk:"configuration"`
-	CreatorUserID types.String         `tfsdk:"creator_user_id"`
-	CreatedAt     types.String         `tfsdk:"created_at"`
-	ContentPack   types.String         `tfsdk:"content_pack"`
+	ID                         types.String         `tfsdk:"id"`
+	Title                      types.String         `tfsdk:"title"`
+	Type                       types.String         `tfsdk:"type"`
+	Configuration              jsontypes.Normalized `tfsdk:"configuration"`
+	SecretConfiguration        jsontypes.Normalized `tfsdk:"secret_configuration"`
+	SecretConfigurationVersion types.String         `tfsdk:"secret_configuration_version"`
+	CreatorUserID              types.String         `tfsdk:"creator_user_id"`
+	CreatedAt                  types.String         `tfsdk:"created_at"`
+	ContentPack                types.String         `tfsdk:"content_pack"`
 }
 
 // NewOutputResource is the constructor called by the provider
@@ -78,21 +91,28 @@ func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
-			// Unlike graylog_input/graylog_lookup_data_adapter/
-			// graylog_lookup_cache, Graylog does NOT validate this against
-			// the type's schema at all (confirmed empirically: an empty
-			// configuration is accepted with no error) — an invalid or
-			// incomplete config simply won't work at runtime, with no
-			// apply-time feedback. Marked sensitive since several output
-			// types' config fields are flagged "is_sensitive" by Graylog
-			// itself (confirmed via GET /system/outputs/available, e.g.
-			// mTLS private key fields) — there's no is_encrypted-per-field
-			// split like graylog_input has, so the whole map is Sensitive.
+			// Graylog rejects unknown keys (ValidationApiError) but does
+			// not enforce required ones: an empty configuration is
+			// accepted (checked on 7.2.3). Still Sensitive, so
+			// existing configurations that carry secrets aren't suddenly
+			// shown in plan output — but it IS stored in state, hence
+			// secret_configuration below.
 			"configuration": schema.StringAttribute{
-				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by type and are NOT validated by Graylog at apply time — see GET /system/outputs/available on your instance for each type's real field names. Marked sensitive since some types' config carries credentials.",
+				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by type — see GET /system/outputs/available on your instance for each type's real field names. Graylog rejects unknown keys but does not check that required ones are set. Stored in state (sensitive only hides it from plan output): put secret keys (private keys, passwords, credentials) in secret_configuration instead.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
 				Sensitive:   true,
+			},
+			"secret_configuration": schema.StringAttribute{
+				Description: "Secret type-specific configuration keys (e.g. mtls_client_key), as a JSON object merged into configuration when sent to Graylog. WriteOnly: never stored in plan or state (requires Terraform/OpenTofu >= 1.11). Resent on every update. Bump secret_configuration_version to apply a change to its values alone.",
+				CustomType:  jsontypes.NormalizedType{},
+				Optional:    true,
+				WriteOnly:   true,
+				Sensitive:   true,
+			},
+			"secret_configuration_version": schema.StringAttribute{
+				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
+				Optional:    true,
 			},
 			// UseStateForUnknown: creator never changes after creation.
 			// Unlike graylog_input (see input_resource.go), verified with
@@ -124,6 +144,19 @@ func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
+// ConfigValidators requires secret_configuration_version whenever
+// secret_configuration is set: a WriteOnly value never produces a diff by
+// itself, so without a version to bump a rotated secret could never be
+// applied.
+func (r *outputResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{
+		resourcevalidator.RequiredTogether(
+			path.MatchRoot("secret_configuration"),
+			path.MatchRoot("secret_configuration_version"),
+		),
+	}
+}
+
 // Configure receives the API client from the provider
 func (r *outputResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	c, diags := clientFromProviderData(req.ProviderData, "Resource")
@@ -141,9 +174,9 @@ func (r *outputResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	var configuration map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &configuration); err != nil {
-		resp.Diagnostics.AddError("Invalid configuration", err.Error())
+	configuration, diags := outputRequestConfiguration(ctx, plan, req.Config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -156,8 +189,7 @@ func (r *outputResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	diags := r.mapOutputToState(created, &plan)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(r.mapOutputToState(created, &plan)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -202,9 +234,9 @@ func (r *outputResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	var configuration map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &configuration); err != nil {
-		resp.Diagnostics.AddError("Invalid configuration", err.Error())
+	configuration, diags := outputRequestConfiguration(ctx, plan, req.Config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -217,8 +249,7 @@ func (r *outputResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	diags := r.mapOutputToState(updated, &plan)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(r.mapOutputToState(updated, &plan)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -243,7 +274,76 @@ func (r *outputResource) ImportState(ctx context.Context, req resource.ImportSta
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
+// ModifyPlan warns when a key is set in both configuration and
+// secret_configuration: the secret value wins, and the configuration copy
+// is still stored in state, which defeats the point of moving it.
+func (r *outputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	// secret_configuration (WriteOnly) only has a real value in Config.
+	var config outputResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !isKnownJSON(config.Configuration) || !isKnownJSON(config.SecretConfiguration) {
+		return
+	}
+
+	var public, secret map[string]interface{}
+	if json.Unmarshal([]byte(config.Configuration.ValueString()), &public) != nil ||
+		json.Unmarshal([]byte(config.SecretConfiguration.ValueString()), &secret) != nil {
+		return // Create/Update surface decode errors themselves
+	}
+	for k := range secret {
+		if _, ok := public[k]; ok {
+			resp.Diagnostics.AddAttributeWarning(
+				path.Root("secret_configuration"),
+				"Key set in both configuration and secret_configuration",
+				fmt.Sprintf("%q is set in both configuration and secret_configuration; the secret_configuration value is sent to Graylog, and the configuration copy is still stored in state — remove it from configuration.", k),
+			)
+		}
+	}
+}
+
+// isKnownJSON reports whether v holds an actual JSON value to decode.
+func isKnownJSON(v jsontypes.Normalized) bool {
+	return !v.IsNull() && !v.IsUnknown() && v.ValueString() != ""
+}
+
+// outputRequestConfiguration builds the configuration sent to Graylog:
+// the plan's configuration merged with secret_configuration, which must be
+// read from Config since the framework nulls WriteOnly values out of the
+// plan. The secret is merged on every Create AND Update: no output field
+// is encrypted server-side, so nothing guarantees Graylog keeps a key
+// omitted from a PUT — resending it is correct whatever the semantics.
+func outputRequestConfiguration(ctx context.Context, plan outputResourceModel, cfg tfsdk.Config) (map[string]interface{}, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	var configuration map[string]interface{}
+	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &configuration); err != nil {
+		diags.AddError("Invalid configuration", err.Error())
+		return nil, diags
+	}
+
+	var config outputResourceModel
+	diags.Append(cfg.Get(ctx, &config)...)
+	if diags.HasError() {
+		return nil, diags
+	}
+	if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+		diags.AddError("Invalid secret_configuration", err.Error())
+		return nil, diags
+	}
+	return configuration, diags
+}
+
 // mapOutputToState maps API response fields to the Terraform state model.
+// secret_configuration never reaches state: the framework nulls WriteOnly
+// values, and the configuration filter below drops its keys from the API
+// response since they aren't in the user's configuration (the reference).
 func (r *outputResource) mapOutputToState(output *client.Output, model *outputResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 

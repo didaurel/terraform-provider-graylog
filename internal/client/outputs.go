@@ -3,11 +3,11 @@
 // types — see GET /system/outputs/available on your instance for the
 // full list and each type's real config field names).
 //
-// Unlike inputs/lookup adapters/caches, Graylog does NOT validate
-// "configuration" against the output type's schema at create/update time
-// (confirmed empirically: POST with configuration: {} for a GelfOutput
-// succeeds with 201, no error) — an invalid/incomplete config just won't
-// work at runtime, Graylog won't tell you at apply time.
+// Graylog only partially validates "configuration" against the output
+// type's schema (checked on 7.2.3): an unknown key is rejected with a
+// ValidationApiError, but required fields are not enforced — POST with
+// configuration: {} for a GelfOutput succeeds with 201. An incomplete
+// config just won't work at runtime, with no apply-time feedback.
 //
 // Attaching an output to a stream (the old "stream_output" concept from a
 // since-unmaintained community provider) has NO public REST route in this
