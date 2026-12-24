@@ -53,10 +53,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -97,26 +94,8 @@ type entityShareRequest struct {
 // its "entity existence is not checked" limitation.
 // Endpoint: POST /authz/shares/entities/{entityGRN}/prepare
 func (c *GraylogClient) GetEntityShares(ctx context.Context, entityGRN string) (*EntityShareState, error) {
-	jsonData, err := json.Marshal(entityShareRequest{SelectedGranteeCapabilities: map[string]string{}})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/authz/shares/entities/"+url.PathEscape(entityGRN)+"/prepare", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var state EntityShareState
-	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &state, nil
+	return doJSON[EntityShareState](ctx, c, http.MethodPost, "/authz/shares/entities/"+url.PathEscape(entityGRN)+"/prepare",
+		entityShareRequest{SelectedGranteeCapabilities: map[string]string{}})
 }
 
 // UpdateEntityShares replaces entityGRN's entire set of grantee
@@ -128,25 +107,6 @@ func (c *GraylogClient) UpdateEntityShares(ctx context.Context, entityGRN string
 	if granteeCapabilities == nil {
 		granteeCapabilities = map[string]string{}
 	}
-
-	jsonData, err := json.Marshal(entityShareRequest{SelectedGranteeCapabilities: granteeCapabilities})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/authz/shares/entities/"+url.PathEscape(entityGRN), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var state EntityShareState
-	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &state, nil
+	return doJSON[EntityShareState](ctx, c, http.MethodPost, "/authz/shares/entities/"+url.PathEscape(entityGRN),
+		entityShareRequest{SelectedGranteeCapabilities: granteeCapabilities})
 }

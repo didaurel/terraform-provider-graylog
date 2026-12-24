@@ -10,11 +10,8 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 )
@@ -54,22 +51,9 @@ type generateTokenRequest struct {
 // not-found handling instead of erroring on every subsequent plan.
 // Endpoint: GET /users/{userId}/tokens
 func (c *GraylogClient) ListTokens(ctx context.Context, userID string) ([]Token, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/users/"+url.PathEscape(userID)+"/tokens", nil)
-	if err != nil {
+	list, err := doJSON[tokenListResponse](ctx, c, http.MethodGet, "/users/"+url.PathEscape(userID)+"/tokens", nil, notFoundIsNil())
+	if err != nil || list == nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list tokenListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.Tokens, nil
 }
@@ -126,36 +110,13 @@ func (c *GraylogClient) GetTokenByName(ctx context.Context, userID, name string)
 // that need them must follow up with ListTokens/GetToken.
 // Endpoint: POST /users/{userId}/tokens/{name}
 func (c *GraylogClient) GenerateToken(ctx context.Context, userID, name, ttl string) (*Token, error) {
-	// io.Reader, not *bytes.Buffer: a nil *bytes.Buffer assigned to an
-	// io.Reader variable is a non-nil interface wrapping a nil pointer, so
-	// c.do's own `body != nil` check (used to decide whether to set
-	// Content-Type) would wrongly see it as present. Leaving reqBody as
-	// its zero value (a true nil io.Reader) when there's no TTL avoids that.
-	var reqBody io.Reader
+	// No body at all (not an empty object) when there's no TTL.
+	var body any
 	if ttl != "" {
-		var body bytes.Buffer
-		if err := json.NewEncoder(&body).Encode(generateTokenRequest{TokenTTL: ttl}); err != nil {
-			return nil, fmt.Errorf("error marshaling JSON: %w", err)
-		}
-		reqBody = &body
+		body = generateTokenRequest{TokenTTL: ttl}
 	}
-
 	path := "/users/" + url.PathEscape(userID) + "/tokens/" + url.PathEscape(name)
-	resp, err := c.do(ctx, http.MethodPost, path, reqBody)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, apiError(resp)
-	}
-
-	var token Token
-	if err := json.NewDecoder(resp.Body).Decode(&token); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &token, nil
+	return doJSON[Token](ctx, c, http.MethodPost, path, body, accept(http.StatusOK, http.StatusCreated))
 }
 
 // RevokeToken deletes an API token. idOrToken accepts either the token's
@@ -165,19 +126,8 @@ func (c *GraylogClient) GenerateToken(ctx context.Context, userID, name, ttl str
 // Endpoint: DELETE /users/{userId}/tokens/{idOrToken}
 func (c *GraylogClient) RevokeToken(ctx context.Context, userID, idOrToken string) error {
 	path := "/users/" + url.PathEscape(userID) + "/tokens/" + url.PathEscape(idOrToken)
-	resp, err := c.do(ctx, http.MethodDelete, path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	// A 404 means the token (or its parent user) is already gone — treat
-	// as success (see DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	// A 404 means the token (or its parent user) is already gone — treat as success (see
+	// DeleteInput for why).
+	return c.doNoContent(ctx, http.MethodDelete, path, nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

@@ -19,9 +19,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -147,55 +145,20 @@ func NotificationSecretKeys(notificationType string) map[string]bool {
 // empirically) — no follow-up GET needed.
 // Endpoint: POST /events/notifications
 func (c *GraylogClient) CreateEventNotification(ctx context.Context, title, description string, config map[string]interface{}) (*EventNotification, error) {
-	jsonData, err := json.Marshal(createEventNotificationRequest{
+	body := createEventNotificationRequest{
 		Entity: EventNotification{
 			Title:       title,
 			Description: description,
 			Config:      config,
 		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
 	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/events/notifications", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created EventNotification
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[EventNotification](ctx, c, http.MethodPost, "/events/notifications", body, accept(http.StatusCreated, http.StatusOK))
 }
 
 // GetEventNotification retrieves an event notification by ID.
 // Endpoint: GET /events/notifications/{id}
 func (c *GraylogClient) GetEventNotification(ctx context.Context, id string) (*EventNotification, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/events/notifications/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var notification EventNotification
-	if err := json.NewDecoder(resp.Body).Decode(&notification); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &notification, nil
+	return doJSON[EventNotification](ctx, c, http.MethodGet, "/events/notifications/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // ListEventNotifications retrieves every event notification, walking
@@ -252,31 +215,13 @@ func (c *GraylogClient) GetEventNotificationByTitle(ctx context.Context, title s
 // as CreateEventNotification.
 // Endpoint: PUT /events/notifications/{id}
 func (c *GraylogClient) UpdateEventNotification(ctx context.Context, id, title, description string, config map[string]interface{}) (*EventNotification, error) {
-	jsonData, err := json.Marshal(EventNotification{
+	body := EventNotification{
 		ID:          id,
 		Title:       title,
 		Description: description,
 		Config:      config,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
 	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/events/notifications/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated EventNotification
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[EventNotification](ctx, c, http.MethodPut, "/events/notifications/"+url.PathEscape(id), body, accept(http.StatusCreated, http.StatusOK))
 }
 
 // DeleteEventNotification deletes an event notification. Confirmed
@@ -286,17 +231,6 @@ func (c *GraylogClient) UpdateEventNotification(ctx context.Context, id, title, 
 // package, in case that ever changes.
 // Endpoint: DELETE /events/notifications/{id}
 func (c *GraylogClient) DeleteEventNotification(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/events/notifications/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/events/notifications/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

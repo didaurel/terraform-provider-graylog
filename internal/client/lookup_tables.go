@@ -19,9 +19,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -53,25 +51,9 @@ type lookupTablesResponse struct {
 // for why this unwraps a list envelope instead of decoding a bare object.
 // Endpoint: GET /system/lookup/tables/{idOrName}
 func (c *GraylogClient) GetLookupTable(ctx context.Context, id string) (*LookupTable, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/tables/"+url.PathEscape(id), nil)
-	if err != nil {
+	list, err := doJSON[lookupTablesResponse](ctx, c, http.MethodGet, "/system/lookup/tables/"+url.PathEscape(id), nil, notFoundIsNil())
+	if err != nil || list == nil || len(list.LookupTables) == 0 {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list lookupTablesResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	if len(list.LookupTables) == 0 {
-		return nil, nil
 	}
 	return &list.LookupTables[0], nil
 }
@@ -112,69 +94,20 @@ func (c *GraylogClient) GetLookupTableByTitle(ctx context.Context, title string)
 // CreateLookupTable creates a new lookup table.
 // Endpoint: POST /system/lookup/tables
 func (c *GraylogClient) CreateLookupTable(ctx context.Context, table *LookupTable) (*LookupTable, error) {
-	jsonData, err := json.Marshal(table)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/lookup/tables", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created LookupTable
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[LookupTable](ctx, c, http.MethodPost, "/system/lookup/tables", table, accept(http.StatusCreated, http.StatusOK))
 }
 
 // UpdateLookupTable updates an existing lookup table.
 // Endpoint: PUT /system/lookup/tables/{idOrName}
 func (c *GraylogClient) UpdateLookupTable(ctx context.Context, id string, table *LookupTable) (*LookupTable, error) {
-	jsonData, err := json.Marshal(table)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/lookup/tables/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated LookupTable
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[LookupTable](ctx, c, http.MethodPut, "/system/lookup/tables/"+url.PathEscape(id), table)
 }
 
 // DeleteLookupTable deletes a lookup table.
 // Endpoint: DELETE /system/lookup/tables/{idOrName}
 func (c *GraylogClient) DeleteLookupTable(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/lookup/tables/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the table is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/lookup/tables/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

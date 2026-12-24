@@ -2,10 +2,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -39,44 +36,15 @@ type User struct {
 // GetUser retrieves a user by username
 // Endpoint: GET /users/{username}
 func (c *GraylogClient) GetUser(ctx context.Context, username string) (*User, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/users/"+url.PathEscape(username), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var user User
-	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &user, nil
+	return doJSON[User](ctx, c, http.MethodGet, "/users/"+url.PathEscape(username), nil, notFoundIsNil())
 }
 
 // CreateUser creates a new user
 // Endpoint: POST /users
 func (c *GraylogClient) CreateUser(ctx context.Context, user *User) (*User, error) {
-	jsonData, err := json.Marshal(user)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/users", bytes.NewBuffer(jsonData))
-	if err != nil {
+	if err := c.doNoContent(ctx, http.MethodPost, "/users", user, accept(http.StatusCreated, http.StatusOK)); err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
 	// Graylog may not return the full user on creation, so we fetch it
 	return c.GetUser(ctx, user.Username)
 }
@@ -104,21 +72,9 @@ func (c *GraylogClient) UpdateUser(ctx context.Context, id string, user *User) (
 	body := *user
 	body.Password = ""
 
-	jsonData, err := json.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/users/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
+	if err := c.doNoContent(ctx, http.MethodPut, "/users/"+url.PathEscape(id), body, accept(http.StatusOK, http.StatusNoContent)); err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return nil, apiError(resp)
-	}
-
 	// Fetch the updated user to get the full state (by username, which GET
 	// does accept)
 	return c.GetUser(ctx, user.Username)
@@ -142,21 +98,8 @@ type changePasswordRequest struct {
 // endpoint instead.
 // Endpoint: PUT /users/{id}/password
 func (c *GraylogClient) ChangePassword(ctx context.Context, id, password string) error {
-	jsonData, err := json.Marshal(changePasswordRequest{Password: password})
-	if err != nil {
-		return fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/password", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/password",
+		changePasswordRequest{Password: password}, accept(http.StatusOK, http.StatusNoContent))
 }
 
 // DeleteUser deletes a user.
@@ -169,19 +112,8 @@ func (c *GraylogClient) ChangePassword(ctx context.Context, id, password string)
 // each one accepts — not a typo, verified by testing all three directly.
 // Endpoint: DELETE /users/{username}
 func (c *GraylogClient) DeleteUser(ctx context.Context, username string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/users/"+url.PathEscape(username), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the user is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/users/"+url.PathEscape(username), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

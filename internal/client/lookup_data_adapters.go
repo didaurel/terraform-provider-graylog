@@ -36,9 +36,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -60,24 +58,7 @@ type DataAdapter struct {
 // GetDataAdapter retrieves a data adapter by ID.
 // Endpoint: GET /system/lookup/adapters/{idOrName}
 func (c *GraylogClient) GetDataAdapter(ctx context.Context, id string) (*DataAdapter, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/lookup/adapters/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var adapter DataAdapter
-	if err := json.NewDecoder(resp.Body).Decode(&adapter); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &adapter, nil
+	return doJSON[DataAdapter](ctx, c, http.MethodGet, "/system/lookup/adapters/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // ListDataAdapters retrieves every data adapter, walking every page (see
@@ -116,26 +97,7 @@ func (c *GraylogClient) GetDataAdapterByTitle(ctx context.Context, title string)
 // CreateDataAdapter creates a new data adapter.
 // Endpoint: POST /system/lookup/adapters
 func (c *GraylogClient) CreateDataAdapter(ctx context.Context, adapter *DataAdapter) (*DataAdapter, error) {
-	jsonData, err := json.Marshal(adapter)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/lookup/adapters", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created DataAdapter
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[DataAdapter](ctx, c, http.MethodPost, "/system/lookup/adapters", adapter, accept(http.StatusCreated, http.StatusOK))
 }
 
 // UpdateDataAdapter updates an existing data adapter. Full replace (see
@@ -143,44 +105,14 @@ func (c *GraylogClient) CreateDataAdapter(ctx context.Context, adapter *DataAdap
 // adapter's type on every update, not just the ones changing.
 // Endpoint: PUT /system/lookup/adapters/{idOrName}
 func (c *GraylogClient) UpdateDataAdapter(ctx context.Context, id string, adapter *DataAdapter) (*DataAdapter, error) {
-	jsonData, err := json.Marshal(adapter)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/lookup/adapters/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated DataAdapter
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[DataAdapter](ctx, c, http.MethodPut, "/system/lookup/adapters/"+url.PathEscape(id), adapter)
 }
 
 // DeleteDataAdapter deletes a data adapter.
 // Endpoint: DELETE /system/lookup/adapters/{idOrName}
 func (c *GraylogClient) DeleteDataAdapter(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/lookup/adapters/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the adapter is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/lookup/adapters/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

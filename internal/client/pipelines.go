@@ -14,9 +14,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -40,24 +38,7 @@ type Pipeline struct {
 // GetPipeline retrieves a pipeline by ID.
 // Endpoint: GET /system/pipelines/pipeline/{pipelineId}
 func (c *GraylogClient) GetPipeline(ctx context.Context, id string) (*Pipeline, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/pipeline/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var pipeline Pipeline
-	if err := json.NewDecoder(resp.Body).Decode(&pipeline); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &pipeline, nil
+	return doJSON[Pipeline](ctx, c, http.MethodGet, "/system/pipelines/pipeline/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // ListPipelines retrieves every pipeline. Unlike most list endpoints in
@@ -65,21 +46,11 @@ func (c *GraylogClient) GetPipeline(ctx context.Context, id string) (*Pipeline, 
 // envelope — confirmed empirically.
 // Endpoint: GET /system/pipelines/pipeline
 func (c *GraylogClient) ListPipelines(ctx context.Context) ([]Pipeline, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/pipeline", nil)
+	pipelines, err := doJSON[[]Pipeline](ctx, c, http.MethodGet, "/system/pipelines/pipeline", nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var pipelines []Pipeline
-	if err := json.NewDecoder(resp.Body).Decode(&pipelines); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return pipelines, nil
+	return *pipelines, nil
 }
 
 // GetPipelineByTitle finds a pipeline by its title. Pipeline titles are
@@ -114,70 +85,21 @@ func (c *GraylogClient) GetPipelineByTitle(ctx context.Context, title string) (*
 // CreatePipeline creates a new pipeline.
 // Endpoint: POST /system/pipelines/pipeline
 func (c *GraylogClient) CreatePipeline(ctx context.Context, pipeline *Pipeline) (*Pipeline, error) {
-	jsonData, err := json.Marshal(pipeline)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/pipelines/pipeline", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created Pipeline
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[Pipeline](ctx, c, http.MethodPost, "/system/pipelines/pipeline", pipeline, accept(http.StatusCreated, http.StatusOK))
 }
 
 // UpdatePipeline updates an existing pipeline. This is a full replace:
 // omitting Description clears it.
 // Endpoint: PUT /system/pipelines/pipeline/{pipelineId}
 func (c *GraylogClient) UpdatePipeline(ctx context.Context, id string, pipeline *Pipeline) (*Pipeline, error) {
-	jsonData, err := json.Marshal(pipeline)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/pipelines/pipeline/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated Pipeline
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[Pipeline](ctx, c, http.MethodPut, "/system/pipelines/pipeline/"+url.PathEscape(id), pipeline)
 }
 
 // DeletePipeline deletes a pipeline.
 // Endpoint: DELETE /system/pipelines/pipeline/{pipelineId}
 func (c *GraylogClient) DeletePipeline(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/pipelines/pipeline/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the pipeline is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/pipelines/pipeline/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

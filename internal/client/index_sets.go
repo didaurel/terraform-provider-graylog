@@ -10,9 +10,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -112,19 +110,9 @@ type indexSetsResponse struct {
 // since Graylog addresses index sets by their opaque ID, not by title.
 // Endpoint: GET /system/indices/index_sets
 func (c *GraylogClient) ListIndexSets(ctx context.Context) ([]IndexSet, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/indices/index_sets", nil)
+	list, err := doJSON[indexSetsResponse](ctx, c, http.MethodGet, "/system/indices/index_sets", nil)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list indexSetsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.IndexSets, nil
 }
@@ -161,74 +149,19 @@ func (c *GraylogClient) GetIndexSetByTitle(ctx context.Context, title string) (*
 // GetIndexSet retrieves an index set by ID
 // Endpoint: GET /system/indices/index_sets/{id}
 func (c *GraylogClient) GetIndexSet(ctx context.Context, id string) (*IndexSet, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/indices/index_sets/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var indexSet IndexSet
-	if err := json.NewDecoder(resp.Body).Decode(&indexSet); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &indexSet, nil
+	return doJSON[IndexSet](ctx, c, http.MethodGet, "/system/indices/index_sets/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // CreateIndexSet creates a new index set
 // Endpoint: POST /system/indices/index_sets
 func (c *GraylogClient) CreateIndexSet(ctx context.Context, indexSet *IndexSet) (*IndexSet, error) {
-	jsonData, err := json.Marshal(indexSet)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/indices/index_sets", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created IndexSet
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[IndexSet](ctx, c, http.MethodPost, "/system/indices/index_sets", indexSet, accept(http.StatusCreated, http.StatusOK))
 }
 
 // UpdateIndexSet updates an existing index set
 // Endpoint: PUT /system/indices/index_sets/{id}
 func (c *GraylogClient) UpdateIndexSet(ctx context.Context, id string, indexSet *IndexSet) (*IndexSet, error) {
-	jsonData, err := json.Marshal(indexSet)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/indices/index_sets/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated IndexSet
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[IndexSet](ctx, c, http.MethodPut, "/system/indices/index_sets/"+url.PathEscape(id), indexSet)
 }
 
 // DeleteIndexSet deletes an index set.
@@ -242,22 +175,10 @@ func (c *GraylogClient) UpdateIndexSet(ctx context.Context, id string, indexSet 
 // graylog_index_set.
 // Endpoint: DELETE /system/indices/index_sets/{id}?delete_indices={bool}
 func (c *GraylogClient) DeleteIndexSet(ctx context.Context, id string, deleteIndices bool) error {
-	path := fmt.Sprintf("/system/indices/index_sets/%s?delete_indices=%t", url.PathEscape(id), deleteIndices)
-	resp, err := c.do(ctx, http.MethodDelete, path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the index set is already gone — treat as success (see
 	// DeleteInput for why). Holds even with deleteIndices=true: if the
 	// index set itself is already gone, there is nothing left to delete
 	// either way.
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	path := fmt.Sprintf("/system/indices/index_sets/%s?delete_indices=%t", url.PathEscape(id), deleteIndices)
+	return c.doNoContent(ctx, http.MethodDelete, path, nil, accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

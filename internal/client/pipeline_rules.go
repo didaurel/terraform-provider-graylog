@@ -24,9 +24,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -55,24 +53,7 @@ type PipelineRule struct {
 // GetPipelineRule retrieves a pipeline rule by ID.
 // Endpoint: GET /system/pipelines/rule/{ruleId}
 func (c *GraylogClient) GetPipelineRule(ctx context.Context, id string) (*PipelineRule, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/rule/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var rule PipelineRule
-	if err := json.NewDecoder(resp.Body).Decode(&rule); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &rule, nil
+	return doJSON[PipelineRule](ctx, c, http.MethodGet, "/system/pipelines/rule/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // ListPipelineRules retrieves every pipeline rule. Like
@@ -80,21 +61,11 @@ func (c *GraylogClient) GetPipelineRule(ctx context.Context, id string) (*Pipeli
 // envelope — confirmed empirically.
 // Endpoint: GET /system/pipelines/rule
 func (c *GraylogClient) ListPipelineRules(ctx context.Context) ([]PipelineRule, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/rule", nil)
+	rules, err := doJSON[[]PipelineRule](ctx, c, http.MethodGet, "/system/pipelines/rule", nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var rules []PipelineRule
-	if err := json.NewDecoder(resp.Body).Decode(&rules); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return rules, nil
+	return *rules, nil
 }
 
 // GetPipelineRuleByTitle finds a pipeline rule by its title. Pipeline
@@ -127,70 +98,21 @@ func (c *GraylogClient) GetPipelineRuleByTitle(ctx context.Context, title string
 // CreatePipelineRule creates a new pipeline rule.
 // Endpoint: POST /system/pipelines/rule
 func (c *GraylogClient) CreatePipelineRule(ctx context.Context, rule *PipelineRule) (*PipelineRule, error) {
-	jsonData, err := json.Marshal(rule)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/pipelines/rule", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created PipelineRule
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[PipelineRule](ctx, c, http.MethodPost, "/system/pipelines/rule", rule, accept(http.StatusCreated, http.StatusOK))
 }
 
 // UpdatePipelineRule updates an existing pipeline rule. This is a full
 // replace (see package doc comment): omitting Description clears it.
 // Endpoint: PUT /system/pipelines/rule/{ruleId}
 func (c *GraylogClient) UpdatePipelineRule(ctx context.Context, id string, rule *PipelineRule) (*PipelineRule, error) {
-	jsonData, err := json.Marshal(rule)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/pipelines/rule/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated PipelineRule
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[PipelineRule](ctx, c, http.MethodPut, "/system/pipelines/rule/"+url.PathEscape(id), rule)
 }
 
 // DeletePipelineRule deletes a pipeline rule.
 // Endpoint: DELETE /system/pipelines/rule/{ruleId}
 func (c *GraylogClient) DeletePipelineRule(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/pipelines/rule/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the rule is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/pipelines/rule/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

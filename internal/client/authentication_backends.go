@@ -34,9 +34,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -85,22 +83,9 @@ type authBackendEnvelope struct {
 // GetAuthenticationBackend retrieves an authentication backend by ID.
 // Endpoint: GET /system/authentication/services/backends/{id}
 func (c *GraylogClient) GetAuthenticationBackend(ctx context.Context, id string) (*AuthenticationBackend, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/authentication/services/backends/"+url.PathEscape(id), nil)
-	if err != nil {
+	envelope, err := doJSON[authBackendEnvelope](ctx, c, http.MethodGet, "/system/authentication/services/backends/"+url.PathEscape(id), nil, notFoundIsNil())
+	if err != nil || envelope == nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var envelope authBackendEnvelope
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return &envelope.Backend, nil
 }
@@ -146,25 +131,11 @@ func (c *GraylogClient) GetAuthenticationBackendByTitle(ctx context.Context, tit
 // CreateAuthenticationBackend creates a new authentication backend.
 // Endpoint: POST /system/authentication/services/backends
 func (c *GraylogClient) CreateAuthenticationBackend(ctx context.Context, backend *AuthenticationBackend) (*AuthenticationBackend, error) {
-	jsonData, err := json.Marshal(backend)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/authentication/services/backends", bytes.NewBuffer(jsonData))
+	// Confirmed empirically: POST returns 200, not 201.
+	envelope, err := doJSON[authBackendEnvelope](ctx, c, http.MethodPost, "/system/authentication/services/backends", backend,
+		accept(http.StatusOK, http.StatusCreated))
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	// Confirmed empirically: POST returns 200, not 201.
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, apiError(resp)
-	}
-
-	var envelope authBackendEnvelope
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return &envelope.Backend, nil
 }
@@ -177,24 +148,9 @@ func (c *GraylogClient) CreateAuthenticationBackend(ctx context.Context, backend
 // Graylog has nothing else to fall back to).
 // Endpoint: PUT /system/authentication/services/backends/{id}
 func (c *GraylogClient) UpdateAuthenticationBackend(ctx context.Context, id string, backend *AuthenticationBackend) (*AuthenticationBackend, error) {
-	jsonData, err := json.Marshal(backend)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/authentication/services/backends/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
+	envelope, err := doJSON[authBackendEnvelope](ctx, c, http.MethodPut, "/system/authentication/services/backends/"+url.PathEscape(id), backend)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var envelope authBackendEnvelope
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return &envelope.Backend, nil
 }
@@ -202,19 +158,8 @@ func (c *GraylogClient) UpdateAuthenticationBackend(ctx context.Context, id stri
 // DeleteAuthenticationBackend deletes an authentication backend.
 // Endpoint: DELETE /system/authentication/services/backends/{id}
 func (c *GraylogClient) DeleteAuthenticationBackend(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/authentication/services/backends/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the backend is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/authentication/services/backends/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

@@ -16,9 +16,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -106,49 +104,19 @@ func (c *GraylogClient) GetInputType(ctx context.Context, inputType string) (*In
 		return def, nil
 	}
 
-	resp, err := c.do(ctx, http.MethodGet, "/system/inputs/types/"+url.PathEscape(inputType), nil)
+	// nil (404, type not found) is cached too
+	def, err := doJSON[InputTypeDefinition](ctx, c, http.MethodGet, "/system/inputs/types/"+url.PathEscape(inputType), nil, notFoundIsNil())
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		c.inputTypeCache.Store(inputType, (*InputTypeDefinition)(nil))
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var def InputTypeDefinition
-	if err := json.NewDecoder(resp.Body).Decode(&def); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	c.inputTypeCache.Store(inputType, &def)
-	return &def, nil
+	c.inputTypeCache.Store(inputType, def)
+	return def, nil
 }
 
 // GetInput retrieves an input by ID
 // Endpoint: GET /system/inputs/{id}
 func (c *GraylogClient) GetInput(ctx context.Context, id string) (*Input, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/inputs/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var input Input
-	if err := json.NewDecoder(resp.Body).Decode(&input); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &input, nil
+	return doJSON[Input](ctx, c, http.MethodGet, "/system/inputs/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // inputsResponse is the envelope GET /system/inputs returns.
@@ -159,19 +127,9 @@ type inputsResponse struct {
 // ListInputs retrieves every input.
 // Endpoint: GET /system/inputs
 func (c *GraylogClient) ListInputs(ctx context.Context) ([]Input, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/inputs", nil)
+	list, err := doJSON[inputsResponse](ctx, c, http.MethodGet, "/system/inputs", nil)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list inputsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.Inputs, nil
 }
@@ -206,31 +164,16 @@ func (c *GraylogClient) GetInputByTitle(ctx context.Context, title string) (*Inp
 // create response only contains the new ID).
 // Endpoint: POST /system/inputs
 func (c *GraylogClient) CreateInput(ctx context.Context, title, inputType string, configuration map[string]interface{}) (*Input, error) {
-	jsonData, err := json.Marshal(inputWriteRequest{
+	body := inputWriteRequest{
 		Title:         title,
 		Type:          inputType,
 		Global:        true,
 		Configuration: configuration,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
 	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/inputs", bytes.NewBuffer(jsonData))
+	created, err := doJSON[inputWriteResponse](ctx, c, http.MethodPost, "/system/inputs", body, accept(http.StatusCreated, http.StatusOK))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created inputWriteResponse
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-
 	return c.GetInput(ctx, created.ID)
 }
 
@@ -238,50 +181,28 @@ func (c *GraylogClient) CreateInput(ctx context.Context, title, inputType string
 // object (the update response only contains the ID, same as create).
 // Endpoint: PUT /system/inputs/{id}
 func (c *GraylogClient) UpdateInput(ctx context.Context, id, title, inputType string, configuration map[string]interface{}) (*Input, error) {
-	jsonData, err := json.Marshal(inputWriteRequest{
+	body := inputWriteRequest{
 		Title:         title,
 		Type:          inputType,
 		Global:        true,
 		Configuration: configuration,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
 	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/inputs/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
+	if err := c.doNoContent(ctx, http.MethodPut, "/system/inputs/"+url.PathEscape(id), body, accept(http.StatusCreated, http.StatusOK)); err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
 	return c.GetInput(ctx, id)
 }
 
 // DeleteInput deletes an input.
 // Endpoint: DELETE /system/inputs/{id}
 func (c *GraylogClient) DeleteInput(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/inputs/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the desired end state (the input doesn't exist) is
 	// already reached — e.g. it was deleted outside Terraform between
 	// plan and apply. Treating that as an error would leave the resource
 	// stuck in state forever requiring a manual `state rm` (same
 	// convention as e.g. the AWS provider's deletes).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/inputs/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }
 
 // staticFieldRequest is the body shape for POST .../staticfields.
@@ -299,41 +220,17 @@ type staticFieldRequest struct {
 // accordingly.
 // Endpoint: POST /system/inputs/{inputId}/staticfields
 func (c *GraylogClient) AddInputStaticField(ctx context.Context, inputID, key, value string) error {
-	jsonData, err := json.Marshal(staticFieldRequest{Key: key, Value: value})
-	if err != nil {
-		return fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/inputs/"+url.PathEscape(inputID)+"/staticfields", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodPost, "/system/inputs/"+url.PathEscape(inputID)+"/staticfields",
+		staticFieldRequest{Key: key, Value: value}, accept(http.StatusCreated, http.StatusOK))
 }
 
 // DeleteInputStaticField removes a static field from an input.
 // Endpoint: DELETE /system/inputs/{inputId}/staticfields/{key}
 func (c *GraylogClient) DeleteInputStaticField(ctx context.Context, inputID, key string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/inputs/"+url.PathEscape(inputID)+"/staticfields/"+url.PathEscape(key), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the key is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/inputs/"+url.PathEscape(inputID)+"/staticfields/"+url.PathEscape(key), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }
 
 // InputState represents a Graylog input's run state on one cluster node (a
@@ -366,21 +263,11 @@ type InputState struct {
 // results into one value, not just extract a single one.
 // Endpoint: GET /cluster/inputstates
 func (c *GraylogClient) ListClusterInputStates(ctx context.Context) (map[string][]InputState, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/cluster/inputstates", nil)
+	states, err := doJSON[map[string][]InputState](ctx, c, http.MethodGet, "/cluster/inputstates", nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var states map[string][]InputState
-	if err := json.NewDecoder(resp.Body).Decode(&states); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return states, nil
+	return *states, nil
 }
 
 // StartInputCluster starts (or restarts) an input on every cluster node.
@@ -390,35 +277,16 @@ func (c *GraylogClient) ListClusterInputStates(ctx context.Context) (map[string]
 // explicitly stopped.
 // Endpoint: PUT /cluster/inputstates/{inputId}
 func (c *GraylogClient) StartInputCluster(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodPut, "/cluster/inputstates/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodPut, "/cluster/inputstates/"+url.PathEscape(id), nil,
+		accept(http.StatusOK, http.StatusNoContent))
 }
 
 // StopInputCluster stops an input on every cluster node without deleting it.
 // Endpoint: DELETE /cluster/inputstates/{inputId}
 func (c *GraylogClient) StopInputCluster(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/cluster/inputstates/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 here means there's already no running state (already stopped,
 	// or the input itself is gone) — already-reached desired end state,
 	// same "404 = success" convention as DeleteInput.
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/cluster/inputstates/"+url.PathEscape(id), nil,
+		accept(http.StatusOK, http.StatusNoContent), notFoundIsOK())
 }

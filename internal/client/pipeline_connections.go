@@ -18,10 +18,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 )
 
@@ -35,21 +32,11 @@ type PipelineConnection struct {
 // ListPipelineConnections retrieves every stream's pipeline connections.
 // Endpoint: GET /system/pipelines/connections
 func (c *GraylogClient) ListPipelineConnections(ctx context.Context) ([]PipelineConnection, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/pipelines/connections", nil)
+	connections, err := doJSON[[]PipelineConnection](ctx, c, http.MethodGet, "/system/pipelines/connections", nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var connections []PipelineConnection
-	if err := json.NewDecoder(resp.Body).Decode(&connections); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return connections, nil
+	return *connections, nil
 }
 
 // GetPipelineConnection finds a stream's connection document by stream ID.
@@ -80,24 +67,6 @@ func (c *GraylogClient) SetPipelineConnection(ctx context.Context, streamID stri
 	if pipelineIDs == nil {
 		pipelineIDs = []string{}
 	}
-	jsonData, err := json.Marshal(PipelineConnection{StreamID: streamID, PipelineIDs: pipelineIDs})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/pipelines/connections/to_stream", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, apiError(resp)
-	}
-
-	var connection PipelineConnection
-	if err := json.NewDecoder(resp.Body).Decode(&connection); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &connection, nil
+	return doJSON[PipelineConnection](ctx, c, http.MethodPost, "/system/pipelines/connections/to_stream",
+		PipelineConnection{StreamID: streamID, PipelineIDs: pipelineIDs}, accept(http.StatusOK, http.StatusCreated))
 }

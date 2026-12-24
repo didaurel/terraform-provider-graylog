@@ -13,9 +13,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -73,19 +71,9 @@ type extractorsResponse struct {
 // Endpoint: GET /system/inputs/{inputID}/extractors
 func (c *GraylogClient) ListExtractors(ctx context.Context, inputID string) ([]Extractor, error) {
 	path := fmt.Sprintf("/system/inputs/%s/extractors", url.PathEscape(inputID))
-	resp, err := c.do(ctx, http.MethodGet, path, nil)
+	list, err := doJSON[extractorsResponse](ctx, c, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list extractorsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.Extractors, nil
 }
@@ -119,51 +107,18 @@ func (c *GraylogClient) GetExtractorByTitle(ctx context.Context, inputID, title 
 // GetExtractor retrieves a single extractor on an input.
 // Endpoint: GET /system/inputs/{inputID}/extractors/{extractorID}
 func (c *GraylogClient) GetExtractor(ctx context.Context, inputID, extractorID string) (*Extractor, error) {
-	resp, err := c.do(ctx, http.MethodGet, extractorPath(inputID, extractorID), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var extractor Extractor
-	if err := json.NewDecoder(resp.Body).Decode(&extractor); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &extractor, nil
+	return doJSON[Extractor](ctx, c, http.MethodGet, extractorPath(inputID, extractorID), nil, notFoundIsNil())
 }
 
 // CreateExtractor creates a new extractor on an input and returns the
 // full object (the create response only contains the new ID).
 // Endpoint: POST /system/inputs/{inputID}/extractors
 func (c *GraylogClient) CreateExtractor(ctx context.Context, inputID string, req *ExtractorWriteRequest) (*Extractor, error) {
-	jsonData, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
 	path := fmt.Sprintf("/system/inputs/%s/extractors", url.PathEscape(inputID))
-	resp, err := c.do(ctx, http.MethodPost, path, bytes.NewBuffer(jsonData))
+	created, err := doJSON[extractorCreateResponse](ctx, c, http.MethodPost, path, req, accept(http.StatusCreated, http.StatusOK))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created extractorCreateResponse
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-
 	return c.GetExtractor(ctx, inputID, created.ExtractorID)
 }
 
@@ -172,44 +127,14 @@ func (c *GraylogClient) CreateExtractor(ctx context.Context, inputID string, req
 // (unlike CreateExtractor).
 // Endpoint: PUT /system/inputs/{inputID}/extractors/{extractorID}
 func (c *GraylogClient) UpdateExtractor(ctx context.Context, inputID, extractorID string, req *ExtractorWriteRequest) (*Extractor, error) {
-	jsonData, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, extractorPath(inputID, extractorID), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated Extractor
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[Extractor](ctx, c, http.MethodPut, extractorPath(inputID, extractorID), req)
 }
 
 // DeleteExtractor deletes an extractor from an input.
 // Endpoint: DELETE /system/inputs/{inputID}/extractors/{extractorID}
 func (c *GraylogClient) DeleteExtractor(ctx context.Context, inputID, extractorID string) error {
-	resp, err := c.do(ctx, http.MethodDelete, extractorPath(inputID, extractorID), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	// A 404 means the extractor (or its parent input) is already gone —
-	// treat as success (see DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	// A 404 means the extractor (or its parent input) is already gone — treat as success (see
+	// DeleteInput for why).
+	return c.doNoContent(ctx, http.MethodDelete, extractorPath(inputID, extractorID), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }
