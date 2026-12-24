@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -543,33 +544,45 @@ func TestTrailingSlashEndpoint(t *testing.T) {
 // TestCheckEndpoint covers the API root check run by the provider's
 // Configure: only a JSON response carrying a cluster_id is accepted.
 func TestCheckEndpoint(t *testing.T) {
+	const graylogRoot = `{"cluster_id":"abc","version":"7.2.3"}`
 	tests := []struct {
-		name        string
-		status      int
-		contentType string
-		body        string
-		wantErr     string
+		name         string
+		rootStatus   int
+		contentType  string
+		rootBody     string
+		systemStatus int
+		wantErr      string
+		wantSystem   bool
 	}{
-		{"graylog api", http.StatusOK, "application/json", `{"cluster_id":"abc","version":"7.2.3"}`, ""},
-		{"web interface (missing /api)", http.StatusOK, "text/html", `<!DOCTYPE html><html></html>`, "does not look like a Graylog REST API"},
-		{"json without cluster_id", http.StatusOK, "application/json", `{"status":"ok"}`, "does not look like a Graylog REST API"},
-		{"not found", http.StatusNotFound, "text/plain", `404 page not found`, "API error 404"},
-		{"bad credentials", http.StatusUnauthorized, "application/json", ``, "rejected the configured credentials"},
+		{"graylog api", http.StatusOK, "application/json", graylogRoot, http.StatusOK, "", true},
+		{"authenticated but limited (403)", http.StatusOK, "application/json", graylogRoot, http.StatusForbidden, "", true},
+		{"bad credentials", http.StatusOK, "application/json", graylogRoot, http.StatusUnauthorized, "rejected the configured credentials", true},
+		{"web interface (missing /api)", http.StatusOK, "text/html", `<!DOCTYPE html><html></html>`, http.StatusOK, "does not look like a Graylog REST API", false},
+		{"json without cluster_id", http.StatusOK, "application/json", `{"status":"ok"}`, http.StatusOK, "does not look like a Graylog REST API", false},
+		{"not found", http.StatusNotFound, "text/plain", `404 page not found`, http.StatusOK, "API error 404", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var gotPath string
+			var paths []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				gotPath = r.URL.Path
+				paths = append(paths, r.URL.Path)
+				if r.URL.Path == "/api/system" {
+					w.WriteHeader(tt.systemStatus)
+					return
+				}
 				w.Header().Set("Content-Type", tt.contentType)
-				w.WriteHeader(tt.status)
-				_, _ = w.Write([]byte(tt.body))
+				w.WriteHeader(tt.rootStatus)
+				_, _ = w.Write([]byte(tt.rootBody))
 			}))
 			defer server.Close()
 
 			root, err := NewGraylogClient(server.URL+"/api", "admin", "s3cr3t").CheckEndpoint(context.Background())
-			if gotPath != "/api/" {
-				t.Errorf("request path = %q, want %q", gotPath, "/api/")
+			wantPaths := []string{"/api/"}
+			if tt.wantSystem {
+				wantPaths = append(wantPaths, "/api/system")
+			}
+			if strings.Join(paths, ",") != strings.Join(wantPaths, ",") {
+				t.Errorf("request paths = %v, want %v", paths, wantPaths)
 			}
 			if tt.wantErr == "" {
 				if err != nil {
@@ -582,6 +595,9 @@ func TestCheckEndpoint(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if got, want := errors.Is(err, ErrInvalidCredentials), tt.systemStatus == http.StatusUnauthorized; got != want {
+				t.Errorf("errors.Is(err, ErrInvalidCredentials) = %t, want %t", got, want)
 			}
 		})
 	}

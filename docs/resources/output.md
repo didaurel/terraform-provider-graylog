@@ -3,12 +3,12 @@
 page_title: "graylog_output Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output.
+  Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output. Importing an output stores its whole configuration in state, secrets included, until the next apply: declare secret keys in secret_configuration and apply right after the import.
 ---
 
 # graylog_output (Resource)
 
-Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output.
+Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output. Importing an output stores its whole configuration in state, secrets included, until the next apply: declare secret keys in secret_configuration and apply right after the import.
 
 ## Example Usage
 
@@ -78,6 +78,9 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Outputs are imported using their server-assigned ID
+# Outputs are imported using their server-assigned ID.
+# Graylog returns every field in clear, so the imported state holds the
+# whole configuration, secrets included: declare the secret keys in
+# secret_configuration and run apply right after the import.
 terraform import graylog_output.example 6b205632afdc76f8059bf2d9
 ```

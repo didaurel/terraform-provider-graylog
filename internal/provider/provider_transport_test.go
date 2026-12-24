@@ -87,3 +87,17 @@ func TestTransportOptionsInvalidEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestUserAgent(t *testing.T) {
+	cases := []struct{ tf, provider, want string }{
+		{"1.12.5", "0.1.8", "Terraform/1.12.5 terraform-provider-graylog/0.1.8"},
+		{"", "0.1.8", "terraform-provider-graylog/0.1.8"},
+		{"1.12.5", "", "Terraform/1.12.5 terraform-provider-graylog"},
+		{"", "", "terraform-provider-graylog"},
+	}
+	for _, tc := range cases {
+		if got := userAgent(tc.tf, tc.provider); got != tc.want {
+			t.Errorf("userAgent(%q, %q) = %q, want %q", tc.tf, tc.provider, got, tc.want)
+		}
+	}
+}

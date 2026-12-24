@@ -4,6 +4,11 @@
 // One resource per stream/output pair, non-authoritative: outputs attached
 // to the same stream outside this resource are left alone. Both IDs are
 // RequiresReplace; there is nothing to update in place.
+//
+// Create refuses a pair that is already attached instead of adopting it:
+// Graylog's attach is idempotent, so adopting would be silent, and the
+// resource's destroy would then detach something Terraform never created.
+// Use import to take over an existing attachment.
 package provider
 
 import (
@@ -51,7 +56,7 @@ func (r *streamOutputResource) Metadata(ctx context.Context, req resource.Metada
 // Schema defines the resource's schema
 func (r *streamOutputResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Attaches an output to a stream: messages routed into the stream are forwarded to the output. One resource per stream/output pair; outputs attached to the same stream outside this resource are left untouched. Deleting the stream or the output removes the attachment on Graylog's side.",
+		Description: "Attaches an output to a stream: messages routed into the stream are forwarded to the output. One resource per stream/output pair; outputs attached to the same stream outside this resource are left untouched. Creating a pair that is already attached fails: import it instead. Deleting the stream or the output removes the attachment on Graylog's side.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "Composite identifier \"<stream_id>/<output_id>\"",
@@ -96,6 +101,22 @@ func (r *streamOutputResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	streamID, outputID := plan.StreamID.ValueString(), plan.OutputID.ValueString()
+	attached, err := r.client.ListStreamOutputIDs(ctx, streamID)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading stream outputs",
+			fmt.Sprintf("Could not list outputs of stream %s: %s", streamID, err),
+		)
+		return
+	}
+	if slices.Contains(attached, outputID) {
+		resp.Diagnostics.AddError(
+			"Output already attached to stream",
+			fmt.Sprintf("Output %s is already attached to stream %s. To manage this attachment with Terraform, import it: terraform import <address> %s", outputID, streamID, streamOutputID(streamID, outputID)),
+		)
+		return
+	}
+
 	if err := r.client.AttachStreamOutput(ctx, streamID, outputID); err != nil {
 		resp.Diagnostics.AddError(
 			"Error attaching output to stream",

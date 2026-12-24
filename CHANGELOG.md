@@ -15,10 +15,14 @@ ENHANCEMENTS:
 
 NOTES:
 
+* `graylog_output`: importing an output stores its whole configuration in state, secrets included, because Graylog returns every output field in clear and there is no configuration to filter against yet. The import now warns about it; declare the secret keys in `secret_configuration` and run `apply` right after the import to drop them from state.
 * `graylog_output`: if Graylog pads an output's `configuration` with server-side-default keys, your first `apply` after upgrading may show an in-place update to `configuration` (dropping those keys from state). This is expected and settles after that one `apply`.
 
 BUG FIXES:
 
+* `graylog_stream_output`: creating a stream/output pair that is already attached now fails with an "already attached" error suggesting `terraform import`, instead of silently adopting it (a later destroy would have detached an attachment Terraform never created).
+* provider: the configuration-time check now really verifies the credentials (`GET /system`, 401 on bad credentials). Graylog's API root answers 200 without authentication, so wrong credentials used to pass the check and only fail on the first real call. A 403 (authenticated, limited permissions) is not an error.
+* provider: the `User-Agent` no longer contains an empty `Terraform/` when the Terraform version is unknown.
 * provider: a POST answered with 503 is no longer retried (only 429 is). A reverse proxy can return 503 after forwarding the request, so the retry could create the same object twice. PUT/DELETE are still retried on 503, and GET on 500/502/503/504.
 * provider: a trailing slash in `endpoint` (e.g. `https://graylog.example.com/api/`) produced double-slash request paths (`/api//roles/...`), which Graylog answers with 404 — so a refresh could silently drop every resource from state. Trailing slashes are now stripped.
 * provider: the endpoint is now checked once at configuration time (`GET <endpoint>/` must return Graylog's API root JSON). A wrong endpoint (missing `/api`, or a reverse proxy answering 404) now fails with a clear error instead of every resource being read as "deleted outside Terraform" and dropped from state.

@@ -12,9 +12,11 @@ export CGO_ENABLED=0
 
 # Variables
 BINARY_NAME=terraform-provider-graylog
-# Latest git tag without the "v" (e.g. 0.1.7), "dev" outside a tagged
-# checkout. Override with `make build VERSION=x.y.z`.
-VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)
+# git describe without the "v": "0.1.7" on the tag itself,
+# "0.1.7-12-gf1e3c65" (a semver pre-release) on later commits, with
+# "-dirty" for uncommitted changes. "dev" outside a tagged checkout.
+# Override with `make build VERSION=x.y.z`.
+VERSION ?= $(shell git describe --tags --dirty 2>/dev/null | sed 's/^v//' || true)
 ifeq ($(VERSION),)
 VERSION = dev
 endif

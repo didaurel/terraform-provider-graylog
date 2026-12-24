@@ -3,12 +3,12 @@
 page_title: "graylog_stream_output Resource - graylog"
 subcategory: ""
 description: |-
-  Attaches an output to a stream: messages routed into the stream are forwarded to the output. One resource per stream/output pair; outputs attached to the same stream outside this resource are left untouched. Deleting the stream or the output removes the attachment on Graylog's side.
+  Attaches an output to a stream: messages routed into the stream are forwarded to the output. One resource per stream/output pair; outputs attached to the same stream outside this resource are left untouched. Creating a pair that is already attached fails: import it instead. Deleting the stream or the output removes the attachment on Graylog's side.
 ---
 
 # graylog_stream_output (Resource)
 
-Attaches an output to a stream: messages routed into the stream are forwarded to the output. One resource per stream/output pair; outputs attached to the same stream outside this resource are left untouched. Deleting the stream or the output removes the attachment on Graylog's side.
+Attaches an output to a stream: messages routed into the stream are forwarded to the output. One resource per stream/output pair; outputs attached to the same stream outside this resource are left untouched. Creating a pair that is already attached fails: import it instead. Deleting the stream or the output removes the attachment on Graylog's side.
 
 ## Example Usage
 

@@ -265,3 +265,57 @@ resource "graylog_output" "secret_test" {
 }
 `, title, hostname, secret, version)
 }
+
+// TestAccOutputResourceImportSecrets documents the import caveat: the
+// imported state holds every field, secrets included, and the next apply
+// narrows it down to the configuration keys.
+func TestAccOutputResourceImportSecrets(t *testing.T) {
+	resourceName := "graylog_output.secret_test"
+	title := acctest.RandomWithPrefix("tf-acc-output-import")
+	config := testAccProviderConfig() + testAccOutputResourceSecretConfig(title, "relay.example.com", "dummy-key-1", "1")
+	var outputID string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckOutputDestroy,
+		Steps: []resource.TestStep{
+			// Output created outside Terraform, then imported: the secret
+			// lands in state in clear.
+			{
+				PreConfig: func() {
+					out, err := testAccClient().CreateOutput(context.Background(), title, "org.graylog2.outputs.GelfOutput", map[string]interface{}{
+						"hostname":             "relay.example.com",
+						"port":                 12201,
+						"protocol":             "UDP",
+						"tls_trust_cert_chain": "dummy-key-1",
+					})
+					if err != nil {
+						t.Fatalf("creating output: %v", err)
+					}
+					outputID = out.ID
+				},
+				Config:             config,
+				ResourceName:       resourceName,
+				ImportState:        true,
+				ImportStatePersist: true,
+				ImportStateIdFunc:  func(*terraform.State) (string, error) { return outputID, nil },
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 || !strings.Contains(states[0].Attributes["configuration"], "dummy-key-1") {
+						return fmt.Errorf("expected the imported configuration to contain the secret, got %v", states)
+					}
+					return nil
+				},
+			},
+			// The next apply drops it from state; Graylog keeps it.
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "configuration", `{"hostname":"relay.example.com","port":12201,"protocol":"UDP"}`),
+					testAccCheckStateHasNoValue(resourceName, "dummy-key"),
+					testAccCheckOutputSecretValue(resourceName, "dummy-key-1"),
+				),
+			},
+		},
+	})
+}
