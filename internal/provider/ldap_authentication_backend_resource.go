@@ -121,7 +121,7 @@ func (r *ldapAuthenticationBackendResource) Schema(ctx context.Context, req reso
 				Default:     stringdefault.StaticString(""),
 			},
 			"default_roles": schema.SetAttribute{
-				Description: "Roles automatically granted to a user authenticating through this backend. Defaults to an empty set.",
+				Description: "IDs (not names) of the roles automatically granted to a user authenticating through this backend. Graylog does not validate them: a role name is accepted but grants nothing. List role IDs with GET /api/authz/roles. Defaults to an empty set.",
 				Optional:    true,
 				Computed:    true,
 				ElementType: types.StringType,
