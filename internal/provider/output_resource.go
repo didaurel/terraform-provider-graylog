@@ -298,29 +298,21 @@ func (r *outputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !isKnownJSON(config.Configuration) || !isKnownJSON(config.SecretConfiguration) {
+	if !isKnownJSON(config.Configuration) {
 		return
 	}
 
-	var public, secret map[string]interface{}
-	if json.Unmarshal([]byte(config.Configuration.ValueString()), &public) != nil ||
-		json.Unmarshal([]byte(config.SecretConfiguration.ValueString()), &secret) != nil {
+	var public map[string]interface{}
+	if json.Unmarshal([]byte(config.Configuration.ValueString()), &public) != nil {
 		return // Create/Update surface decode errors themselves
 	}
-	for k := range secret {
-		if _, ok := public[k]; ok {
-			resp.Diagnostics.AddAttributeWarning(
-				path.Root("secret_configuration"),
-				"Key set in both configuration and secret_configuration",
-				fmt.Sprintf("%q is set in both configuration and secret_configuration; the secret_configuration value is sent to Graylog, and the configuration copy is still stored in state — remove it from configuration.", k),
-			)
-		}
+	for _, k := range duplicateSecretKeys(public, providedSecretKeys(config.SecretConfiguration)) {
+		resp.Diagnostics.AddAttributeWarning(
+			path.Root("secret_configuration"),
+			"Key set in both configuration and secret_configuration",
+			fmt.Sprintf("%q is set in both configuration and secret_configuration; the secret_configuration value is sent to Graylog, and the configuration copy is still stored in state — remove it from configuration.", k),
+		)
 	}
-}
-
-// isKnownJSON reports whether v holds an actual JSON value to decode.
-func isKnownJSON(v jsontypes.Normalized) bool {
-	return !v.IsNull() && !v.IsUnknown() && v.ValueString() != ""
 }
 
 // outputRequestConfiguration builds the configuration sent to Graylog:
@@ -343,7 +335,7 @@ func outputRequestConfiguration(ctx context.Context, plan outputResourceModel, c
 	if diags.HasError() {
 		return nil, diags
 	}
-	if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+	if err := mergeSecret(configuration, config.SecretConfiguration, "secret_configuration"); err != nil {
 		diags.AddError("Invalid secret_configuration", err.Error())
 		return nil, diags
 	}

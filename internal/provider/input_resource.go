@@ -242,7 +242,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
 	}
-	if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+	if err := mergeSecret(configuration, config.SecretConfiguration, "secret_configuration"); err != nil {
 		resp.Diagnostics.AddError("Invalid secret_configuration", err.Error())
 		return
 	}
@@ -416,11 +416,13 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// actually changed — same gating as graylog_user's password_wo/
 	// ChangePassword. Confirmed empirically that omitting an unchanged
 	// encrypted field from the PUT body leaves Graylog's existing value
-	// in place (see mergeSecretConfiguration's doc comment), so there's
-	// no need to resend and have Graylog re-encrypt the secret on every
-	// update that only touches an unrelated public field.
+	// in place (2026-12-11: Graylog preserves an existing encrypted value
+	// when a PUT's "configuration" doesn't include that key, even though
+	// the rest of the object is fully replaced), so there's no need to
+	// resend and have Graylog re-encrypt the secret on every update that
+	// only touches an unrelated public field.
 	if plan.SecretConfigurationVersion.ValueString() != state.SecretConfigurationVersion.ValueString() {
-		if err := mergeSecretConfiguration(configuration, config.SecretConfiguration); err != nil {
+		if err := mergeSecret(configuration, config.SecretConfiguration, "secret_configuration"); err != nil {
 			resp.Diagnostics.AddError("Invalid secret_configuration", err.Error())
 			return
 		}
@@ -598,25 +600,15 @@ func (r *inputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 		}
 	}
 
-	if config.SecretConfiguration.IsNull() || config.SecretConfiguration.IsUnknown() || config.SecretConfiguration.ValueString() == "" {
-		return
-	}
-	secretValues, err := decodeInputConfiguration(config.SecretConfiguration.ValueString())
-	if err != nil {
-		// Create/Update will already surface this error themselves.
-		return
-	}
-	for k := range secretValues {
-		if _, ok := public[k]; ok {
-			resp.Diagnostics.AddAttributeWarning(
-				path.Root("secret_configuration"),
-				"Key set in both configuration and secret_configuration",
-				fmt.Sprintf(
-					"%q is set in both configuration and secret_configuration; the secret_configuration value is sent to Graylog and the configuration value is ignored.",
-					k,
-				),
-			)
-		}
+	for _, k := range duplicateSecretKeys(public, providedSecretKeys(config.SecretConfiguration)) {
+		resp.Diagnostics.AddAttributeWarning(
+			path.Root("secret_configuration"),
+			"Key set in both configuration and secret_configuration",
+			fmt.Sprintf(
+				"%q is set in both configuration and secret_configuration; the secret_configuration value is sent to Graylog and the configuration value is ignored.",
+				k,
+			),
+		)
 	}
 }
 
@@ -821,31 +813,6 @@ func (r *inputResource) encryptedFieldNames(ctx context.Context, inputType strin
 		return map[string]bool{}, diags
 	}
 	return def.EncryptedFieldNames(), diags
-}
-
-// mergeSecretConfiguration decodes secret (if set) and merges its keys
-// into configuration, so its values are actually sent to Graylog instead
-// of being silently dropped. Create always calls this when
-// secret_configuration is set (there's no prior state to compare
-// against); Update calls it only when secret_configuration_version
-// changed (see Update) — both are safe, since omitting an encrypted key
-// from the request does not clear it: confirmed empirically (2026-12-11)
-// that Graylog preserves an existing encrypted value server-side when a
-// PUT's "configuration" doesn't include that key, even though the rest of
-// the object is otherwise fully replaced.
-func mergeSecretConfiguration(configuration map[string]interface{}, secret jsontypes.Normalized) error {
-	if secret.IsNull() || secret.ValueString() == "" {
-		return nil
-	}
-
-	var secretValues map[string]interface{}
-	if err := json.Unmarshal([]byte(secret.ValueString()), &secretValues); err != nil {
-		return fmt.Errorf("secret_configuration must be a valid JSON object: %w", err)
-	}
-	for k, v := range secretValues {
-		configuration[k] = v
-	}
-	return nil
 }
 
 // decodeInputConfiguration parses the "configuration" attribute's JSON

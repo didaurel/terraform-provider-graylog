@@ -223,7 +223,7 @@ func (r *lookupDataAdapterResource) Create(ctx context.Context, req resource.Cre
 		resp.Diagnostics.AddError("Invalid config", err.Error())
 		return
 	}
-	if err := mergeSecretConfig(adapter.Config, config.SecretConfig); err != nil {
+	if err := mergeSecret(adapter.Config, config.SecretConfig, "secret_config"); err != nil {
 		resp.Diagnostics.AddError("Invalid secret_config", err.Error())
 		return
 	}
@@ -304,7 +304,7 @@ func (r *lookupDataAdapterResource) Update(ctx context.Context, req resource.Upd
 		resp.Diagnostics.AddError("Invalid config", err.Error())
 		return
 	}
-	if err := mergeSecretConfig(adapter.Config, config.SecretConfig); err != nil {
+	if err := mergeSecret(adapter.Config, config.SecretConfig, "secret_config"); err != nil {
 		resp.Diagnostics.AddError("Invalid secret_config", err.Error())
 		return
 	}
@@ -358,7 +358,7 @@ func (r *lookupDataAdapterResource) ImportState(ctx context.Context, req resourc
 //  1. A key set in both config and secret_config, checked on every plan
 //     including Create — NOT just a cosmetic "which value wins" question
 //     like graylog_event_notification's identical-looking check (a
-//     warning there): here, mergeSecretConfig sends secret_config's value
+//     warning there): here, mergeSecret sends secret_config's value
 //     to Graylog, but since the key is ALSO present in config (and
 //     therefore in the reference filterToReference filters against — see
 //     this file's top comment), the live value Graylog echoes back for
@@ -383,7 +383,7 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 
 	// secret_config being Unknown (e.g. derived from a resource not yet
 	// applied) is treated the same as "nothing provided" by
-	// secretConfigProvidedKeys, which would make the clearing warning
+	// providedSecretKeys, which would make the clearing warning
 	// below fire for a secret that's about to be resent once the value
 	// resolves — audit n°29's finding. Skip both checks; ModifyPlan runs
 	// again with the real value at apply time (Terraform re-plans once
@@ -392,21 +392,19 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 		return
 	}
 
-	provided := secretConfigProvidedKeys(config.SecretConfig)
+	provided := providedSecretKeys(config.SecretConfig)
 
 	if !config.Config.IsUnknown() && !config.Config.IsNull() {
 		if public, err := decodeDataAdapterConfig(config.Config.ValueString()); err == nil {
-			for k := range provided {
-				if _, ok := public[k]; ok {
-					resp.Diagnostics.AddAttributeError(
-						path.Root("secret_config"),
-						"Key set in both config and secret_config",
-						fmt.Sprintf(
-							"%q is set in both config and secret_config; the secret_config value is sent to Graylog, but since %q is also in config, it stays in state too once Graylog echoes it back (there's no per-type secret-key metadata to exclude it, unlike graylog_event_notification) — defeating the point of secret_config. Remove it from config.",
-							k, k,
-						),
-					)
-				}
+			for _, k := range duplicateSecretKeys(public, provided) {
+				resp.Diagnostics.AddAttributeError(
+					path.Root("secret_config"),
+					"Key set in both config and secret_config",
+					fmt.Sprintf(
+						"%q is set in both config and secret_config; the secret_config value is sent to Graylog, but since %q is also in config, it stays in state too once Graylog echoes it back (there's no per-type secret-key metadata to exclude it, unlike graylog_event_notification) — defeating the point of secret_config. Remove it from config.",
+						k, k,
+					),
+				)
 			}
 		}
 		// A decode error here is surfaced by Create/Update themselves.
@@ -445,8 +443,7 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 
 // buildDataAdapter converts the plan into the API struct. The returned
 // Config holds only the public "config" attribute's keys — callers merge
-// secret_config into it separately (mergeSecretConfig, reused from
-// event_notification_resource.go) before sending it to the API.
+// secret_config into it separately (mergeSecret, secret_config.go) before sending it to the API.
 func (r *lookupDataAdapterResource) buildDataAdapter(plan *lookupDataAdapterResourceModel) (*client.DataAdapter, error) {
 	config, err := decodeDataAdapterConfig(plan.Config.ValueString())
 	if err != nil {
@@ -527,38 +524,4 @@ func decodeDataAdapterConfig(raw string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("config must be a valid JSON object: %w", err)
 	}
 	return decoded, nil
-}
-
-// secretConfigProvidedKeys decodes secret's keys into a set — nil (not an
-// error) when secret isn't meaningfully set or fails to decode, since
-// every caller here treats "nothing provided" and "couldn't be decoded"
-// the same way (Create/Update themselves already surface a decode error).
-// Shared by ModifyPlan's two checks and secretConfigKeysSet.
-func secretConfigProvidedKeys(secret jsontypes.Normalized) map[string]bool {
-	if secret.IsNull() || secret.IsUnknown() || secret.ValueString() == "" {
-		return nil
-	}
-	values, err := decodeDataAdapterConfig(secret.ValueString())
-	if err != nil {
-		return nil
-	}
-	keys := make(map[string]bool, len(values))
-	for k := range values {
-		keys[k] = true
-	}
-	return keys
-}
-
-// secretConfigKeysSet converts secretConfigProvidedKeys into the
-// types.Set secret_keys_set stores — an empty set (not null) when
-// secret_config isn't set, so this resource's own schema contract
-// ("Computed", never null) holds regardless.
-func secretConfigKeysSet(ctx context.Context, secret jsontypes.Normalized) (types.Set, diag.Diagnostics) {
-	provided := secretConfigProvidedKeys(secret)
-	keys := make([]string, 0, len(provided))
-	for k := range provided {
-		keys = append(keys, k)
-	}
-	set, diags := types.SetValueFrom(ctx, types.StringType, keys)
-	return set, diags
 }
