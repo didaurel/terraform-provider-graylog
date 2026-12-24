@@ -30,9 +30,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -178,25 +176,11 @@ func EventDefinitionConfigKeys(processorType string) (map[string]bool, bool) {
 // confirmed empirically, 2026-12-11).
 // Endpoint: POST /events/definitions
 func (c *GraylogClient) CreateEventDefinition(ctx context.Context, def EventDefinition, schedule bool) (*EventDefinition, error) {
-	jsonData, err := json.Marshal(createEventDefinitionRequest{Entity: def})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
 	query := url.Values{"schedule": {fmt.Sprintf("%t", schedule)}}
-	resp, err := c.do(ctx, http.MethodPost, "/events/definitions?"+query.Encode(), bytes.NewBuffer(jsonData))
+	created, err := doJSON[EventDefinition](ctx, c, http.MethodPost, "/events/definitions?"+query.Encode(),
+		createEventDefinitionRequest{Entity: def}, accept(http.StatusCreated, http.StatusOK))
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created EventDefinition
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 
 	// The POST response's own "state" field is unreliable: confirmed
@@ -214,7 +198,7 @@ func (c *GraylogClient) CreateEventDefinition(ctx context.Context, def EventDefi
 	if full == nil {
 		// Shouldn't happen — it was just created — but fall back to the
 		// create response rather than silently dropping its data.
-		return &created, nil
+		return created, nil
 	}
 	return full, nil
 }
@@ -222,24 +206,7 @@ func (c *GraylogClient) CreateEventDefinition(ctx context.Context, def EventDefi
 // GetEventDefinition retrieves an event definition by ID.
 // Endpoint: GET /events/definitions/{id}
 func (c *GraylogClient) GetEventDefinition(ctx context.Context, id string) (*EventDefinition, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/events/definitions/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var definition EventDefinition
-	if err := json.NewDecoder(resp.Body).Decode(&definition); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &definition, nil
+	return doJSON[EventDefinition](ctx, c, http.MethodGet, "/events/definitions/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // ListEventDefinitions retrieves every event definition, walking every
@@ -286,25 +253,11 @@ func (c *GraylogClient) GetEventDefinitionByTitle(ctx context.Context, title str
 // Endpoint: PUT /events/definitions/{id}
 func (c *GraylogClient) UpdateEventDefinition(ctx context.Context, id string, def EventDefinition, schedule bool) (*EventDefinition, error) {
 	def.ID = id
-	jsonData, err := json.Marshal(def)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
 	query := url.Values{"schedule": {fmt.Sprintf("%t", schedule)}}
-	resp, err := c.do(ctx, http.MethodPut, "/events/definitions/"+url.PathEscape(id)+"?"+query.Encode(), bytes.NewBuffer(jsonData))
+	updated, err := doJSON[EventDefinition](ctx, c, http.MethodPut, "/events/definitions/"+url.PathEscape(id)+"?"+query.Encode(),
+		def, accept(http.StatusCreated, http.StatusOK))
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated EventDefinition
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 
 	// Defensive follow-up GET, same reasoning as
@@ -317,7 +270,7 @@ func (c *GraylogClient) UpdateEventDefinition(ctx context.Context, id string, de
 		return nil, err
 	}
 	if full == nil {
-		return &updated, nil
+		return updated, nil
 	}
 	return full, nil
 }
@@ -329,17 +282,6 @@ func (c *GraylogClient) UpdateEventDefinition(ctx context.Context, id string, de
 // this package.
 // Endpoint: DELETE /events/definitions/{id}
 func (c *GraylogClient) DeleteEventDefinition(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/events/definitions/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/events/definitions/"+url.PathEscape(id), nil,
+		accept(http.StatusOK, http.StatusNoContent), notFoundIsOK())
 }

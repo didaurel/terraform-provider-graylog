@@ -16,9 +16,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -57,45 +55,18 @@ type streamsResponse struct {
 	Total   int      `json:"total"`
 }
 
-// GetStream retrieves a stream by ID
+// GetStream retrieves a stream by ID (nil if it doesn't exist)
 // Endpoint: GET /streams/{id}
 func (c *GraylogClient) GetStream(ctx context.Context, id string) (*Stream, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/streams/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var stream Stream
-	if err := json.NewDecoder(resp.Body).Decode(&stream); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &stream, nil
+	return doJSON[Stream](ctx, c, http.MethodGet, "/streams/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // ListStreams retrieves every stream — used to look one up by title.
 // Endpoint: GET /streams
 func (c *GraylogClient) ListStreams(ctx context.Context) ([]Stream, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/streams", nil)
+	list, err := doJSON[streamsResponse](ctx, c, http.MethodGet, "/streams", nil)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list streamsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.Streams, nil
 }
@@ -133,58 +104,27 @@ func (c *GraylogClient) GetStreamByTitle(ctx context.Context, title string) (*St
 // call ResumeStream afterward).
 // Endpoint: POST /streams
 func (c *GraylogClient) CreateStream(ctx context.Context, stream *Stream) (*Stream, error) {
-	jsonData, err := json.Marshal(createStreamRequest{Entity: stream})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/streams", bytes.NewBuffer(jsonData))
+	created, err := doJSON[createStreamResponse](ctx, c, http.MethodPost, "/streams",
+		createStreamRequest{Entity: stream}, accept(http.StatusCreated, http.StatusOK))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created createStreamResponse
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-
 	return c.GetStream(ctx, created.StreamID)
 }
 
 // ResumeStream activates (unpauses) a stream.
 // Endpoint: POST /streams/{id}/resume
 func (c *GraylogClient) ResumeStream(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodPost, "/streams/"+url.PathEscape(id)+"/resume", nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodPost, "/streams/"+url.PathEscape(id)+"/resume", nil,
+		accept(http.StatusNoContent, http.StatusOK))
 }
 
 // PauseStream pauses a stream (symmetric counterpart to ResumeStream,
 // confirmed empirically).
 // Endpoint: POST /streams/{id}/pause
 func (c *GraylogClient) PauseStream(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodPost, "/streams/"+url.PathEscape(id)+"/pause", nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodPost, "/streams/"+url.PathEscape(id)+"/pause", nil,
+		accept(http.StatusNoContent, http.StatusOK))
 }
 
 // UpdateStream updates an existing stream. Unlike Create, PUT takes the
@@ -192,44 +132,13 @@ func (c *GraylogClient) PauseStream(ctx context.Context, id string) error {
 // updated object — confirmed empirically, no extra GET needed.
 // Endpoint: PUT /streams/{id}
 func (c *GraylogClient) UpdateStream(ctx context.Context, id string, stream *Stream) (*Stream, error) {
-	jsonData, err := json.Marshal(stream)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/streams/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated Stream
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[Stream](ctx, c, http.MethodPut, "/streams/"+url.PathEscape(id), stream)
 }
 
-// DeleteStream deletes a stream.
+// DeleteStream deletes a stream. A 404 means the stream is already gone —
+// treated as success (see DeleteInput for why).
 // Endpoint: DELETE /streams/{id}
 func (c *GraylogClient) DeleteStream(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/streams/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	// A 404 means the stream is already gone — treat as success (see
-	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/streams/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

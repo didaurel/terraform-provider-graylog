@@ -7,9 +7,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -40,51 +38,18 @@ type streamRuleWriteResponse struct {
 // Endpoint: GET /streams/{streamID}/rules/{ruleID}
 func (c *GraylogClient) GetStreamRule(ctx context.Context, streamID, ruleID string) (*StreamRule, error) {
 	path := fmt.Sprintf("/streams/%s/rules/%s", url.PathEscape(streamID), url.PathEscape(ruleID))
-	resp, err := c.do(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var rule StreamRule
-	if err := json.NewDecoder(resp.Body).Decode(&rule); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &rule, nil
+	return doJSON[StreamRule](ctx, c, http.MethodGet, path, nil, notFoundIsNil())
 }
 
 // CreateStreamRule creates a new rule on a stream and returns the full
 // object (the create response only contains the new ID).
 // Endpoint: POST /streams/{streamID}/rules
 func (c *GraylogClient) CreateStreamRule(ctx context.Context, streamID string, rule *StreamRule) (*StreamRule, error) {
-	jsonData, err := json.Marshal(rule)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
 	path := fmt.Sprintf("/streams/%s/rules", url.PathEscape(streamID))
-	resp, err := c.do(ctx, http.MethodPost, path, bytes.NewBuffer(jsonData))
+	created, err := doJSON[streamRuleWriteResponse](ctx, c, http.MethodPost, path, rule, accept(http.StatusCreated, http.StatusOK))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created streamRuleWriteResponse
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-
 	return c.GetStreamRule(ctx, streamID, created.StreamRuleID)
 }
 
@@ -92,47 +57,19 @@ func (c *GraylogClient) CreateStreamRule(ctx context.Context, streamID string, r
 // object (the update response only contains the ID, same as create).
 // Endpoint: PUT /streams/{streamID}/rules/{ruleID}
 func (c *GraylogClient) UpdateStreamRule(ctx context.Context, streamID, ruleID string, rule *StreamRule) (*StreamRule, error) {
-	jsonData, err := json.Marshal(rule)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
 	path := fmt.Sprintf("/streams/%s/rules/%s", url.PathEscape(streamID), url.PathEscape(ruleID))
-	resp, err := c.do(ctx, http.MethodPut, path, bytes.NewBuffer(jsonData))
+	updated, err := doJSON[streamRuleWriteResponse](ctx, c, http.MethodPut, path, rule)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated streamRuleWriteResponse
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-
 	return c.GetStreamRule(ctx, streamID, updated.StreamRuleID)
 }
 
 // DeleteStreamRule deletes a rule from a stream.
 // Endpoint: DELETE /streams/{streamID}/rules/{ruleID}
 func (c *GraylogClient) DeleteStreamRule(ctx context.Context, streamID, ruleID string) error {
-	path := fmt.Sprintf("/streams/%s/rules/%s", url.PathEscape(streamID), url.PathEscape(ruleID))
-	resp, err := c.do(ctx, http.MethodDelete, path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the rule (or its parent stream) is already gone — treat
 	// as success (see DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	path := fmt.Sprintf("/streams/%s/rules/%s", url.PathEscape(streamID), url.PathEscape(ruleID))
+	return c.doNoContent(ctx, http.MethodDelete, path, nil, accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

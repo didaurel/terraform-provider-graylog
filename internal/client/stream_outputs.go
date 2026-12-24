@@ -10,10 +10,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -31,22 +28,9 @@ type addStreamOutputsRequest struct {
 // or nil (and no error) if the stream doesn't exist.
 // Endpoint: GET /streams/{streamId}/outputs
 func (c *GraylogClient) ListStreamOutputIDs(ctx context.Context, streamID string) ([]string, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/streams/"+url.PathEscape(streamID)+"/outputs", nil)
-	if err != nil {
+	body, err := doJSON[streamOutputsResponse](ctx, c, http.MethodGet, "/streams/"+url.PathEscape(streamID)+"/outputs", nil, notFoundIsNil())
+	if err != nil || body == nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var body streamOutputsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	ids := make([]string, 0, len(body.Outputs))
 	for _, o := range body.Outputs {
@@ -58,39 +42,15 @@ func (c *GraylogClient) ListStreamOutputIDs(ctx context.Context, streamID string
 // AttachStreamOutput attaches an output to a stream. Idempotent.
 // Endpoint: POST /streams/{streamId}/outputs
 func (c *GraylogClient) AttachStreamOutput(ctx context.Context, streamID, outputID string) error {
-	jsonData, err := json.Marshal(addStreamOutputsRequest{Outputs: []string{outputID}})
-	if err != nil {
-		return fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/streams/"+url.PathEscape(streamID)+"/outputs", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	switch resp.StatusCode {
-	case http.StatusAccepted, http.StatusOK, http.StatusNoContent:
-		return nil
-	default:
-		return apiError(resp)
-	}
+	return c.doNoContent(ctx, http.MethodPost, "/streams/"+url.PathEscape(streamID)+"/outputs",
+		addStreamOutputsRequest{Outputs: []string{outputID}},
+		accept(http.StatusAccepted, http.StatusOK, http.StatusNoContent))
 }
 
 // DetachStreamOutput detaches an output from a stream. A 404 (stream gone)
 // is treated as success: the attachment no longer exists either way.
 // Endpoint: DELETE /streams/{streamId}/outputs/{outputId}
 func (c *GraylogClient) DetachStreamOutput(ctx context.Context, streamID, outputID string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/streams/"+url.PathEscape(streamID)+"/outputs/"+url.PathEscape(outputID), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	switch resp.StatusCode {
-	case http.StatusNoContent, http.StatusOK, http.StatusNotFound:
-		return nil
-	default:
-		return apiError(resp)
-	}
+	return c.doNoContent(ctx, http.MethodDelete, "/streams/"+url.PathEscape(streamID)+"/outputs/"+url.PathEscape(outputID), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

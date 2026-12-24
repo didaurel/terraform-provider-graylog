@@ -8,9 +8,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -27,24 +25,7 @@ type GrokPattern struct {
 // GetGrokPattern retrieves a grok pattern by ID.
 // Endpoint: GET /system/grok/{patternId}
 func (c *GraylogClient) GetGrokPattern(ctx context.Context, id string) (*GrokPattern, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/grok/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var pattern GrokPattern
-	if err := json.NewDecoder(resp.Body).Decode(&pattern); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &pattern, nil
+	return doJSON[GrokPattern](ctx, c, http.MethodGet, "/system/grok/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // grokPatternsResponse is the envelope GET /system/grok returns.
@@ -56,19 +37,9 @@ type grokPatternsResponse struct {
 // built-in ones, e.g. MINUTE/BASE10NUM — confirmed empirically).
 // Endpoint: GET /system/grok
 func (c *GraylogClient) ListGrokPatterns(ctx context.Context) ([]GrokPattern, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/grok", nil)
+	list, err := doJSON[grokPatternsResponse](ctx, c, http.MethodGet, "/system/grok", nil)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list grokPatternsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.Patterns, nil
 }
@@ -108,69 +79,20 @@ func (c *GraylogClient) GetGrokPatternByName(ctx context.Context, name string) (
 // CreateGrokPattern creates a new grok pattern.
 // Endpoint: POST /system/grok
 func (c *GraylogClient) CreateGrokPattern(ctx context.Context, pattern *GrokPattern) (*GrokPattern, error) {
-	jsonData, err := json.Marshal(pattern)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/grok", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created GrokPattern
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[GrokPattern](ctx, c, http.MethodPost, "/system/grok", pattern, accept(http.StatusCreated, http.StatusOK))
 }
 
 // UpdateGrokPattern updates an existing grok pattern.
 // Endpoint: PUT /system/grok/{patternId}
 func (c *GraylogClient) UpdateGrokPattern(ctx context.Context, id string, pattern *GrokPattern) (*GrokPattern, error) {
-	jsonData, err := json.Marshal(pattern)
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/grok/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var updated GrokPattern
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &updated, nil
+	return doJSON[GrokPattern](ctx, c, http.MethodPut, "/system/grok/"+url.PathEscape(id), pattern)
 }
 
 // DeleteGrokPattern deletes a grok pattern.
 // Endpoint: DELETE /system/grok/{patternId}
 func (c *GraylogClient) DeleteGrokPattern(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/grok/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the pattern is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/grok/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }

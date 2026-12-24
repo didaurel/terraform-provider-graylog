@@ -14,11 +14,8 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 )
@@ -37,24 +34,7 @@ type Output struct {
 // GetOutput retrieves an output by ID.
 // Endpoint: GET /system/outputs/{outputId}
 func (c *GraylogClient) GetOutput(ctx context.Context, id string) (*Output, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/outputs/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var output Output
-	if err := json.NewDecoder(resp.Body).Decode(&output); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &output, nil
+	return doJSON[Output](ctx, c, http.MethodGet, "/system/outputs/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
 // outputsResponse is the envelope GET /system/outputs returns.
@@ -65,19 +45,9 @@ type outputsResponse struct {
 // ListOutputs retrieves every output.
 // Endpoint: GET /system/outputs
 func (c *GraylogClient) ListOutputs(ctx context.Context) ([]Output, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/system/outputs", nil)
+	list, err := doJSON[outputsResponse](ctx, c, http.MethodGet, "/system/outputs", nil)
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var list outputsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
 	}
 	return list.Outputs, nil
 }
@@ -111,26 +81,8 @@ func (c *GraylogClient) GetOutputByTitle(ctx context.Context, title string) (*Ou
 // CreateOutput creates a new output.
 // Endpoint: POST /system/outputs
 func (c *GraylogClient) CreateOutput(ctx context.Context, title, outputType string, configuration map[string]interface{}) (*Output, error) {
-	jsonData, err := json.Marshal(Output{Title: title, Type: outputType, Configuration: configuration})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPost, "/system/outputs", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-
-	var created Output
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		return nil, fmt.Errorf("error decoding JSON: %w", err)
-	}
-	return &created, nil
+	return doJSON[Output](ctx, c, http.MethodPost, "/system/outputs",
+		Output{Title: title, Type: outputType, Configuration: configuration}, accept(http.StatusCreated, http.StatusOK))
 }
 
 // outputUpdateRequest is PUT's body shape — title/configuration only (no
@@ -152,44 +104,19 @@ type outputUpdateRequest struct {
 // as CreateStream.
 // Endpoint: PUT /system/outputs/{outputId}
 func (c *GraylogClient) UpdateOutput(ctx context.Context, id, title string, configuration map[string]interface{}) (*Output, error) {
-	jsonData, err := json.Marshal(outputUpdateRequest{Title: title, Configuration: configuration})
-	if err != nil {
-		return nil, fmt.Errorf("error marshaling JSON: %w", err)
-	}
-
-	resp, err := c.do(ctx, http.MethodPut, "/system/outputs/"+url.PathEscape(id), bytes.NewBuffer(jsonData))
-	if err != nil {
+	// PUT's own body is ignored — see doc comment above.
+	if err := c.doNoContent(ctx, http.MethodPut, "/system/outputs/"+url.PathEscape(id),
+		outputUpdateRequest{Title: title, Configuration: configuration}); err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, apiError(resp)
-	}
-	// Discard PUT's own body — see doc comment above.
-	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-		return nil, fmt.Errorf("error draining response body: %w", err)
-	}
-
 	return c.GetOutput(ctx, id)
 }
 
 // DeleteOutput deletes an output.
 // Endpoint: DELETE /system/outputs/{outputId}
 func (c *GraylogClient) DeleteOutput(ctx context.Context, id string) error {
-	resp, err := c.do(ctx, http.MethodDelete, "/system/outputs/"+url.PathEscape(id), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
 	// A 404 means the output is already gone — treat as success (see
 	// DeleteInput for why).
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-		return apiError(resp)
-	}
-	return nil
+	return c.doNoContent(ctx, http.MethodDelete, "/system/outputs/"+url.PathEscape(id), nil,
+		accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }
