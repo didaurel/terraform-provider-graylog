@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.9 (Unreleased)
+## 0.1.9 (December 24, 2026)
 
 BUG FIXES:
 
