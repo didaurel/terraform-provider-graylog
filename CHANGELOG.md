@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.8 (Unreleased)
+## 0.1.8 (December 24, 2026)
 
 FEATURES:
 
