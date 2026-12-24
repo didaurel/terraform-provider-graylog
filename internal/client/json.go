@@ -13,8 +13,8 @@ import (
 )
 
 type requestOptions struct {
-	accepted     []int
-	notFoundNone bool
+	accepted    []int
+	tolerate404 bool
 }
 
 // requestOption tunes doJSON/doNoContent.
@@ -27,17 +27,18 @@ func accept(codes ...int) requestOption {
 
 // notFoundIsNil makes a 404 return (nil, nil): "doesn't exist", for GETs.
 func notFoundIsNil() requestOption {
-	return func(o *requestOptions) { o.notFoundNone = true }
+	return func(o *requestOptions) { o.tolerate404 = true }
 }
 
 // notFoundIsOK makes a 404 a success: "already gone", for DELETEs.
 func notFoundIsOK() requestOption {
-	return func(o *requestOptions) { o.notFoundNone = true }
+	return func(o *requestOptions) { o.tolerate404 = true }
 }
 
-// send marshals body (none if nil), calls do() and checks the status. It
-// returns (nil, nil) for a tolerated 404; otherwise the caller must close
-// the returned response's body.
+// send marshals body, calls do() and checks the status. Pass an untyped nil
+// for no body: a typed nil pointer (var u *User) is a non-nil interface and
+// would be sent as the JSON literal null. It returns (nil, nil) for a
+// tolerated 404; otherwise the caller must close the returned response's body.
 func (c *GraylogClient) send(ctx context.Context, method, path string, body any, opts []requestOption) (*http.Response, error) {
 	o := requestOptions{accepted: []int{http.StatusOK}}
 	for _, opt := range opts {
@@ -58,7 +59,7 @@ func (c *GraylogClient) send(ctx context.Context, method, path string, body any,
 		return nil, err
 	}
 
-	if o.notFoundNone && resp.StatusCode == http.StatusNotFound {
+	if o.tolerate404 && resp.StatusCode == http.StatusNotFound {
 		resp.Body.Close()
 		return nil, nil
 	}
@@ -69,7 +70,8 @@ func (c *GraylogClient) send(ctx context.Context, method, path string, body any,
 	return resp, nil
 }
 
-// doJSON sends body as JSON and decodes the response into a new T.
+// doJSON sends body as JSON (untyped nil for none, see send) and decodes
+// the response into a new T.
 // Returns (nil, nil) on a 404 tolerated by notFoundIsNil/notFoundIsOK.
 func doJSON[T any](ctx context.Context, c *GraylogClient, method, path string, body any, opts ...requestOption) (*T, error) {
 	resp, err := c.send(ctx, method, path, body, opts)
