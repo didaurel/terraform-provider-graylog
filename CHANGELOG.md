@@ -2,7 +2,7 @@
 
 ## 0.1.9 (December 24, 2026)
 
-BUG FIXES:
+NOTES:
 
 * `graylog_ldap_authentication_backend`: `default_roles` takes role IDs, not names. The documentation and example said names (`["Reader"]`): Graylog accepts a name without error, but users provisioned through the backend then get no role. If you used names, replace them with IDs (`GET /api/authz/roles`). Documentation only, no code change.
 
