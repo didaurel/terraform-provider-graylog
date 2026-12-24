@@ -98,6 +98,59 @@ func TestAccStreamOutputResourceOutputDeleted(t *testing.T) {
 	})
 }
 
+// TestAccStreamOutputResourceAlreadyAttached: Create refuses a pair that
+// was attached outside Terraform; importing it works.
+func TestAccStreamOutputResourceAlreadyAttached(t *testing.T) {
+	resourceName := "graylog_stream_output.test"
+	base := acctest.RandomWithPrefix("tf-acc-stream-output-adopt")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckStreamOutputDestroy,
+		Steps: []resource.TestStep{
+			// Stream and outputs only
+			{
+				Config: testAccProviderConfig() + testAccStreamOutputResourceConfig(base, ""),
+			},
+			// Attached by hand, then declared: Create must fail
+			{
+				PreConfig: func() {
+					ctx := context.Background()
+					stream, err := testAccClient().GetStreamByTitle(ctx, base)
+					if err != nil || stream == nil {
+						t.Fatalf("looking up stream %s: %v", base, err)
+					}
+					out, err := testAccClient().GetOutputByTitle(ctx, base+"-a")
+					if err != nil || out == nil {
+						t.Fatalf("looking up output %s-a: %v", base, err)
+					}
+					if err := testAccClient().AttachStreamOutput(ctx, stream.ID, out.ID); err != nil {
+						t.Fatalf("attaching: %v", err)
+					}
+				},
+				Config:      testAccProviderConfig() + testAccStreamOutputResourceConfig(base, "a"),
+				ExpectError: regexp.MustCompile(`already attached`),
+			},
+			// Import takes it over; nothing left to change afterwards
+			{
+				Config:             testAccProviderConfig() + testAccStreamOutputResourceConfig(base, "a"),
+				ResourceName:       resourceName,
+				ImportState:        true,
+				ImportStatePersist: true,
+				ImportStateIdFunc: func(s *terraform.State) (string, error) {
+					return s.RootModule().Resources["graylog_stream.test"].Primary.ID + "/" +
+						s.RootModule().Resources["graylog_output.a"].Primary.ID, nil
+				},
+			},
+			{
+				Config:   testAccProviderConfig() + testAccStreamOutputResourceConfig(base, "a"),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
 func TestAccStreamOutputResourceBadImportID(t *testing.T) {
 	base := acctest.RandomWithPrefix("tf-acc-stream-output-imp")
 

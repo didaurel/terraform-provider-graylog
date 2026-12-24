@@ -68,7 +68,7 @@ func (r *outputResource) Metadata(ctx context.Context, req resource.MetadataRequ
 // Schema defines the resource's schema
 func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output.",
+		Description: "Manages a Graylog output (a message forwarding destination — GELF, TCP/UDP, syslog, or an Enterprise type). Attach it to a stream with graylog_stream_output. Importing an output stores its whole configuration in state, secrets included, until the next apply: declare secret keys in secret_configuration and apply right after the import.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "Server-assigned output ID (used for import)",
@@ -269,9 +269,19 @@ func (r *outputResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-// ImportState allows `terraform import graylog_output.example <id>`
+// ImportState allows `terraform import graylog_output.example <id>`.
+//
+// There is no configuration to filter against at import time, and Graylog
+// returns every output field in clear (none is encrypted), so the imported
+// state holds the whole configuration, secrets included, until the next
+// apply narrows it down to the keys of the configuration attribute.
 func (r *outputResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	resp.Diagnostics.AddWarning(
+		"Imported output configuration may contain secrets",
+		"Graylog returns every output configuration field in clear, so the imported state contains all of them, secrets (passwords, private keys) included. "+
+			"Declare the secret keys in secret_configuration (not configuration) and run apply: the state then keeps only the keys of configuration.",
+	)
 }
 
 // ModifyPlan warns when a key is set in both configuration and

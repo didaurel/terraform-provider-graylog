@@ -8,6 +8,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -288,7 +289,7 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 		graylogClient = client.NewGraylogClient(endpoint, username, password)
 	}
 
-	graylogClient.UserAgent = fmt.Sprintf("Terraform/%s terraform-provider-graylog/%s", req.TerraformVersion, p.version)
+	graylogClient.UserAgent = userAgent(req.TerraformVersion, p.version)
 
 	// Add the custom headers (a custom User-Agent overrides the one above)
 	if !config.Headers.IsNull() {
@@ -323,6 +324,14 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 	// Read would see a 404 and silently drop its resource from state (see
 	// CheckEndpoint's doc comment).
 	if _, err := graylogClient.CheckEndpoint(ctx); err != nil {
+		if errors.Is(err, client.ErrInvalidCredentials) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root(credentialsAttribute(authType)),
+				"Invalid Graylog Credentials",
+				err.Error(),
+			)
+			return
+		}
 		resp.Diagnostics.AddAttributeError(
 			path.Root("endpoint"),
 			"Invalid Graylog API Endpoint",
@@ -422,4 +431,25 @@ func transportOptions(config GraylogProviderModel) (client.TransportOptions, dia
 	opts.Timeout = time.Duration(seconds) * time.Second
 
 	return opts, diags
+}
+
+// userAgent builds "Terraform/<tf> terraform-provider-graylog/<version>",
+// leaving out whichever part is unknown.
+func userAgent(terraformVersion, providerVersion string) string {
+	ua := "terraform-provider-graylog"
+	if providerVersion != "" {
+		ua += "/" + providerVersion
+	}
+	if terraformVersion != "" {
+		ua = "Terraform/" + terraformVersion + " " + ua
+	}
+	return ua
+}
+
+// credentialsAttribute is the attribute a credentials error points at.
+func credentialsAttribute(authType string) string {
+	if authType == client.AuthTypeToken {
+		return "token"
+	}
+	return "password"
 }

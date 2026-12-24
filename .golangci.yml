@@ -3,8 +3,31 @@ version: "2"
 linters:
   # standard set: errcheck, govet, ineffassign, staticcheck, unused
   default: standard
+  enable:
+    - bodyclose
+    - gosec
+    - misspell
   settings:
     errcheck:
       exclude-functions:
         # `defer resp.Body.Close()`: nothing useful to do with that error
         - (io.ReadCloser).Close
+    gosec:
+      excludes:
+        # Unchecked errors: duplicate of errcheck (configured above)
+        - G104
+        # math/rand: only used for retry jitter and random test ports
+        - G404
+  exclusions:
+    rules:
+      # Tests: dummy credentials, and bodyclose doesn't see that do()
+      # returns a nil response alongside an error
+      - path: _test\.go
+        linters:
+          - gosec
+          - bodyclose
+      # The users API takes the password in the request body by design
+      - path: internal/client/users\.go
+        linters:
+          - gosec
+        text: G117
