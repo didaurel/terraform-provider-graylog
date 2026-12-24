@@ -32,7 +32,7 @@ output "example_ldap_backend_search_base" {
 
 ### Read-Only
 
-- `default_roles` (Set of String) Roles automatically granted to a user authenticating through this backend
+- `default_roles` (Set of String) IDs of the roles automatically granted to a user authenticating through this backend
 - `default_user_timezone` (String) Default timezone assigned to a user authenticating through this backend, if not otherwise set on their account
 - `description` (String) Description of the authentication backend
 - `email_attributes` (List of String) LDAP attributes tried, in order, for the user's email address

@@ -103,7 +103,7 @@ func (d *ldapAuthenticationBackendDataSource) Schema(ctx context.Context, req da
 				Computed:    true,
 			},
 			"default_roles": schema.SetAttribute{
-				Description: "Roles automatically granted to a user authenticating through this backend",
+				Description: "IDs of the roles automatically granted to a user authenticating through this backend",
 				Computed:    true,
 				ElementType: types.StringType,
 			},

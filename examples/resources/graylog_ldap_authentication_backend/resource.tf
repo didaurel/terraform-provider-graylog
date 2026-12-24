@@ -31,5 +31,12 @@ resource "graylog_ldap_authentication_backend" "example" {
   user_name_attribute      = "uid"
   user_full_name_attribute = "cn"
 
-  default_roles = ["Reader"]
+  # Role IDs, not names: Graylog accepts a name but it grants nothing.
+  # curl -u admin https://graylog.example.com/api/authz/roles | jq '.roles[] | {name, id}'
+  default_roles = [var.reader_role_id]
+}
+
+variable "reader_role_id" {
+  type        = string
+  description = "ID of Graylog's built-in Reader role"
 }

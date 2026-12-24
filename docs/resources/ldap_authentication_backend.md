@@ -46,7 +46,14 @@ resource "graylog_ldap_authentication_backend" "example" {
   user_name_attribute      = "uid"
   user_full_name_attribute = "cn"
 
-  default_roles = ["Reader"]
+  # Role IDs, not names: Graylog accepts a name but it grants nothing.
+  # curl -u admin https://graylog.example.com/api/authz/roles | jq '.roles[] | {name, id}'
+  default_roles = [var.reader_role_id]
+}
+
+variable "reader_role_id" {
+  type        = string
+  description = "ID of Graylog's built-in Reader role"
 }
 ```
 
@@ -67,7 +74,7 @@ resource "graylog_ldap_authentication_backend" "example" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `default_roles` (Set of String) Roles automatically granted to a user authenticating through this backend. Defaults to an empty set.
+- `default_roles` (Set of String) IDs (not names) of the roles automatically granted to a user authenticating through this backend. Graylog does not validate them: a role name is accepted but grants nothing. List role IDs with GET /api/authz/roles. Defaults to an empty set.
 - `default_user_timezone` (String) Default timezone assigned to a user authenticating through this backend, if not otherwise set on their account. Defaults to null (no override).
 - `description` (String) Description of the authentication backend. Defaults to "".
 - `email_attributes` (List of String) LDAP attributes tried, in order, for the user's email address. Defaults to ['mail', 'rfc822Mailbox'].
