@@ -370,8 +370,9 @@ resource "graylog_event_definition" "with_notification" {
 // padding INSIDE nested config objects causes no diff: a "count" series
 // written without "field" comes back with "field": null, and an "avg"
 // series without "whole_number" comes back with "whole_number": false
-// (confirmed empirically, 2026-12-24). filterToReference only filters
-// top-level keys, so this needs its own coverage.
+// (confirmed empirically, 2026-12-24). Guards the recursive filtering in
+// filterMapToReference: with top-level filtering only, this failed the
+// apply with "Provider produced inconsistent result".
 func TestAccEventDefinitionResourceNestedPadding(t *testing.T) {
 	resourceName := "graylog_event_definition.nested"
 	title := acctest.RandomWithPrefix("tf-acc-eventdef-nested")
