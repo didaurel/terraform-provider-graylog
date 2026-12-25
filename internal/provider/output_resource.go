@@ -120,7 +120,7 @@ func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			// it back from. No UseStateForUnknown: it changes when a key is
 			// added or removed.
 			"secret_keys_set": schema.SetAttribute{
-				Description: "Keys of secret_configuration this provider sent on the last create/update (never their values). Informational. Graylog has no notion of a secret output field, so this reflects what this resource last sent, not what Graylog reports; null after an import until the next apply.",
+				Description: "Keys of secret_configuration this provider sent on the last create/update (never their values). Informational. Graylog has no notion of a secret output field, so this reflects what this resource last sent, not what Graylog reports; null after an import, or for an output created with 0.1.x, until the next apply.",
 				ElementType: types.StringType,
 				Computed:    true,
 			},

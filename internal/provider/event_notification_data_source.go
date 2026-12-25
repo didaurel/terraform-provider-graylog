@@ -3,11 +3,11 @@
 //
 // Looked up by title OR id — title alone can be ambiguous, since Graylog
 // does not enforce notification title uniqueness (see
-// GetEventNotificationByTitle). Does not expose secret_configuration (this data
-// source has nothing to write), only secret_keys_set — the same
-// is_set-derived informational set graylog_event_notification itself
-// exposes, so a reader can at least tell whether a secret is configured
-// without seeing its value.
+// GetEventNotificationByTitle). Does not expose secret_configuration (this
+// data source has nothing to write), only secret_keys_set — the same
+// is_set-derived informational set graylog_event_notification itself exposes,
+// so a reader can at least tell whether a secret is configured without seeing
+// its value.
 //
 // Usage in .tf:
 //

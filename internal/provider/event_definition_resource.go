@@ -484,8 +484,9 @@ func notificationHandlersToModel(handlers []client.EventDefinitionNotificationHa
 	return models, diags
 }
 
-// decodeEventDefinitionConfig parses a "configuration"/"notification_parameters"
-// JSON string attribute into the map the Graylog API expects.
+// decodeEventDefinitionConfig parses a
+// "configuration"/"notification_parameters" JSON string attribute into the
+// map the Graylog API expects.
 func decodeEventDefinitionConfig(raw string) (map[string]interface{}, error) {
 	var decoded map[string]interface{}
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {

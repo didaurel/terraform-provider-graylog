@@ -2,28 +2,28 @@
 // table data adapters (see internal/client/lookup_data_adapters.go's doc
 // comment for the full empirical basis).
 //
-// secret_configuration/secret_configuration_version/secret_keys_set follow the same
-// WriteOnly idiom as graylog_event_notification's identically-named
+// secret_configuration/secret_configuration_version/secret_keys_set follow
+// the same WriteOnly idiom as graylog_event_notification's identically-named
 // attributes, with one real difference: Graylog has no is_encrypted-style
-// metadata for adapter config at all (see client.DataAdapter's doc
-// comment), so there's no per-type registry of which keys are secret (an
+// metadata for adapter config at all (see client.DataAdapter's doc comment),
+// so there's no per-type registry of which keys are secret (an
 // event_notification-style ModifyPlan check for "a secret in the wrong
-// attribute" isn't possible here) and no server-side {"is_set": true}
-// signal to compute secret_keys_set FROM — it's derived purely from what
-// this provider itself last sent in secret_configuration, carried forward in
+// attribute" isn't possible here) and no server-side {"is_set": true} signal
+// to compute secret_keys_set FROM — it's derived purely from what this
+// provider itself last sent in secret_configuration, carried forward in
 // state, not refreshed from Graylog's response on a plain Read (Graylog
 // echoes the real value back in plain text; there is no masking to read
 // instead). Because secret keys are never written into the "configuration"
 // attribute itself (only merged into the wire request, separately),
-// mapDataAdapterToState's filterToReference call already excludes them
-// from state on every Read -- see config_filter.go's top comment -- EXCEPT
-// on `terraform import`'s first Read, which has no reference to filter
-// against and falls back to nonNullKeys(full), including any secret still
-// in Graylog's response at that point. This is a real, accepted gap (see
-// the schema's secret_configuration description) but strictly no worse than this
-// resource's pre-existing behavior (every key, secret or not, always
-// landed in state) -- it's closed the next time this resource is applied
-// with the real secret keys declared in secret_configuration.
+// mapDataAdapterToState's filterToReference call already excludes them from
+// state on every Read -- see config_filter.go's top comment -- EXCEPT on
+// `terraform import`'s first Read, which has no reference to filter against
+// and falls back to nonNullKeys(full), including any secret still in
+// Graylog's response at that point. This is a real, accepted gap (see the
+// schema's secret_configuration description) but strictly no worse than this
+// resource's pre-existing behavior (every key, secret or not, always landed
+// in state) -- it's closed the next time this resource is applied with the
+// real secret keys declared in secret_configuration.
 package provider
 
 import (
@@ -183,8 +183,9 @@ func (r *lookupDataAdapterResource) Schema(ctx context.Context, req resource.Sch
 	}
 }
 
-// ConfigValidators requires secret_configuration_version whenever secret_configuration is
-// set — same reasoning as graylog_input/graylog_event_notification.
+// ConfigValidators requires secret_configuration_version whenever
+// secret_configuration is set — same reasoning as
+// graylog_input/graylog_event_notification.
 func (r *lookupDataAdapterResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
 	return []resource.ConfigValidator{
 		resourcevalidator.RequiredTogether(
@@ -278,9 +279,9 @@ func (r *lookupDataAdapterResource) Read(ctx context.Context, req resource.ReadR
 }
 
 // Update sends the new attribute values to the API. Full replace: config
-// (plus secret_configuration, merged in) must include every required key for the
-// adapter's type on every update, and secret_configuration must be resent on
-// every update for as long as it should stay set — see client.DataAdapter
+// (plus secret_configuration, merged in) must include every required key for
+// the adapter's type on every update, and secret_configuration must be resent
+// on every update for as long as it should stay set — see client.DataAdapter
 // and this file's top comment.
 func (r *lookupDataAdapterResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan lookupDataAdapterResourceModel
@@ -358,17 +359,17 @@ func (r *lookupDataAdapterResource) ImportState(ctx context.Context, req resourc
 
 // ModifyPlan runs two independent checks:
 //
-//  1. A key set in both configuration and secret_configuration, checked on every plan
-//     including Create — NOT just a cosmetic "which value wins" question
-//     like graylog_event_notification's identical-looking check (a
-//     warning there): here, mergeSecret sends secret_configuration's value
-//     to Graylog, but since the key is ALSO present in config (and
-//     therefore in the reference filterToReference filters against — see
-//     this file's top comment), the live value Graylog echoes back for
-//     that key — the real secret, in plain text — lands right back in
-//     config's own state value. There's no per-type secret-key metadata
-//     to exclude it unconditionally the way graylog_event_notification
-//     does, so this is a hard error, not a warning.
+//  1. A key set in both configuration and secret_configuration, checked on
+//     every plan including Create — NOT just a cosmetic "which value wins"
+//     question like graylog_event_notification's identical-looking check (a
+//     warning there): here, mergeSecret sends secret_configuration's value to
+//     Graylog, but since the key is ALSO present in config (and therefore in
+//     the reference filterToReference filters against — see this file's top
+//     comment), the live value Graylog echoes back for that key — the real
+//     secret, in plain text — lands right back in config's own state value.
+//     There's no per-type secret-key metadata to exclude it unconditionally
+//     the way graylog_event_notification does, so this is a hard error, not a
+//     warning.
 //  2. A secret this resource is about to silently clear on an actual
 //     Update, reusing secretsToBeCleared as-is from
 //     event_notification_resource.go.
@@ -445,8 +446,9 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 }
 
 // buildDataAdapter converts the plan into the API struct. The returned
-// Config holds only the public "configuration" attribute's keys — callers merge
-// secret_configuration into it separately (mergeSecret, secret_config.go) before sending it to the API.
+// Config holds only the public "configuration" attribute's keys — callers
+// merge secret_configuration into it separately (mergeSecret,
+// secret_config.go) before sending it to the API.
 func (r *lookupDataAdapterResource) buildDataAdapter(plan *lookupDataAdapterResourceModel) (*client.DataAdapter, error) {
 	config, err := decodeDataAdapterConfig(plan.Configuration.ValueString())
 	if err != nil {
@@ -519,8 +521,8 @@ func (r *lookupDataAdapterResource) mapDataAdapterToState(adapter *client.DataAd
 	return diags
 }
 
-// decodeDataAdapterConfig parses the "configuration"/"secret_configuration" attributes'
-// JSON string into the map the Graylog API expects.
+// decodeDataAdapterConfig parses the "configuration"/"secret_configuration"
+// attributes' JSON string into the map the Graylog API expects.
 func decodeDataAdapterConfig(raw string) (map[string]interface{}, error) {
 	var decoded map[string]interface{}
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {

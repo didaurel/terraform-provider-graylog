@@ -189,8 +189,8 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 	}
 }
 
-// ConfigValidators requires secret_configuration_version whenever secret_configuration
-// is set — same reasoning as graylog_input.
+// ConfigValidators requires secret_configuration_version whenever
+// secret_configuration is set — same reasoning as graylog_input.
 func (r *eventNotificationResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
 	return []resource.ConfigValidator{
 		resourcevalidator.RequiredTogether(
@@ -358,12 +358,12 @@ func (r *eventNotificationResource) ImportState(ctx context.Context, req resourc
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// ModifyPlan catches a secret/encrypted key placed in "configuration" instead of
-// "secret_configuration" at plan time, same reasoning as graylog_input's
-// ModifyPlan. Simpler than graylog_input's version: NotificationSecretKeys
-// is a pure, hand-curated lookup (see internal/client/notifications.go),
-// not a live API call, so there's no client-nil or network-error case to
-// guard against here.
+// ModifyPlan catches a secret/encrypted key placed in "configuration" instead
+// of "secret_configuration" at plan time, same reasoning as graylog_input's
+// ModifyPlan. Simpler than graylog_input's version: NotificationSecretKeys is
+// a pure, hand-curated lookup (see internal/client/notifications.go), not a
+// live API call, so there's no client-nil or network-error case to guard
+// against here.
 //
 // It also warns, on Update only, about a secret this resource is about
 // to silently clear: confirmed empirically (see UpdateEventNotification's
@@ -467,13 +467,13 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 }
 
 // mapNotificationToState maps API response fields to the Terraform state
-// model. secret_configuration/secret_configuration_version are intentionally untouched
-// — same reasoning as graylog_input's mapInputToState. model.Configuration is
-// read BEFORE being overwritten below, as the reference filterToReference
-// (config_filter.go) filters the response against — see this file's
-// top comment for why. secret_keys_set is populated from each secret
-// key's {"is_set": true/false} response shape — see that attribute's
-// schema description and ModifyPlan's secret-clearing warning.
+// model. secret_configuration/secret_configuration_version are intentionally
+// untouched — same reasoning as graylog_input's mapInputToState.
+// model.Configuration is read BEFORE being overwritten below, as the
+// reference filterToReference (config_filter.go) filters the response against
+// — see this file's top comment for why. secret_keys_set is populated from
+// each secret key's {"is_set": true/false} response shape — see that
+// attribute's schema description and ModifyPlan's secret-clearing warning.
 func mapNotificationToState(notification *client.EventNotification, model *eventNotificationResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 	reference := model.Configuration

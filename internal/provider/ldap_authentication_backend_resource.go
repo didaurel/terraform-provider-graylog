@@ -19,8 +19,8 @@
 // it should stay set, not just when system_user_password_wo_version
 // changes. Unlike lookup_data_adapter's secret_configuration, Graylog's
 // response DOES carry a live is_set signal here (system_user_password_set,
-// Computed, read from it on every Read), so ModifyPlan's clearing warning is based on server truth
-// rather than what this provider last sent.
+// Computed, read from it on every Read), so ModifyPlan's clearing warning is
+// based on server truth rather than what this provider last sent.
 package provider
 
 import (

@@ -166,7 +166,8 @@ func (r *extractorResource) Configure(ctx context.Context, req resource.Configur
 	}
 }
 
-// Create decodes configuration/converters and calls the API to create the extractor
+// Create decodes configuration/converters and calls the API to create the
+// extractor
 func (r *extractorResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan extractorResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)

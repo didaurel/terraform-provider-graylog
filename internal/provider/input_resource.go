@@ -299,28 +299,18 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 	// not just "not started yet" (InputStateListener logged
 	// STARTING -> RUNNING -> STOPPING -> STOPPED -> STARTING ->
 	// STOPPING -> STOPPED -> TERMINATED -> RUNNING -> TERMINATED for
-	// two back-to-back static field adds on one input). Asserting the
-	// desired run state AFTER static fields are set, unconditionally
-	// rather than only ever stopping when Started is false, is what
-	// actually fixes this: Start is idempotent-safe to call on an
-	// already-running input, so this costs nothing in the common case
-	// and recovers from the TERMINATED case when it happens.
-	if plan.Started.ValueBool() {
-		if err := r.client.StartInputCluster(ctx, created.ID); err != nil {
-			resp.Diagnostics.AddError(
-				"Error starting input",
-				fmt.Sprintf("Input %s was created but could not be started: %s", created.ID, err),
-			)
-			return
-		}
-	} else {
-		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
-			resp.Diagnostics.AddError(
-				"Error stopping input",
-				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
-			)
-			return
-		}
+	// two back-to-back static field adds on one input). So the desired
+	// run state is asserted AFTER static fields are set, whatever Started
+	// is: settleInputRunState waits for those restart cycles to finish,
+	// then (re)sends start/stop only if the settled state is wrong, which
+	// also recovers from TERMINATED (see input_run_state.go).
+	states, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error changing input run state",
+			fmt.Sprintf("Input %s was created but its run state could not be set: %s", created.ID, err),
+		)
+		return
 	}
 
 	refreshed, err := r.client.GetInput(ctx, created.ID)
@@ -328,15 +318,6 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.AddError(
 			"Error reading input",
 			fmt.Sprintf("Could not read input %s after setting static fields: %s", created.ID, err),
-		)
-		return
-	}
-
-	states, err := waitForInputPresence(ctx, r.client, created.ID)
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error reading input state",
-			fmt.Sprintf("Could not read run state for input %s: %s", created.ID, err),
 		)
 		return
 	}
@@ -481,11 +462,9 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// restart cycle, and the toDelete/toUpsert loops above can fire
 	// several of those in quick succession, which can leave the input
 	// TERMINATED even when the desired started value never changed.
-	if plan.Started.ValueBool() {
-		err = r.client.StartInputCluster(ctx, state.ID.ValueString())
-	} else {
-		err = r.client.StopInputCluster(ctx, state.ID.ValueString())
-	}
+	// The PUT above also restarts a running input asynchronously: a start
+	// sent during that restart can be lost (see input_run_state.go).
+	states, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
@@ -499,15 +478,6 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError(
 			"Error reading input",
 			fmt.Sprintf("Could not read input %s after setting static fields: %s", state.ID.ValueString(), err),
-		)
-		return
-	}
-
-	states, err := waitForInputPresence(ctx, r.client, state.ID.ValueString())
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error reading input state",
-			fmt.Sprintf("Could not read run state for input %s: %s", state.ID.ValueString(), err),
 		)
 		return
 	}

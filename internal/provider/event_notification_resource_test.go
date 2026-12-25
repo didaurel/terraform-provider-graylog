@@ -194,8 +194,8 @@ func TestAccEventNotificationResourceSecretKeysSetTransitions(t *testing.T) {
 
 // TestAccEventNotificationResourceSecretKeyInConfig mirrors
 // TestAccInputResourceSecretKeyInConfiguration: proves ModifyPlan catches
-// a secret key placed in "configuration" instead of "secret_configuration" before the
-// notification is ever created.
+// a secret key placed in "configuration" instead of "secret_configuration"
+// before the notification is ever created.
 func TestAccEventNotificationResourceSecretKeyInConfig(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-notif-misplaced-secret")
 
@@ -214,8 +214,9 @@ func TestAccEventNotificationResourceSecretKeyInConfig(t *testing.T) {
 }
 
 // TestAccEventNotificationResourceDuplicateSecretKey mirrors
-// TestAccInputResourceDuplicateSecretKey: a key present in both "configuration"
-// and "secret_configuration" only warns, it doesn't error the plan.
+// TestAccInputResourceDuplicateSecretKey: a key present in both
+// "configuration" and "secret_configuration" only warns, it doesn't error the
+// plan.
 func TestAccEventNotificationResourceDuplicateSecretKey(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-notif-dup-secret")
 

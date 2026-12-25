@@ -97,16 +97,16 @@ func TestAccLookupDataAdapterResource(t *testing.T) {
 	})
 }
 
-// TestAccLookupDataAdapterResourceSecretConfig proves secret_configuration's keys
-// are actually merged into the request Graylog receives, using "path" (an
-// ordinary required csvfile key) as a stand-in secret: this provider
+// TestAccLookupDataAdapterResourceSecretConfig proves secret_configuration's
+// keys are actually merged into the request Graylog receives, using "path"
+// (an ordinary required csvfile key) as a stand-in secret: this provider
 // doesn't care whether a key is "really" secret, it just merges whatever
 // secret_configuration contains into config before sending — see
 // lookup_data_adapter_resource.go's top comment. No ImportState step here:
 // unlike the plain Create/Read/Update test above, importing THIS adapter
 // would pull "path" into state as an ordinary config key on that one first
-// Read (the documented gap), which is a separate concern from what this
-// test is proving.
+// Read (the documented gap), which is a separate concern from what this test
+// is proving.
 func TestAccLookupDataAdapterResourceSecretConfig(t *testing.T) {
 	resourceName := "graylog_lookup_data_adapter.secret_test"
 	name := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_adapter_secret"), "-", "_")
@@ -146,10 +146,10 @@ func TestAccLookupDataAdapterResourceSecretConfig(t *testing.T) {
 }
 
 // TestAccLookupDataAdapterResourceDuplicateSecretKey proves ModifyPlan
-// rejects a key set in both configuration and secret_configuration outright (an error,
-// unlike graylog_event_notification's identical-looking check, which only
-// warns — see ModifyPlan's doc comment for why this one can't be just a
-// warning: the key would otherwise land back in state in plain text).
+// rejects a key set in both configuration and secret_configuration outright
+// (an error, unlike graylog_event_notification's identical-looking check,
+// which only warns — see ModifyPlan's doc comment for why this one can't be
+// just a warning: the key would otherwise land back in state in plain text).
 func TestAccLookupDataAdapterResourceDuplicateSecretKey(t *testing.T) {
 	name := strings.ReplaceAll(acctest.RandomWithPrefix("tf_acc_adapter_dup"), "-", "_")
 
