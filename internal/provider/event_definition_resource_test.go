@@ -365,3 +365,66 @@ resource "graylog_event_definition" "with_notification" {
 }
 `, notifTitle, title)
 }
+
+// TestAccEventDefinitionResourceNestedPadding checks that Graylog's
+// padding INSIDE nested config objects causes no diff: a "count" series
+// written without "field" comes back with "field": null, and an "avg"
+// series without "whole_number" comes back with "whole_number": false
+// (confirmed empirically, 2026-12-24). filterToReference only filters
+// top-level keys, so this needs its own coverage.
+func TestAccEventDefinitionResourceNestedPadding(t *testing.T) {
+	resourceName := "graylog_event_definition.nested"
+	title := acctest.RandomWithPrefix("tf-acc-eventdef-nested")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEventDefinitionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceNestedPaddingConfig(title),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "title", title),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		},
+	})
+}
+
+func testAccEventDefinitionResourceNestedPaddingConfig(title string) string {
+	return fmt.Sprintf(`
+resource "graylog_event_definition" "nested" {
+  title    = %q
+  priority = 2
+  state    = "DISABLED"
+  type     = "aggregation-v1"
+
+  config = jsonencode({
+    query    = ""
+    streams  = []
+    group_by = ["source"]
+    series = [
+      { type = "count", id = "c1" },
+      { type = "avg", id = "a1", field = "took_ms" },
+    ]
+    conditions = {
+      expression = {
+        expr  = ">"
+        left  = { expr = "number-ref", ref = "c1" }
+        right = { expr = "number", value = 100 }
+      }
+    }
+    search_within_ms = 60000
+    execute_every_ms = 60000
+    event_limit      = 100
+  })
+
+  notifications = []
+}
+`, title)
+}

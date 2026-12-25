@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+BUG FIXES:
+
+* `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`: keys that Graylog adds inside nested objects of `config` no longer cause a diff or a failed apply. For example, an aggregation `series` entry written without `field` (`count`) or without `whole_number` (`avg`) made the apply fail with "Provider produced inconsistent result after apply". Only top-level keys were filtered before; nested objects and same-length arrays are now filtered against your config too.
+
 ## 0.1.9 (December 24, 2026)
 
 NOTES:

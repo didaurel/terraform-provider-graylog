@@ -85,17 +85,7 @@ func referenceConfig(model jsontypes.Normalized) (map[string]interface{}, bool) 
 // before this function existed.
 func filterToReference(full map[string]interface{}, reference jsontypes.Normalized, fallback func() (map[string]bool, bool)) map[string]interface{} {
 	if ref, ok := referenceConfig(reference); ok {
-		filtered := make(map[string]interface{}, len(ref))
-		for k, refV := range ref {
-			v, present := full[k]
-			switch {
-			case present && v != nil:
-				filtered[k] = v
-			case refV == nil:
-				filtered[k] = nil
-			}
-		}
-		return filtered
+		return filterMapToReference(full, ref)
 	}
 
 	keys, ok := fallback()
@@ -109,6 +99,49 @@ func filterToReference(full map[string]interface{}, reference jsontypes.Normaliz
 		}
 	}
 	return filtered
+}
+
+// filterMapToReference keeps the keys of ref found in full, with the null
+// rules described on filterToReference, and recurses into nested values
+// via filterValueToReference: Graylog pads nested objects too (confirmed
+// empirically, 2026-12-24: an aggregation-v1 "count" series written
+// without "field" comes back with "field": null, an "avg" one with
+// "whole_number": false), which failed the apply with "Provider produced
+// inconsistent result" when only the top level was filtered.
+func filterMapToReference(full, ref map[string]interface{}) map[string]interface{} {
+	filtered := make(map[string]interface{}, len(ref))
+	for k, refV := range ref {
+		v, present := full[k]
+		switch {
+		case present && v != nil:
+			filtered[k] = filterValueToReference(v, refV)
+		case refV == nil:
+			filtered[k] = nil
+		}
+	}
+	return filtered
+}
+
+// filterValueToReference filters v against refV when both are objects, or
+// both arrays of the same length (element by element). Anything else —
+// scalars, a type mismatch, arrays of different lengths — is returned as
+// is, so a real difference still surfaces as a diff.
+func filterValueToReference(v, refV interface{}) interface{} {
+	switch ref := refV.(type) {
+	case map[string]interface{}:
+		if m, ok := v.(map[string]interface{}); ok {
+			return filterMapToReference(m, ref)
+		}
+	case []interface{}:
+		if a, ok := v.([]interface{}); ok && len(a) == len(ref) {
+			out := make([]interface{}, len(a))
+			for i := range a {
+				out[i] = filterValueToReference(a[i], ref[i])
+			}
+			return out
+		}
+	}
+	return v
 }
 
 // nonNullKeys returns the set of keys in full whose value isn't JSON null —

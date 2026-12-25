@@ -95,6 +95,61 @@ func TestFilterToReference(t *testing.T) {
 	}
 }
 
+// TestFilterToReferenceNested covers the recursion into nested objects
+// and same-length arrays (see filterMapToReference).
+func TestFilterToReferenceNested(t *testing.T) {
+	noFallback := fallbackKeys(nil, false)
+	tests := []struct {
+		name      string
+		full      map[string]interface{}
+		reference string
+		want      map[string]interface{}
+	}{
+		{
+			name: "padding inside array elements dropped",
+			full: map[string]interface{}{"series": []interface{}{
+				map[string]interface{}{"type": "count", "id": "c1", "field": nil},
+				map[string]interface{}{"type": "avg", "id": "a1", "field": "f", "whole_number": false},
+			}},
+			reference: `{"series":[{"type":"count","id":"c1"},{"type":"avg","id":"a1","field":"f"}]}`,
+			want: map[string]interface{}{"series": []interface{}{
+				map[string]interface{}{"type": "count", "id": "c1"},
+				map[string]interface{}{"type": "avg", "id": "a1", "field": "f"},
+			}},
+		},
+		{
+			name: "nested object: padding dropped, explicit null kept",
+			full: map[string]interface{}{"conditions": map[string]interface{}{
+				"expression": map[string]interface{}{"expr": ">", "extra": 1.0},
+			}},
+			reference: `{"conditions":{"expression":{"expr":">","note":null}}}`,
+			want: map[string]interface{}{"conditions": map[string]interface{}{
+				"expression": map[string]interface{}{"expr": ">", "note": nil},
+			}},
+		},
+		{
+			name:      "arrays of different lengths returned as is (real diff)",
+			full:      map[string]interface{}{"series": []interface{}{map[string]interface{}{"id": "a", "pad": nil}, map[string]interface{}{"id": "b"}}},
+			reference: `{"series":[{"id":"a"}]}`,
+			want:      map[string]interface{}{"series": []interface{}{map[string]interface{}{"id": "a", "pad": nil}, map[string]interface{}{"id": "b"}}},
+		},
+		{
+			name:      "type mismatch returned as is (real diff)",
+			full:      map[string]interface{}{"x": "scalar"},
+			reference: `{"x":{"a":1}}`,
+			want:      map[string]interface{}{"x": "scalar"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := filterToReference(tt.full, jsontypes.NewNormalizedValue(tt.reference), noFallback)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSecretsToBeCleared(t *testing.T) {
 	tests := []struct {
 		name          string
