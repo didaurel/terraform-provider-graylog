@@ -1,5 +1,5 @@
 // config_filter.go - shared filtering logic for the polymorphic
-// "config" JSON attribute on graylog_event_definition,
+// "configuration" JSON attribute on graylog_event_definition,
 // graylog_event_notification, graylog_lookup_cache and
 // graylog_lookup_data_adapter.
 //

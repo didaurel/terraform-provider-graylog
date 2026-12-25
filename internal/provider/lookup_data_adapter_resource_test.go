@@ -23,7 +23,7 @@ func TestSecretConfigKeysSet(t *testing.T) {
 		wantCount int
 	}{
 		{
-			name:      "null secret_config",
+			name:      "null secret_configuration",
 			secret:    jsontypes.NewNormalizedNull(),
 			wantCount: 0,
 		},
@@ -39,7 +39,7 @@ func TestSecretConfigKeysSet(t *testing.T) {
 		},
 		{
 			// decodeDataAdapterConfig's own error path — Create/Update
-			// already validate secret_config independently, so this just
+			// already validate secret_configuration independently, so this just
 			// has to fail safe (empty set) rather than panic.
 			name:      "invalid JSON",
 			secret:    jsontypes.NewNormalizedValue("not json"),
@@ -97,11 +97,11 @@ func TestAccLookupDataAdapterResource(t *testing.T) {
 	})
 }
 
-// TestAccLookupDataAdapterResourceSecretConfig proves secret_config's keys
+// TestAccLookupDataAdapterResourceSecretConfig proves secret_configuration's keys
 // are actually merged into the request Graylog receives, using "path" (an
 // ordinary required csvfile key) as a stand-in secret: this provider
 // doesn't care whether a key is "really" secret, it just merges whatever
-// secret_config contains into config before sending — see
+// secret_configuration contains into config before sending — see
 // lookup_data_adapter_resource.go's top comment. No ImportState step here:
 // unlike the plain Create/Read/Update test above, importing THIS adapter
 // would pull "path" into state as an ordinary config key on that one first
@@ -116,7 +116,7 @@ func TestAccLookupDataAdapterResourceSecretConfig(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckLookupDataAdapterDestroy,
 		Steps: []resource.TestStep{
-			// Create + Read: "path" lives only in secret_config, never in
+			// Create + Read: "path" lives only in secret_configuration, never in
 			// config, and the adapter still works (proving the merge
 			// actually reached Graylog — an adapter missing its required
 			// "path" key would fail Create outright).
@@ -126,10 +126,10 @@ func TestAccLookupDataAdapterResourceSecretConfig(t *testing.T) {
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttr(resourceName, "secret_keys_set.#", "1"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "secret_keys_set.*", "path"),
-					resource.TestCheckNoResourceAttr(resourceName, "secret_config"),
+					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
 				),
 			},
-			// Bumping secret_config_version alone re-sends secret_config
+			// Bumping secret_configuration_version alone re-sends secret_configuration
 			// on this full-replace PUT (no "only on version change" gating
 			// like graylog_input's PATCH-style secret_configuration) —
 			// proves the adapter still has "path" set after an Update,
@@ -146,7 +146,7 @@ func TestAccLookupDataAdapterResourceSecretConfig(t *testing.T) {
 }
 
 // TestAccLookupDataAdapterResourceDuplicateSecretKey proves ModifyPlan
-// rejects a key set in both config and secret_config outright (an error,
+// rejects a key set in both configuration and secret_configuration outright (an error,
 // unlike graylog_event_notification's identical-looking check, which only
 // warns — see ModifyPlan's doc comment for why this one can't be just a
 // warning: the key would otherwise land back in state in plain text).
@@ -160,7 +160,7 @@ func TestAccLookupDataAdapterResourceDuplicateSecretKey(t *testing.T) {
 			{
 				Config:      testAccProviderConfig() + testAccLookupDataAdapterResourceDuplicateSecretKeyConfig(name),
 				PlanOnly:    true,
-				ExpectError: regexp.MustCompile(`set in both config and secret_config`),
+				ExpectError: regexp.MustCompile(`set in both configuration and secret_configuration`),
 			},
 		},
 	})
@@ -173,7 +173,7 @@ resource "graylog_lookup_data_adapter" "dup_secret" {
   description = "Created by an acceptance test"
   name        = %[1]q
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                    = "csvfile"
     path                    = "/tmp/tf-acc-lookup-dup.csv"
     separator               = ","
@@ -186,10 +186,10 @@ resource "graylog_lookup_data_adapter" "dup_secret" {
     cidr_lookup             = false
   })
 
-  secret_config = jsonencode({
+  secret_configuration = jsonencode({
     path = "/tmp/tf-acc-lookup-dup-secret.csv"
   })
-  secret_config_version = "1"
+  secret_configuration_version = "1"
 }
 `, name)
 }
@@ -220,7 +220,7 @@ resource "graylog_lookup_data_adapter" "test" {
   description = "Created by an acceptance test"
   name        = %[1]q
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                    = "csvfile"
     path                    = %[2]q
     separator               = ","
@@ -238,7 +238,7 @@ resource "graylog_lookup_data_adapter" "test" {
 
 // testAccLookupDataAdapterResourceSecretConfigConfig is identical to
 // testAccLookupDataAdapterResourceConfig except "path" is supplied via
-// secret_config instead of config.
+// secret_configuration instead of config.
 func testAccLookupDataAdapterResourceSecretConfigConfig(name, path, secretVersion string) string {
 	return fmt.Sprintf(`
 resource "graylog_lookup_data_adapter" "secret_test" {
@@ -246,7 +246,7 @@ resource "graylog_lookup_data_adapter" "secret_test" {
   description = "Created by an acceptance test"
   name        = %[1]q
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                    = "csvfile"
     separator               = ","
     quotechar               = "\""
@@ -258,10 +258,10 @@ resource "graylog_lookup_data_adapter" "secret_test" {
     cidr_lookup             = false
   })
 
-  secret_config = jsonencode({
+  secret_configuration = jsonencode({
     path = %[2]q
   })
-  secret_config_version = %[3]q
+  secret_configuration_version = %[3]q
 }
 `, name, path, secretVersion)
 }

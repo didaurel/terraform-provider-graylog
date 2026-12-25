@@ -50,6 +50,7 @@ type outputResourceModel struct {
 	Configuration              jsontypes.Normalized `tfsdk:"configuration"`
 	SecretConfiguration        jsontypes.Normalized `tfsdk:"secret_configuration"`
 	SecretConfigurationVersion types.String         `tfsdk:"secret_configuration_version"`
+	SecretKeysSet              types.Set            `tfsdk:"secret_keys_set"`
 	CreatorUserID              types.String         `tfsdk:"creator_user_id"`
 	CreatedAt                  types.String         `tfsdk:"created_at"`
 	ContentPack                types.String         `tfsdk:"content_pack"`
@@ -114,6 +115,15 @@ func (r *outputResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
 				Optional:    true,
 			},
+			// Set by Create/Update from what was sent, carried forward by
+			// Read: Graylog has no notion of a secret output field to read
+			// it back from. No UseStateForUnknown: it changes when a key is
+			// added or removed.
+			"secret_keys_set": schema.SetAttribute{
+				Description: "Keys of secret_configuration this provider sent on the last create/update (never their values). Informational. Graylog has no notion of a secret output field, so this reflects what this resource last sent, not what Graylog reports; null after an import until the next apply.",
+				ElementType: types.StringType,
+				Computed:    true,
+			},
 			// UseStateForUnknown: creator never changes after creation.
 			// Unlike graylog_input (see input_resource.go), verified with
 			// two identities (2026-12-21): an output updated by a different
@@ -174,11 +184,12 @@ func (r *outputResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	configuration, diags := outputRequestConfiguration(ctx, plan, req.Config)
+	configuration, secretKeysSet, diags := outputRequestConfiguration(ctx, plan, req.Config)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	plan.SecretKeysSet = secretKeysSet
 
 	created, err := r.client.CreateOutput(ctx, plan.Title.ValueString(), plan.Type.ValueString(), configuration)
 	if err != nil {
@@ -234,11 +245,12 @@ func (r *outputResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	configuration, diags := outputRequestConfiguration(ctx, plan, req.Config)
+	configuration, secretKeysSet, diags := outputRequestConfiguration(ctx, plan, req.Config)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	plan.SecretKeysSet = secretKeysSet
 
 	updated, err := r.client.UpdateOutput(ctx, state.ID.ValueString(), plan.Title.ValueString(), configuration)
 	if err != nil {
@@ -321,25 +333,29 @@ func (r *outputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 // plan. The secret is merged on every Create AND Update: no output field
 // is encrypted server-side, so nothing guarantees Graylog keeps a key
 // omitted from a PUT — resending it is correct whatever the semantics.
-func outputRequestConfiguration(ctx context.Context, plan outputResourceModel, cfg tfsdk.Config) (map[string]interface{}, diag.Diagnostics) {
+// It also returns the secret keys sent, for secret_keys_set.
+func outputRequestConfiguration(ctx context.Context, plan outputResourceModel, cfg tfsdk.Config) (map[string]interface{}, types.Set, diag.Diagnostics) {
 	var diags diag.Diagnostics
+	noKeys := types.SetNull(types.StringType)
 
 	var configuration map[string]interface{}
 	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &configuration); err != nil {
 		diags.AddError("Invalid configuration", err.Error())
-		return nil, diags
+		return nil, noKeys, diags
 	}
 
 	var config outputResourceModel
 	diags.Append(cfg.Get(ctx, &config)...)
 	if diags.HasError() {
-		return nil, diags
+		return nil, noKeys, diags
 	}
 	if err := mergeSecret(configuration, config.SecretConfiguration, "secret_configuration"); err != nil {
 		diags.AddError("Invalid secret_configuration", err.Error())
-		return nil, diags
+		return nil, noKeys, diags
 	}
-	return configuration, diags
+	keys, keysDiags := secretConfigKeysSet(ctx, config.SecretConfiguration)
+	diags.Append(keysDiags...)
+	return configuration, keys, diags
 }
 
 // mapOutputToState maps API response fields to the Terraform state model.

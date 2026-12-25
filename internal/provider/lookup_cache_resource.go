@@ -23,9 +23,10 @@ import (
 )
 
 var (
-	_ resource.Resource                = &lookupCacheResource{}
-	_ resource.ResourceWithConfigure   = &lookupCacheResource{}
-	_ resource.ResourceWithImportState = &lookupCacheResource{}
+	_ resource.Resource                 = &lookupCacheResource{}
+	_ resource.ResourceWithConfigure    = &lookupCacheResource{}
+	_ resource.ResourceWithImportState  = &lookupCacheResource{}
+	_ resource.ResourceWithUpgradeState = &lookupCacheResource{}
 )
 
 // lookupCacheResource implements the graylog_lookup_cache resource
@@ -35,12 +36,12 @@ type lookupCacheResource struct {
 
 // lookupCacheResourceModel maps the Terraform schema to Go types
 type lookupCacheResourceModel struct {
-	ID          types.String         `tfsdk:"id"`
-	Title       types.String         `tfsdk:"title"`
-	Description types.String         `tfsdk:"description"`
-	Name        types.String         `tfsdk:"name"`
-	ContentPack types.String         `tfsdk:"content_pack"`
-	Config      jsontypes.Normalized `tfsdk:"config"`
+	ID            types.String         `tfsdk:"id"`
+	Title         types.String         `tfsdk:"title"`
+	Description   types.String         `tfsdk:"description"`
+	Name          types.String         `tfsdk:"name"`
+	ContentPack   types.String         `tfsdk:"content_pack"`
+	Configuration jsontypes.Normalized `tfsdk:"configuration"`
 }
 
 // NewLookupCacheResource is the constructor called by the provider
@@ -56,6 +57,8 @@ func (r *lookupCacheResource) Metadata(ctx context.Context, req resource.Metadat
 // Schema defines the resource's schema
 func (r *lookupCacheResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		// Version 1 (0.2.0): attribute renames, see UpgradeState.
+		Version:     1,
 		Description: "Manages a Graylog lookup table cache (the caching side of a lookup table — see graylog_lookup_table). Graylog ships two types: \"guava_cache\" and \"none\" (no caching) — see GET /system/lookup/types/caches on your instance for each type's real field names and defaults.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -84,7 +87,7 @@ func (r *lookupCacheResource) Schema(ctx context.Context, req resource.SchemaReq
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
-			"config": schema.StringAttribute{
+			"configuration": schema.StringAttribute{
 				Description: "Type-specific configuration, as a JSON object (use jsonencode(...)), including \"type\" (\"guava_cache\" or \"none\"). guava_cache requires max_size, expire_after_access(_unit) and expire_after_write — other keys are optional with a Graylog-side default and don't need to be set (an omitted required key fails with a clear \"Missing required properties\" error at apply time). See GET /system/lookup/types/caches on your instance for real field names and defaults. Marked sensitive for consistency with graylog_lookup_data_adapter, even though neither built-in cache type carries credentials today.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
@@ -113,7 +116,7 @@ func (r *lookupCacheResource) Create(ctx context.Context, req resource.CreateReq
 
 	cache, err := r.buildCache(&plan)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid config", err.Error())
+		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
 	}
 
@@ -175,7 +178,7 @@ func (r *lookupCacheResource) Update(ctx context.Context, req resource.UpdateReq
 
 	cache, err := r.buildCache(&plan)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid config", err.Error())
+		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
 	}
 	// Graylog's PUT requires the body's "id" to match the URL path
@@ -223,8 +226,8 @@ func (r *lookupCacheResource) ImportState(ctx context.Context, req resource.Impo
 // buildCache converts the plan into the API struct.
 func (r *lookupCacheResource) buildCache(plan *lookupCacheResourceModel) (*client.Cache, error) {
 	var config map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.Config.ValueString()), &config); err != nil {
-		return nil, fmt.Errorf("config must be a valid JSON object: %w", err)
+	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &config); err != nil {
+		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
 	}
 
 	return &client.Cache{
@@ -244,7 +247,7 @@ func (r *lookupCacheResource) buildCache(plan *lookupCacheResourceModel) (*clien
 func (r *lookupCacheResource) mapCacheToState(cache *client.Cache, model *lookupCacheResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 
-	reference := model.Config // captured before being overwritten below
+	reference := model.Configuration // captured before being overwritten below
 
 	model.ID = types.StringValue(cache.ID)
 	model.Title = types.StringValue(cache.Title)
@@ -263,9 +266,16 @@ func (r *lookupCacheResource) mapCacheToState(cache *client.Cache, model *lookup
 
 	configJSON, err := json.Marshal(filtered)
 	if err != nil {
-		diags.AddError("Error encoding config", err.Error())
+		diags.AddError("Error encoding configuration", err.Error())
 		return diags
 	}
-	model.Config = jsontypes.NewNormalizedValue(string(configJSON))
+	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
+}
+
+// UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
+func (r *lookupCacheResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return map[int64]resource.StateUpgrader{
+		0: rawStateUpgrader(r, renameAttributes(v0ConfigRename)),
+	}
 }

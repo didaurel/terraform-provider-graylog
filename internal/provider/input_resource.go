@@ -56,6 +56,7 @@ type inputResourceModel struct {
 	Configuration              jsontypes.Normalized `tfsdk:"configuration"`
 	SecretConfiguration        jsontypes.Normalized `tfsdk:"secret_configuration"`
 	SecretConfigurationVersion types.String         `tfsdk:"secret_configuration_version"`
+	SecretKeysSet              types.Set            `tfsdk:"secret_keys_set"`
 	CreatorUserID              types.String         `tfsdk:"creator_user_id"`
 	CreatedAt                  types.String         `tfsdk:"created_at"`
 	Started                    types.Bool           `tfsdk:"started"`
@@ -125,6 +126,13 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 			"secret_configuration_version": schema.StringAttribute{
 				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
 				Optional:    true,
+			},
+			// No UseStateForUnknown: the set changes when a secret key is
+			// added (see graylog_event_notification's secret_keys_set).
+			"secret_keys_set": schema.SetAttribute{
+				Description: "Encrypted configuration keys currently set on the Graylog side (never their values), as reported by Graylog. Informational: an encrypted key removed from secret_configuration stays set in Graylog (see secret_configuration).",
+				ElementType: types.StringType,
+				Computed:    true,
 			},
 			// No UseStateForUnknown here — a real user report (2026-12-21)
 			// confirmed Graylog re-stamps creator_user_id to whatever
@@ -640,13 +648,24 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 		return diags
 	}
 
+	// Graylog reports a set encrypted field as {"is_set": true} and omits
+	// an unset one (confirmed empirically, 2026-12-25).
 	public := make(map[string]interface{}, len(input.Attributes))
+	setKeys := []string{}
 	for k, v := range input.Attributes {
 		if encryptedKeys[k] {
+			if m, ok := v.(map[string]interface{}); ok {
+				if isSet, _ := m["is_set"].(bool); isSet {
+					setKeys = append(setKeys, k)
+				}
+			}
 			continue
 		}
 		public[k] = v
 	}
+	secretKeysSet, setDiags := types.SetValueFrom(ctx, types.StringType, setKeys)
+	diags.Append(setDiags...)
+	model.SecretKeysSet = secretKeysSet
 
 	// Graylog pads a minimal configuration back with extra keys at
 	// server-side defaults (confirmed empirically, 2026-12-21, via a real

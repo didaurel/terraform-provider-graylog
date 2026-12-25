@@ -2,7 +2,7 @@
 terraform import graylog_event_definition.example 5f3759df1234567890abcdef
 
 # The first "terraform plan" after import may show an in-place update
-# to "config": an import has no .tf config to compare against yet, so
+# to "configuration": an import has no .tf config to compare against yet, so
 # it reads back every key this provider knows about for the
 # definition's type, which can be more than your own .tf config
 # actually sets. This is expected — but it is NOT data-loss-free: that

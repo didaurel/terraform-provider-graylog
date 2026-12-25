@@ -69,7 +69,7 @@ func TestAccEventNotificationResourceHTTPMinimal(t *testing.T) {
 				Config: testAccProviderConfig() + testAccEventNotificationResourceHTTPMinimalConfig(title),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "title", title),
-					resource.TestCheckResourceAttr(resourceName, "config", `{"url":"https://example.invalid/webhook"}`),
+					resource.TestCheckResourceAttr(resourceName, "configuration", `{"url":"https://example.invalid/webhook"}`),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{
@@ -78,24 +78,24 @@ func TestAccEventNotificationResourceHTTPMinimal(t *testing.T) {
 				},
 			},
 			// See TestAccEventNotificationResourceEmailType's
-			// ImportState step for why "config" is excluded here too.
+			// ImportState step for why "configuration" is excluded here too.
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"config"},
+				ImportStateVerifyIgnore: []string{"configuration"},
 			},
 		},
 	})
 }
 
 // TestAccEventNotificationResourceWithSecretField proves the
-// secret_config split works end-to-end, same proof structure as
+// secret_configuration split works end-to-end, same proof structure as
 // graylog_input's TestAccInputResourceWithSecretField: ExpectEmptyPlan
 // after each apply shows there's no perpetual diff from a secret Graylog
 // never echoes back in plain form, config never contains the secret key,
 // and rotating the secret (new value, same version — since this
-// notification type's Update unconditionally resends secret_config,
+// notification type's Update unconditionally resends secret_configuration,
 // unlike graylog_input) still applies cleanly.
 func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 	resourceName := "graylog_event_notification.secret_test"
@@ -110,7 +110,7 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 				Config: testAccProviderConfig() + testAccEventNotificationResourceWithSecretConfig(title, "tf-acc-test-user:tf-acc-test-pass", "1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "title", title),
-					resource.TestCheckNoResourceAttr(resourceName, "secret_config"),
+					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
 					testAccCheckConfigExcludesKey(resourceName, "basic_auth"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -120,14 +120,14 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 				},
 			},
 			// Rotating the secret value without bumping the version:
-			// Update always resends secret_config here, so this must
+			// Update always resends secret_configuration here, so this must
 			// still apply correctly (the opposite of what graylog_input
 			// would do, where an unchanged version means the secret is
 			// never resent and the old value sticks server-side).
 			{
 				Config: testAccProviderConfig() + testAccEventNotificationResourceWithSecretConfig(title, "tf-acc-test-user:tf-acc-test-pass-2", "1"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckNoResourceAttr(resourceName, "secret_config"),
+					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
 					testAccCheckConfigExcludesKey(resourceName, "basic_auth"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -155,7 +155,7 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 // to assert a specific warning's text (same constraint as
 // TestAccEventNotificationResourceDuplicateSecretKey); the warning
 // text itself ("... is set on Graylog but not provided in
-// secret_config ...") was confirmed by eye via `TF_LOG=INFO`.
+// secret_configuration ...") was confirmed by eye via `TF_LOG=INFO`.
 func TestAccEventNotificationResourceSecretKeysSetTransitions(t *testing.T) {
 	resourceName := "graylog_event_notification.secret_clearing"
 	title := acctest.RandomWithPrefix("tf-acc-notif-secret-clear")
@@ -194,7 +194,7 @@ func TestAccEventNotificationResourceSecretKeysSetTransitions(t *testing.T) {
 
 // TestAccEventNotificationResourceSecretKeyInConfig mirrors
 // TestAccInputResourceSecretKeyInConfiguration: proves ModifyPlan catches
-// a secret key placed in "config" instead of "secret_config" before the
+// a secret key placed in "configuration" instead of "secret_configuration" before the
 // notification is ever created.
 func TestAccEventNotificationResourceSecretKeyInConfig(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-notif-misplaced-secret")
@@ -214,8 +214,8 @@ func TestAccEventNotificationResourceSecretKeyInConfig(t *testing.T) {
 }
 
 // TestAccEventNotificationResourceDuplicateSecretKey mirrors
-// TestAccInputResourceDuplicateSecretKey: a key present in both "config"
-// and "secret_config" only warns, it doesn't error the plan.
+// TestAccInputResourceDuplicateSecretKey: a key present in both "configuration"
+// and "secret_configuration" only warns, it doesn't error the plan.
 func TestAccEventNotificationResourceDuplicateSecretKey(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-notif-dup-secret")
 
@@ -263,7 +263,7 @@ func TestAccEventNotificationResourceEmailType(t *testing.T) {
 					},
 				},
 			},
-			// "config" is excluded from the comparison: an import's
+			// "configuration" is excluded from the comparison: an import's
 			// first Read has no model to reference (see
 			// filterToReference's doc comment), so it falls
 			// back to client.NotificationConfigKeys' full key list
@@ -276,7 +276,7 @@ func TestAccEventNotificationResourceEmailType(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"config"},
+				ImportStateVerifyIgnore: []string{"configuration"},
 			},
 		},
 	})
@@ -288,7 +288,7 @@ func testAccCheckConfigExcludesKey(resourceName, key string) resource.TestCheckF
 		if !ok {
 			return fmt.Errorf("resource not found: %s", resourceName)
 		}
-		config := rs.Primary.Attributes["config"]
+		config := rs.Primary.Attributes["configuration"]
 		if strings.Contains(config, key) {
 			return fmt.Errorf("config unexpectedly contains %q: %s", key, config)
 		}
@@ -318,7 +318,7 @@ resource "graylog_event_notification" "test" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                    = %q
     api_key_as_header      = false
     api_key                = ""
@@ -334,7 +334,7 @@ resource "graylog_event_notification" "http_minimal" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url = "https://example.invalid/webhook"
   })
 }
@@ -342,18 +342,18 @@ resource "graylog_event_notification" "http_minimal" {
 }
 
 // testAccEventNotificationResourceSecretClearingConfig returns a
-// http-notification-v1 config with secret_config set (withSecret=true)
+// http-notification-v1 config with secret_configuration set (withSecret=true)
 // or omitted entirely (withSecret=false), title/type/config otherwise
 // identical so the only real difference between the two plans is
-// secret_config/secret_config_version.
+// secret_configuration/secret_configuration_version.
 func testAccEventNotificationResourceSecretClearingConfig(title string, withSecret bool) string {
 	secretBlock := ""
 	if withSecret {
 		secretBlock = `
-  secret_config = jsonencode({
+  secret_configuration = jsonencode({
     basic_auth = "tf-acc-test-user:tf-acc-test-pass"
   })
-  secret_config_version = "1"
+  secret_configuration_version = "1"
 `
 	}
 	return fmt.Sprintf(`
@@ -361,7 +361,7 @@ resource "graylog_event_notification" "secret_clearing" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.invalid/webhook"
     api_key_as_header     = false
     api_key               = ""
@@ -377,17 +377,17 @@ resource "graylog_event_notification" "secret_test" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.invalid/webhook"
     api_key_as_header     = false
     api_key               = ""
     skip_tls_verification = false
   })
 
-  secret_config = jsonencode({
+  secret_configuration = jsonencode({
     basic_auth = %q
   })
-  secret_config_version = %q
+  secret_configuration_version = %q
 }
 `, title, basicAuth, version)
 }
@@ -398,7 +398,7 @@ resource "graylog_event_notification" "email_test" {
   title = %q
   type  = "email-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     email_recipients = ["tf-acc-test@example.invalid"]
   })
 }
@@ -411,7 +411,7 @@ resource "graylog_event_notification" "misplaced_secret" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.invalid/webhook"
     api_key_as_header     = false
     api_key               = ""
@@ -428,7 +428,7 @@ resource "graylog_event_notification" "dup_secret" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.invalid/webhook"
     api_key_as_header     = false
     api_key               = "duplicated-not-encrypted-value"
@@ -438,11 +438,11 @@ resource "graylog_event_notification" "dup_secret" {
   // "api_key" is not a secret field (per NotificationSecretKeys), so this
   // only exercises the duplicate-key warning, not the misplaced-secret
   // error.
-  secret_config = jsonencode({
+  secret_configuration = jsonencode({
     basic_auth = "tf-acc-test-user:tf-acc-test-pass"
     api_key    = "duplicated-not-encrypted-value"
   })
-  secret_config_version = "1"
+  secret_configuration_version = "1"
 }
 `, title)
 }

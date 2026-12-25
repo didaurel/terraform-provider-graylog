@@ -1,0 +1,182 @@
+package provider
+
+// Migration tests for the 0.2.0 schema version bump: each resource is
+// created with the last 0.1.x release from the registry (network access
+// needed, TF_ACC only), then planned with this provider. The plan must be
+// empty: the v0 -> v1 state upgrade (state_upgrade.go) renames the
+// attributes in state, so nothing changes in Graylog.
+
+import (
+	"math/rand"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+)
+
+// v0ProviderVersion is the 0.1.x release migrated from.
+const v0ProviderVersion = "0.1.9"
+
+var testAccV0Providers = map[string]resource.ExternalProvider{
+	"graylog": {Source: "didaurel/graylog", VersionConstraint: v0ProviderVersion},
+}
+
+// toV0Config rewrites a 0.2.0 config back to 0.1.x attribute names, only for
+// the top-level attributes (2-space indent) of resource blocks of type
+// resourceType: renames maps the 0.2.0 name to the 0.1.x one.
+func toV0Config(t *testing.T, hcl, resourceType string, renames map[string]string) string {
+	t.Helper()
+	header := regexp.MustCompile(`(?m)^resource "` + regexp.QuoteMeta(resourceType) + `" "[^"]+" \{$`)
+	lines := strings.Split(hcl, "\n")
+	inBlock, found := false, false
+	for i, line := range lines {
+		switch {
+		case header.MatchString(line):
+			inBlock, found = true, true
+		case inBlock && line == "}":
+			inBlock = false
+		case inBlock:
+			for newName, oldName := range renames {
+				prefix := "  " + newName
+				if strings.HasPrefix(line, prefix) && strings.HasPrefix(strings.TrimLeft(line[len(prefix):], " "), "=") {
+					lines[i] = "  " + oldName + line[len(prefix):]
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no resource %q block in config", resourceType)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// testAccMigrationSteps creates the resource with 0.1.x using v0Config,
+// then checks this provider plans no change with newConfig.
+func testAccMigrationSteps(v0Config, newConfig string, checks ...resource.TestCheckFunc) []resource.TestStep {
+	return []resource.TestStep{
+		{
+			ExternalProviders: testAccV0Providers,
+			Config:            testAccProviderConfig() + v0Config,
+		},
+		{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+			Config:                   testAccProviderConfig() + newConfig,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+			},
+			Check: resource.ComposeAggregateTestCheckFunc(checks...),
+		},
+	}
+}
+
+var (
+	v1ToV0Config       = map[string]string{"configuration": "config"}
+	v1ToV0SecretConfig = map[string]string{
+		"configuration":                "config",
+		"secret_configuration":         "secret_config",
+		"secret_configuration_version": "secret_config_version",
+	}
+)
+
+func TestAccMigrationV0EventDefinition(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-mig-eventdef")
+	cfg := testAccEventDefinitionResourceThresholdConfig(title)
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckEventDefinitionDestroy,
+		Steps: testAccMigrationSteps(
+			toV0Config(t, cfg, "graylog_event_definition", v1ToV0Config), cfg,
+			resource.TestCheckResourceAttrSet("graylog_event_definition.threshold", "configuration"),
+		),
+	})
+}
+
+func TestAccMigrationV0EventNotification(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-mig-notif")
+	cfg := testAccEventNotificationResourceWithSecretConfig(title, "tf-acc-test-user:tf-acc-test-pass", "1")
+	name := "graylog_event_notification.secret_test"
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		Steps: testAccMigrationSteps(
+			toV0Config(t, cfg, "graylog_event_notification", v1ToV0SecretConfig), cfg,
+			resource.TestCheckResourceAttrSet(name, "configuration"),
+			resource.TestCheckResourceAttr(name, "secret_configuration_version", "1"),
+			resource.TestCheckTypeSetElemAttr(name, "secret_keys_set.*", "basic_auth"),
+		),
+	})
+}
+
+func TestAccMigrationV0LookupCache(t *testing.T) {
+	name := acctest.RandomWithPrefix("tf-acc-mig-cache")
+	cfg := testAccLookupCacheResourceConfig(name, 1000)
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		Steps: testAccMigrationSteps(
+			toV0Config(t, cfg, "graylog_lookup_cache", v1ToV0Config), cfg,
+			resource.TestCheckResourceAttrSet("graylog_lookup_cache.test", "configuration"),
+		),
+	})
+}
+
+func TestAccMigrationV0LookupDataAdapter(t *testing.T) {
+	name := acctest.RandomWithPrefix("tf-acc-mig-adapter")
+	cfg := testAccLookupDataAdapterResourceSecretConfigConfig(name, "/tmp/tf-acc-lookup-secret.csv", "v1")
+	res := "graylog_lookup_data_adapter.secret_test"
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		Steps: testAccMigrationSteps(
+			toV0Config(t, cfg, "graylog_lookup_data_adapter", v1ToV0SecretConfig), cfg,
+			resource.TestCheckResourceAttrSet(res, "configuration"),
+			resource.TestCheckResourceAttr(res, "secret_configuration_version", "v1"),
+			resource.TestCheckTypeSetElemAttr(res, "secret_keys_set.*", "path"),
+		),
+	})
+}
+
+func TestAccMigrationV0Extractor(t *testing.T) {
+	base := acctest.RandomWithPrefix("tf-acc-mig-extractor")
+	port := 20000 + rand.Intn(10000)
+	cfg := testAccExtractorResourceConfig(base, base, port)
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		Steps: testAccMigrationSteps(
+			toV0Config(t, cfg, "graylog_extractor", map[string]string{"configuration": "extractor_config"}), cfg,
+			resource.TestCheckResourceAttrSet("graylog_extractor.test", "configuration"),
+		),
+	})
+}
+
+// TestToV0Config checks the HCL rewrite itself: only the targeted
+// resource's own top-level attributes are renamed.
+func TestToV0Config(t *testing.T) {
+	in := `
+resource "graylog_input" "i" {
+  configuration = jsonencode({})
+}
+
+resource "graylog_extractor" "e" {
+  configuration   = jsonencode({
+    configuration = "nested, untouched"
+  })
+  configuration_x = 1
+}
+`
+	want := `
+resource "graylog_input" "i" {
+  configuration = jsonencode({})
+}
+
+resource "graylog_extractor" "e" {
+  extractor_config   = jsonencode({
+    configuration = "nested, untouched"
+  })
+  configuration_x = 1
+}
+`
+	if got := toV0Config(t, in, "graylog_extractor", map[string]string{"configuration": "extractor_config"}); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

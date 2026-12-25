@@ -170,13 +170,13 @@ func TestSecretsToBeCleared(t *testing.T) {
 			want:          nil,
 		},
 		{
-			name:          "one key missing from secret_config",
+			name:          "one key missing from secret_configuration",
 			previouslySet: []string{"basic_auth", "api_secret"},
 			provided:      map[string]bool{"basic_auth": true},
 			want:          []string{"api_secret"},
 		},
 		{
-			name:          "secret_config empty or unset",
+			name:          "secret_configuration empty or unset",
 			previouslySet: []string{"basic_auth"},
 			provided:      map[string]bool{},
 			want:          []string{"basic_auth"},

@@ -170,6 +170,8 @@ func TestAccInputResourceWithSecretField(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "title", title),
 					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
 					testAccCheckConfigurationExcludesKey(resourceName, "tls_key_password"),
+					resource.TestCheckResourceAttr(resourceName, "secret_keys_set.#", "1"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "secret_keys_set.*", "tls_key_password"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{

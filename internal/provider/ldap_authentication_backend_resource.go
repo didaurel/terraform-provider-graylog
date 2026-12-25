@@ -7,19 +7,19 @@
 // Directory), since only LDAP has been empirically verified so far.
 //
 // system_user_password_wo is WriteOnly (same idiom as graylog_input's
-// secret_configuration and graylog_event_notification's secret_config),
+// secret_configuration and graylog_event_notification's secret_configuration),
 // not just Sensitive — audit n°28's finding on the first version of this
 // resource, which stored it in plaintext in state via a plain Sensitive
 // string. Confirmed empirically (2026-12-16) that Graylog CLEARS the bind
 // password when a PUT omits it entirely (is_set flips to false right in
 // the PUT response, same behavior as graylog_event_notification's
-// secret_config, NOT graylog_input's secret_configuration, which
-// preserves an omitted field) — so, like secret_config,
+// secret_configuration, NOT graylog_input's, which preserves an omitted
+// field) — so, like event_notification's secret_configuration,
 // system_user_password_wo must be resent on every Update for as long as
 // it should stay set, not just when system_user_password_wo_version
-// changes. Unlike secret_config, Graylog's response DOES carry a live
-// is_set signal here (system_user_password_set, Computed, read from it on
-// every Read), so ModifyPlan's clearing warning is based on server truth
+// changes. Unlike lookup_data_adapter's secret_configuration, Graylog's
+// response DOES carry a live is_set signal here (system_user_password_set,
+// Computed, read from it on every Read), so ModifyPlan's clearing warning is based on server truth
 // rather than what this provider last sent.
 package provider
 

@@ -32,6 +32,6 @@ output "example_cache_name" {
 
 ### Read-Only
 
-- `config` (String, Sensitive) Type-specific configuration, as a JSON object. Marked sensitive, same reasoning as graylog_lookup_cache's own config attribute.
+- `configuration` (String, Sensitive) Type-specific configuration, as a JSON object. Marked sensitive, same reasoning as graylog_lookup_cache's own configuration attribute.
 - `description` (String) Description of the cache
 - `name` (String) Unique name of the cache, referenced by graylog_lookup_table's cache_id (via this data source's id, not this name)

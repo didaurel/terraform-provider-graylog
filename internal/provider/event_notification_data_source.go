@@ -3,7 +3,7 @@
 //
 // Looked up by title OR id — title alone can be ambiguous, since Graylog
 // does not enforce notification title uniqueness (see
-// GetEventNotificationByTitle). Does not expose secret_config (this data
+// GetEventNotificationByTitle). Does not expose secret_configuration (this data
 // source has nothing to write), only secret_keys_set — the same
 // is_set-derived informational set graylog_event_notification itself
 // exposes, so a reader can at least tell whether a secret is configured
@@ -49,7 +49,7 @@ type eventNotificationDataSourceModel struct {
 	Title         types.String         `tfsdk:"title"`
 	Description   types.String         `tfsdk:"description"`
 	Type          types.String         `tfsdk:"type"`
-	Config        jsontypes.Normalized `tfsdk:"config"`
+	Configuration jsontypes.Normalized `tfsdk:"configuration"`
 	SecretKeysSet types.Set            `tfsdk:"secret_keys_set"`
 }
 
@@ -97,7 +97,7 @@ func (d *eventNotificationDataSource) Schema(ctx context.Context, req datasource
 				Description: "Notification type (e.g. 'http-notification-v1')",
 				Computed:    true,
 			},
-			"config": schema.StringAttribute{
+			"configuration": schema.StringAttribute{
 				Description: "Notification-type-specific configuration, as a JSON object, excluding secret/encrypted fields",
 				CustomType:  jsontypes.NormalizedType{},
 				Computed:    true,
@@ -179,20 +179,20 @@ func (d *eventNotificationDataSource) Read(ctx context.Context, req datasource.R
 		}
 		public[k] = v
 	}
-	// config.Config is still null here (Computed-only, nothing for the
+	// config.Configuration is still null here (Computed-only, nothing for the
 	// caller to have set) — filterToReference always falls back to
 	// client.NotificationConfigKeys, same as an import's first Read (see
 	// that function's doc comment in config_filter.go).
-	public = filterToReference(public, config.Config, func() (map[string]bool, bool) {
+	public = filterToReference(public, config.Configuration, func() (map[string]bool, bool) {
 		return client.NotificationConfigKeys(notifType)
 	})
 
 	configJSON, err := json.Marshal(public)
 	if err != nil {
-		resp.Diagnostics.AddError("Error encoding config", err.Error())
+		resp.Diagnostics.AddError("Error encoding configuration", err.Error())
 		return
 	}
-	config.Config = jsontypes.NewNormalizedValue(string(configJSON))
+	config.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 
 	secretKeysSet, diags := types.SetValueFrom(ctx, types.StringType, setKeys)
 	resp.Diagnostics.Append(diags...)

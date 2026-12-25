@@ -105,7 +105,7 @@ resource "graylog_extractor" "test" {
   source_field    = "message"
   target_field    = "extracted"
 
-  extractor_config = jsonencode({
+  configuration = jsonencode({
     regex_value = "(\\d+)"
   })
 

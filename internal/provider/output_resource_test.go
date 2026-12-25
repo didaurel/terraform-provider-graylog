@@ -160,6 +160,8 @@ func TestAccOutputResourceSecretConfiguration(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "configuration", `{"hostname":"relay.example.com","port":12201,"protocol":"UDP"}`),
 					resource.TestCheckNoResourceAttr(resourceName, "secret_configuration"),
 					testAccCheckOutputSecretValue(resourceName, "dummy-key-1"),
+					resource.TestCheckResourceAttr(resourceName, "secret_keys_set.#", "1"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "secret_keys_set.*", "tls_trust_cert_chain"),
 					testAccCheckStateHasNoValue(resourceName, "dummy-key"),
 				),
 			},

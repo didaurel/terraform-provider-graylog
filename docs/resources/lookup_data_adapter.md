@@ -24,7 +24,7 @@ resource "graylog_lookup_data_adapter" "example" {
   description = "Looks up values from a CSV file"
   name        = "example_csv_adapter"
 
-  config = jsonencode({
+  configuration = jsonencode({
     type           = "csvfile"
     path           = "/etc/graylog/lookup-table.csv"
     separator      = ","
@@ -41,7 +41,7 @@ resource "graylog_lookup_data_adapter" "example" {
 
 ### Required
 
-- `config` (String, Sensitive) Type-specific configuration, as a JSON object (use jsonencode(...)), including "type" (e.g. "csvfile"), EXCLUDING any secret/credential field — put those in secret_config instead. Keys vary entirely by type, and some are required while others are optional with a Graylog-side default — an omitted required key fails with a clear "Missing required properties" error at apply time. See GET /system/lookup/types/adapters on your instance for each type's real field names and defaults. Marked sensitive since some types' config carries credentials with no reliable way to tell which from this attribute alone.
+- `configuration` (String, Sensitive) Type-specific configuration, as a JSON object (use jsonencode(...)), including "type" (e.g. "csvfile"), EXCLUDING any secret/credential field — put those in secret_configuration instead. Keys vary entirely by type, and some are required while others are optional with a Graylog-side default — an omitted required key fails with a clear "Missing required properties" error at apply time. See GET /system/lookup/types/adapters on your instance for each type's real field names and defaults. Marked sensitive since some types' config carries credentials with no reliable way to tell which from this attribute alone.
 - `description` (String) Description of the data adapter
 - `name` (String) Unique name of the data adapter, referenced by graylog_lookup_table's data_adapter_id (via this resource's id, not this name)
 - `title` (String) Title of the data adapter
@@ -53,14 +53,14 @@ resource "graylog_lookup_data_adapter" "example" {
 - `custom_error_ttl` (Number) Duration to cache failed lookups for, when custom_error_ttl_enabled is true (paired with custom_error_ttl_unit)
 - `custom_error_ttl_enabled` (Boolean) Whether to cache failed lookups for a custom duration (custom_error_ttl/custom_error_ttl_unit) instead of Graylog's default. Defaults to false.
 - `custom_error_ttl_unit` (String) Unit for custom_error_ttl (e.g. 'SECONDS', 'MINUTES')
-- `secret_config` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/credential config keys for this adapter type (e.g. an API key or bind password), as a JSON object. WriteOnly: never stored in plan or state. Graylog has no server-side notion of "secret" for this resource — nothing stops you from putting these keys in config instead, but they would then be stored in plaintext in state, which secret_config exists to avoid. Resent on every update as long as it should stay set — this is a full-replace PUT, so omitting it here clears it in Graylog, it is not preserved (see client.DataAdapter's doc comment). A key set here must not also appear in config. Known gap: a `terraform import` of a pre-existing adapter pulls its current config, secret keys included, into state on that one first Read (no reference yet to filter against) — apply this resource with the real secret keys declared here afterward to clear that from state.
-- `secret_config_version` (String) Arbitrary value; bump it to signal that secret_config should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_config's value changes, since a write-only value alone never produces a diff.
+- `secret_configuration` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/credential config keys for this adapter type (e.g. an API key or bind password), as a JSON object. WriteOnly: never stored in plan or state. Graylog has no server-side notion of "secret" for this resource — nothing stops you from putting these keys in configuration instead, but they would then be stored in plaintext in state, which secret_configuration exists to avoid. Resent on every update as long as it should stay set — this is a full-replace PUT, so omitting it here clears it in Graylog, it is not preserved (see client.DataAdapter's doc comment). A key set here must not also appear in configuration. Known gap: a `terraform import` of a pre-existing adapter pulls its current config, secret keys included, into state on that one first Read (no reference yet to filter against) — apply this resource with the real secret keys declared here afterward to clear that from state.
+- `secret_configuration_version` (String) Arbitrary value; bump it to signal that secret_configuration should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_configuration's value changes, since a write-only value alone never produces a diff.
 
 ### Read-Only
 
 - `content_pack` (String) ID of the content pack this data adapter was installed from, if any (always null for data adapters managed by this provider)
 - `id` (String) Server-assigned data adapter ID (used for import)
-- `secret_keys_set` (Set of String) Secret config keys this provider has set on the Graylog side so far (never their values) — informational, used by ModifyPlan's clearing warning. Reflects what this resource itself last sent, not anything Graylog reports back (see secret_config's description).
+- `secret_keys_set` (Set of String) Secret config keys this provider has set on the Graylog side so far (never their values) — informational, used by ModifyPlan's clearing warning. Reflects what this resource itself last sent, not anything Graylog reports back (see secret_configuration's description).
 
 ## Import
 

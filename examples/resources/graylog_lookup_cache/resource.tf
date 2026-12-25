@@ -10,7 +10,7 @@ resource "graylog_lookup_cache" "example" {
   description = "Caches lookups for 60 seconds"
   name        = "example_cache"
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                     = "guava_cache"
     max_size                 = 1000
     expire_after_access      = 60

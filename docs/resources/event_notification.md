@@ -21,7 +21,7 @@ resource "graylog_event_notification" "webhook" {
   # Graylog's event notification documentation for the type you're using.
   # This provider's known secret fields: http-notification-v1
   # (basic_auth, api_secret) and email-notification-v1 (none).
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.com/webhook"
     api_key_as_header     = false
     api_key               = ""
@@ -31,28 +31,28 @@ resource "graylog_event_notification" "webhook" {
 
 # A notification type with a secret/encrypted configuration field (HTTP
 # basic auth, an API secret, ...) splits that field out into
-# secret_config instead of config.
+# secret_configuration instead of config.
 #
 # Unlike graylog_input's secret_configuration, this MUST be resent on
 # every apply as long as it should stay set — Graylog clears an omitted
 # secret field here instead of preserving it, so bumping
-# secret_config_version is only needed to force an update when nothing
+# secret_configuration_version is only needed to force an update when nothing
 # else in the resource changed.
 resource "graylog_event_notification" "webhook_with_auth" {
   title = "On-call webhook (authenticated)"
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.com/webhook"
     api_key_as_header     = false
     api_key               = ""
     skip_tls_verification = false
   })
 
-  secret_config = jsonencode({
+  secret_configuration = jsonencode({
     basic_auth = "${var.webhook_username}:${var.webhook_password}"
   })
-  secret_config_version = "1"
+  secret_configuration_version = "1"
 }
 
 variable "webhook_username" {
@@ -67,7 +67,7 @@ variable "webhook_password" {
 
 # email-notification-v1 has no secret config fields (confirmed
 # empirically — its full response has no {"is_set": ...}-shaped field
-# anywhere), so no secret_config is needed. Any field Graylog's own
+# anywhere), so no secret_configuration is needed. Any field Graylog's own
 # "Unable to map property" error confirmed to exist for this type
 # (sender, subject, cc_emails, bcc_emails, body_template, ...) can be
 # set here — this provider filters the response against whatever keys
@@ -77,7 +77,7 @@ resource "graylog_event_notification" "email" {
   title = "On-call email"
   type  = "email-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     email_recipients = ["oncall@example.com"]
     # $${...} escapes a literal "${...}" so Terraform doesn't try to
     # interpolate it — this placeholder is Graylog's own template
@@ -93,7 +93,7 @@ resource "graylog_event_notification" "email" {
 
 ### Required
 
-- `config` (String) Notification-type-specific configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above) and any secret/encrypted fields — put those in secret_config instead. Keys vary entirely by notification type; check Graylog's own event notification documentation for the type you're using. As of this writing this provider knows the secret fields of two types: http-notification-v1 (basic_auth, api_secret) and email-notification-v1 (none — it has no secret fields at all). Any other type works too, just without ModifyPlan's misplaced-secret-field protection until its secret fields (if any) are added.
+- `configuration` (String) Notification-type-specific configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above) and any secret/encrypted fields — put those in secret_configuration instead. Keys vary entirely by notification type; check Graylog's own event notification documentation for the type you're using. As of this writing this provider knows the secret fields of two types: http-notification-v1 (basic_auth, api_secret) and email-notification-v1 (none — it has no secret fields at all). Any other type works too, just without ModifyPlan's misplaced-secret-field protection until its secret fields (if any) are added.
 - `title` (String) Title of the notification
 - `type` (String) Notification type (e.g. 'http-notification-v1'). Unlike graylog_input, Graylog nests this inside the config object on the wire; it's a separate attribute here for the same ergonomic reasons as graylog_input's type.
 
@@ -102,8 +102,8 @@ resource "graylog_event_notification" "email" {
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
 - `description` (String) Description of the notification. Defaults to "".
-- `secret_config` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in config — omitting it here clears it in Graylog (confirmed empirically), it is not preserved. If a secret was set on Graylog outside this resource (the Graylog UI, or a pre-existing notification being imported) and secret_config is left unset here, an Update WILL silently clear it — ModifyPlan warns about this using secret_keys_set, below.
-- `secret_config_version` (String) Arbitrary value; bump it to signal that secret_config should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_config's value changes, since a write-only value alone never produces a diff.
+- `secret_configuration` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret/encrypted notification-type-specific configuration keys (e.g. http-notification-v1's basic_auth), as a JSON object. WriteOnly: never stored in plan or state. Unlike graylog_input's secret_configuration, this is resent on every update as long as it's set in your Terraform configuration — omitting it here clears it in Graylog (confirmed empirically), it is not preserved. If a secret was set on Graylog outside this resource (the Graylog UI, or a pre-existing notification being imported) and secret_configuration is left unset here, an Update WILL silently clear it — ModifyPlan warns about this using secret_keys_set, below.
+- `secret_configuration_version` (String) Arbitrary value; bump it to signal that secret_configuration should be re-applied after a plan where it's otherwise unchanged. Required to trigger an update when only secret_configuration's value changes, since a write-only value alone never produces a diff.
 
 ### Read-Only
 
@@ -121,15 +121,15 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 terraform import graylog_event_notification.webhook 5f3759df1234567890abcdef
 
 # The first "terraform plan" after import may show an in-place update
-# to "config": an import has no .tf config to compare against yet, so
+# to "configuration": an import has no .tf config to compare against yet, so
 # it reads back every key this provider knows about for the
 # notification's type, which can be more than your own .tf config
 # actually sets. This is expected — but it is NOT data-loss-free: that
 # next apply resets every key not in your .tf to Graylog's own default
 # (e.g. a custom body_template set through the Graylog UI), and clears
-# any secret (basic_auth, ...) not provided in secret_config — Graylog
+# any secret (basic_auth, ...) not provided in secret_configuration — Graylog
 # wipes an omitted secret on update rather than preserving it. Copy
-# whatever you want to keep into your .tf (and secret_config) before
+# whatever you want to keep into your .tf (and secret_configuration) before
 # applying — ModifyPlan warns about the secret case specifically, via
 # secret_keys_set.
 ```
