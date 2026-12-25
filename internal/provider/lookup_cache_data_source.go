@@ -39,11 +39,11 @@ type lookupCacheDataSource struct {
 }
 
 type lookupCacheDataSourceModel struct {
-	ID          types.String         `tfsdk:"id"`
-	Title       types.String         `tfsdk:"title"`
-	Description types.String         `tfsdk:"description"`
-	Name        types.String         `tfsdk:"name"`
-	Config      jsontypes.Normalized `tfsdk:"config"`
+	ID            types.String         `tfsdk:"id"`
+	Title         types.String         `tfsdk:"title"`
+	Description   types.String         `tfsdk:"description"`
+	Name          types.String         `tfsdk:"name"`
+	Configuration jsontypes.Normalized `tfsdk:"configuration"`
 }
 
 func NewLookupCacheDataSource() datasource.DataSource {
@@ -85,8 +85,8 @@ func (d *lookupCacheDataSource) Schema(ctx context.Context, req datasource.Schem
 				Description: "Unique name of the cache, referenced by graylog_lookup_table's cache_id (via this data source's id, not this name)",
 				Computed:    true,
 			},
-			"config": schema.StringAttribute{
-				Description: "Type-specific configuration, as a JSON object. Marked sensitive, same reasoning as graylog_lookup_cache's own config attribute.",
+			"configuration": schema.StringAttribute{
+				Description: "Type-specific configuration, as a JSON object. Marked sensitive, same reasoning as graylog_lookup_cache's own configuration attribute.",
 				CustomType:  jsontypes.NormalizedType{},
 				Computed:    true,
 				Sensitive:   true,
@@ -144,10 +144,10 @@ func (d *lookupCacheDataSource) Read(ctx context.Context, req datasource.ReadReq
 
 	configJSON, err := json.Marshal(cache.Config)
 	if err != nil {
-		resp.Diagnostics.AddError("Error encoding config", err.Error())
+		resp.Diagnostics.AddError("Error encoding configuration", err.Error())
 		return
 	}
-	config.Config = jsontypes.NewNormalizedValue(string(configJSON))
+	config.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, config)...)
 }

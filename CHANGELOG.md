@@ -2,9 +2,23 @@
 
 ## Unreleased
 
+BREAKING CHANGES:
+
+* Attribute renames, so every resource names its JSON configuration the same way as `graylog_input` and `graylog_output`. Existing state is migrated automatically on the first plan (schema version 1); only your `.tf` files need updating:
+  * `graylog_event_definition`, `graylog_lookup_cache`: `config` → `configuration`.
+  * `graylog_event_notification`, `graylog_lookup_data_adapter`: `config` → `configuration`, `secret_config` → `secret_configuration`, `secret_config_version` → `secret_configuration_version`.
+  * `graylog_extractor`: `extractor_config` → `configuration`.
+  * The matching data sources (`graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`, `graylog_extractor`) expose `configuration` instead of `config` / `extractor_config`.
+
+ENHANCEMENTS:
+
+* `graylog_input`: new computed `secret_keys_set`, the encrypted configuration keys Graylog reports as set (never their values).
+* `graylog_output`: new computed `secret_keys_set`, the `secret_configuration` keys sent on the last create/update (Graylog has no notion of a secret output field to read it back from). Since Read can't compute it, it stays null for an imported output and for any output created with 0.1.x, until its next apply.
+
 BUG FIXES:
 
-* `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`: keys that Graylog adds inside nested objects of `config` no longer cause a diff or a failed apply. For example, an aggregation `series` entry written without `field` (`count`) or without `whole_number` (`avg`) made the apply fail with "Provider produced inconsistent result after apply". Only top-level keys were filtered before; nested objects and same-length arrays are now filtered against your config too.
+* `graylog_input`: an input could stay stopped after an apply although `started = true`. Updating a running input (or its static fields) makes Graylog restart it asynchronously, and a start request sent during that restart was lost. The provider now waits for the run state to settle after each create/update, and resends start/stop if it doesn't match `started` (up to 3 times). This adds a fraction of a second to each input create/update.
+* `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`: keys that Graylog adds inside nested objects of the JSON configuration no longer cause a diff or a failed apply. For example, an aggregation `series` entry written without `field` (`count`) or without `whole_number` (`avg`) made the apply fail with "Provider produced inconsistent result after apply". Only top-level keys were filtered before; nested objects and same-length arrays are now filtered against your config too.
 
 ## 0.1.9 (December 24, 2026)
 

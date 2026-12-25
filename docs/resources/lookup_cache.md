@@ -25,7 +25,7 @@ resource "graylog_lookup_cache" "example" {
   description = "Caches lookups for 60 seconds"
   name        = "example_cache"
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                     = "guava_cache"
     max_size                 = 1000
     expire_after_access      = 60
@@ -40,7 +40,7 @@ resource "graylog_lookup_cache" "example" {
 
 ### Required
 
-- `config` (String, Sensitive) Type-specific configuration, as a JSON object (use jsonencode(...)), including "type" ("guava_cache" or "none"). guava_cache requires max_size, expire_after_access(_unit) and expire_after_write — other keys are optional with a Graylog-side default and don't need to be set (an omitted required key fails with a clear "Missing required properties" error at apply time). See GET /system/lookup/types/caches on your instance for real field names and defaults. Marked sensitive for consistency with graylog_lookup_data_adapter, even though neither built-in cache type carries credentials today.
+- `configuration` (String, Sensitive) Type-specific configuration, as a JSON object (use jsonencode(...)), including "type" ("guava_cache" or "none"). guava_cache requires max_size, expire_after_access(_unit) and expire_after_write — other keys are optional with a Graylog-side default and don't need to be set (an omitted required key fails with a clear "Missing required properties" error at apply time). See GET /system/lookup/types/caches on your instance for real field names and defaults. Marked sensitive for consistency with graylog_lookup_data_adapter, even though neither built-in cache type carries credentials today.
 - `description` (String) Description of the cache
 - `name` (String) Unique name of the cache, referenced by graylog_lookup_table's cache_id (via this resource's id, not this name)
 - `title` (String) Title of the cache

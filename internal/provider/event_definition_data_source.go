@@ -54,7 +54,7 @@ type eventDefinitionDataSourceModel struct {
 	NotificationGracePeriodMs types.Int64                               `tfsdk:"notification_grace_period_ms"`
 	NotificationBacklogSize   types.Int64                               `tfsdk:"notification_backlog_size"`
 	Notifications             []eventDefinitionNotificationHandlerModel `tfsdk:"notifications"`
-	Config                    jsontypes.Normalized                      `tfsdk:"config"`
+	Configuration             jsontypes.Normalized                      `tfsdk:"configuration"`
 }
 
 func NewEventDefinitionDataSource() datasource.DataSource {
@@ -101,7 +101,7 @@ func (d *eventDefinitionDataSource) Schema(ctx context.Context, req datasource.S
 				Description: "Processor type (e.g. 'aggregation-v1')",
 				Computed:    true,
 			},
-			"config": schema.StringAttribute{
+			"configuration": schema.StringAttribute{
 				Description: "Processor-type-specific condition configuration, as a JSON object, excluding 'type'",
 				CustomType:  jsontypes.NormalizedType{},
 				Computed:    true,
@@ -210,19 +210,19 @@ func (d *eventDefinitionDataSource) Read(ctx context.Context, req datasource.Rea
 	processorType, _ := definition.Config["type"].(string)
 	config.Type = types.StringValue(processorType)
 
-	// config.Config is still null here (Computed-only) — filterToReference
+	// config.Configuration is still null here (Computed-only) — filterToReference
 	// always falls back to client.EventDefinitionConfigKeys, same as an
 	// import's first Read (see that function's doc comment in
 	// config_filter.go).
-	filtered := filterToReference(definition.Config, config.Config, func() (map[string]bool, bool) {
+	filtered := filterToReference(definition.Config, config.Configuration, func() (map[string]bool, bool) {
 		return client.EventDefinitionConfigKeys(processorType)
 	})
 	configJSON, err := json.Marshal(filtered)
 	if err != nil {
-		resp.Diagnostics.AddError("Error encoding config", err.Error())
+		resp.Diagnostics.AddError("Error encoding configuration", err.Error())
 		return
 	}
-	config.Config = jsontypes.NewNormalizedValue(string(configJSON))
+	config.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, config)...)
 }

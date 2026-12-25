@@ -77,7 +77,7 @@ resource "graylog_lookup_cache" "test" {
   description = "Created by an acceptance test"
   name        = %[1]q
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                     = "guava_cache"
     max_size                 = %[2]d
     expire_after_access      = 60

@@ -33,7 +33,7 @@ output "example_event_definition_state" {
 ### Read-Only
 
 - `alert` (Boolean) Whether this event definition represents an alert
-- `config` (String) Processor-type-specific condition configuration, as a JSON object, excluding 'type'
+- `configuration` (String) Processor-type-specific condition configuration, as a JSON object, excluding 'type'
 - `description` (String) Description of the event definition
 - `notification_backlog_size` (Number) Number of messages included as context in a firing notification
 - `notification_grace_period_ms` (Number) Minimum time (ms) between two notifications for the same event key

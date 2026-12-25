@@ -32,7 +32,7 @@ output "example_notification_type" {
 
 ### Read-Only
 
-- `config` (String) Notification-type-specific configuration, as a JSON object, excluding secret/encrypted fields
+- `configuration` (String) Notification-type-specific configuration, as a JSON object, excluding secret/encrypted fields
 - `description` (String) Description of the notification
 - `secret_keys_set` (Set of String) Which of this notification's secret/encrypted config keys (per client.NotificationSecretKeys) are currently set, without revealing their values
 - `type` (String) Notification type (e.g. 'http-notification-v1')

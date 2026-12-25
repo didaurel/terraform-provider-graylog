@@ -2,7 +2,7 @@ resource "graylog_event_notification" "webhook" {
   title = "On-call webhook"
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.com/webhook"
     api_key_as_header     = false
     api_key               = ""
@@ -32,7 +32,7 @@ resource "graylog_event_definition" "example" {
   state    = "ENABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query    = "level:ERROR"
     streams  = [] # empty = search across all streams
     group_by = []
@@ -83,7 +83,7 @@ resource "graylog_event_definition" "cron_example" {
   state    = "ENABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query               = ""
     streams             = []
     group_by            = []

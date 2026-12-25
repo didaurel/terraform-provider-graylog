@@ -43,17 +43,17 @@ type extractorDataSource struct {
 
 // extractorDataSourceModel maps the schema.
 type extractorDataSourceModel struct {
-	ID              types.String         `tfsdk:"id"`
-	InputID         types.String         `tfsdk:"input_id"`
-	Title           types.String         `tfsdk:"title"`
-	Type            types.String         `tfsdk:"type"`
-	CursorStrategy  types.String         `tfsdk:"cursor_strategy"`
-	SourceField     types.String         `tfsdk:"source_field"`
-	TargetField     types.String         `tfsdk:"target_field"`
-	ExtractorConfig jsontypes.Normalized `tfsdk:"extractor_config"`
-	Converters      jsontypes.Normalized `tfsdk:"converters"`
-	ConditionType   types.String         `tfsdk:"condition_type"`
-	ConditionValue  types.String         `tfsdk:"condition_value"`
+	ID             types.String         `tfsdk:"id"`
+	InputID        types.String         `tfsdk:"input_id"`
+	Title          types.String         `tfsdk:"title"`
+	Type           types.String         `tfsdk:"type"`
+	CursorStrategy types.String         `tfsdk:"cursor_strategy"`
+	SourceField    types.String         `tfsdk:"source_field"`
+	TargetField    types.String         `tfsdk:"target_field"`
+	Configuration  jsontypes.Normalized `tfsdk:"configuration"`
+	Converters     jsontypes.Normalized `tfsdk:"converters"`
+	ConditionType  types.String         `tfsdk:"condition_type"`
+	ConditionValue types.String         `tfsdk:"condition_value"`
 }
 
 func NewExtractorDataSource() datasource.DataSource {
@@ -112,7 +112,7 @@ func (d *extractorDataSource) Schema(ctx context.Context, req datasource.SchemaR
 				Description: "Message field the extracted value is written to",
 				Computed:    true,
 			},
-			"extractor_config": schema.StringAttribute{
+			"configuration": schema.StringAttribute{
 				Description: "Extractor-type-specific configuration, as a JSON object",
 				CustomType:  jsontypes.NormalizedType{},
 				Computed:    true,
@@ -190,10 +190,10 @@ func (d *extractorDataSource) Read(ctx context.Context, req datasource.ReadReque
 
 	configJSON, err := json.Marshal(extractor.ExtractorConfig)
 	if err != nil {
-		resp.Diagnostics.AddError("Error encoding extractor_config", err.Error())
+		resp.Diagnostics.AddError("Error encoding configuration", err.Error())
 		return
 	}
-	config.ExtractorConfig = jsontypes.NewNormalizedValue(string(configJSON))
+	config.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 
 	convertersJSON, err := json.Marshal(extractor.Converters)
 	if err != nil {

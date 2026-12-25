@@ -56,6 +56,7 @@ type inputResourceModel struct {
 	Configuration              jsontypes.Normalized `tfsdk:"configuration"`
 	SecretConfiguration        jsontypes.Normalized `tfsdk:"secret_configuration"`
 	SecretConfigurationVersion types.String         `tfsdk:"secret_configuration_version"`
+	SecretKeysSet              types.Set            `tfsdk:"secret_keys_set"`
 	CreatorUserID              types.String         `tfsdk:"creator_user_id"`
 	CreatedAt                  types.String         `tfsdk:"created_at"`
 	Started                    types.Bool           `tfsdk:"started"`
@@ -125,6 +126,13 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 			"secret_configuration_version": schema.StringAttribute{
 				Description: "Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.",
 				Optional:    true,
+			},
+			// No UseStateForUnknown: the set changes when a secret key is
+			// added (see graylog_event_notification's secret_keys_set).
+			"secret_keys_set": schema.SetAttribute{
+				Description: "Encrypted configuration keys currently set on the Graylog side (never their values), as reported by Graylog. Informational: an encrypted key removed from secret_configuration stays set in Graylog (see secret_configuration).",
+				ElementType: types.StringType,
+				Computed:    true,
 			},
 			// No UseStateForUnknown here — a real user report (2026-12-21)
 			// confirmed Graylog re-stamps creator_user_id to whatever
@@ -291,28 +299,18 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 	// not just "not started yet" (InputStateListener logged
 	// STARTING -> RUNNING -> STOPPING -> STOPPED -> STARTING ->
 	// STOPPING -> STOPPED -> TERMINATED -> RUNNING -> TERMINATED for
-	// two back-to-back static field adds on one input). Asserting the
-	// desired run state AFTER static fields are set, unconditionally
-	// rather than only ever stopping when Started is false, is what
-	// actually fixes this: Start is idempotent-safe to call on an
-	// already-running input, so this costs nothing in the common case
-	// and recovers from the TERMINATED case when it happens.
-	if plan.Started.ValueBool() {
-		if err := r.client.StartInputCluster(ctx, created.ID); err != nil {
-			resp.Diagnostics.AddError(
-				"Error starting input",
-				fmt.Sprintf("Input %s was created but could not be started: %s", created.ID, err),
-			)
-			return
-		}
-	} else {
-		if err := r.client.StopInputCluster(ctx, created.ID); err != nil {
-			resp.Diagnostics.AddError(
-				"Error stopping input",
-				fmt.Sprintf("Input %s was created but could not be stopped: %s", created.ID, err),
-			)
-			return
-		}
+	// two back-to-back static field adds on one input). So the desired
+	// run state is asserted AFTER static fields are set, whatever Started
+	// is: settleInputRunState waits for those restart cycles to finish,
+	// then (re)sends start/stop only if the settled state is wrong, which
+	// also recovers from TERMINATED (see input_run_state.go).
+	states, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error changing input run state",
+			fmt.Sprintf("Input %s was created but its run state could not be set: %s", created.ID, err),
+		)
+		return
 	}
 
 	refreshed, err := r.client.GetInput(ctx, created.ID)
@@ -320,15 +318,6 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.AddError(
 			"Error reading input",
 			fmt.Sprintf("Could not read input %s after setting static fields: %s", created.ID, err),
-		)
-		return
-	}
-
-	states, err := waitForInputPresence(ctx, r.client, created.ID)
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error reading input state",
-			fmt.Sprintf("Could not read run state for input %s: %s", created.ID, err),
 		)
 		return
 	}
@@ -473,11 +462,9 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// restart cycle, and the toDelete/toUpsert loops above can fire
 	// several of those in quick succession, which can leave the input
 	// TERMINATED even when the desired started value never changed.
-	if plan.Started.ValueBool() {
-		err = r.client.StartInputCluster(ctx, state.ID.ValueString())
-	} else {
-		err = r.client.StopInputCluster(ctx, state.ID.ValueString())
-	}
+	// The PUT above also restarts a running input asynchronously: a start
+	// sent during that restart can be lost (see input_run_state.go).
+	states, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
@@ -491,15 +478,6 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError(
 			"Error reading input",
 			fmt.Sprintf("Could not read input %s after setting static fields: %s", state.ID.ValueString(), err),
-		)
-		return
-	}
-
-	states, err := waitForInputPresence(ctx, r.client, state.ID.ValueString())
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error reading input state",
-			fmt.Sprintf("Could not read run state for input %s: %s", state.ID.ValueString(), err),
 		)
 		return
 	}
@@ -640,13 +618,24 @@ func (r *inputResource) mapInputToState(ctx context.Context, input *client.Input
 		return diags
 	}
 
+	// Graylog reports a set encrypted field as {"is_set": true} and omits
+	// an unset one (confirmed empirically, 2026-12-25).
 	public := make(map[string]interface{}, len(input.Attributes))
+	setKeys := []string{}
 	for k, v := range input.Attributes {
 		if encryptedKeys[k] {
+			if m, ok := v.(map[string]interface{}); ok {
+				if isSet, _ := m["is_set"].(bool); isSet {
+					setKeys = append(setKeys, k)
+				}
+			}
 			continue
 		}
 		public[k] = v
 	}
+	secretKeysSet, setDiags := types.SetValueFrom(ctx, types.StringType, setKeys)
+	diags.Append(setDiags...)
+	model.SecretKeysSet = secretKeysSet
 
 	// Graylog pads a minimal configuration back with extra keys at
 	// server-side defaults (confirmed empirically, 2026-12-21, via a real

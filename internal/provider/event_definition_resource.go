@@ -3,7 +3,7 @@
 // paired with the notifications, graylog_event_notification by ID, to
 // fire when it does).
 //
-// "config" is a JSON string, not a native schema, same reasoning as
+// "configuration" is a JSON string, not a native schema, same reasoning as
 // graylog_input/graylog_event_notification: its shape is entirely
 // different per processor type (aggregation-v1, correlation-v1,
 // sigma-v1, ...) — see internal/client/event_definitions.go. Only
@@ -38,17 +38,17 @@
 // straight from config, even if that's just "notifications = []") rather
 // than reach for types.List/types.Object plumbing to represent Unknown
 // safely. Confirmed empirically that Graylog never pads the notifications
-// array with anything the request didn't send (unlike "config", see
+// array with anything the request didn't send (unlike "configuration", see
 // below), so a 1:1 Required mapping is also accurate, not just convenient.
 //
-// Graylog echoes back several "config" keys with harmless defaults for
+// Graylog echoes back several "configuration" keys with harmless defaults for
 // aggregation-v1 even when a request never set them (confirmed
 // empirically, 2026-12-11: a 7-key request came back with 15 keys).
 // Mapping every echoed key verbatim into state would create a
 // permanent diff against a user's intentionally minimal config, so
 // Read/Create/Update filter the response down to filterToReference
 // (config_filter.go — shared with graylog_event_notification) before
-// writing "config" to state — but deliberately NOT down to a fixed,
+// writing "configuration" to state — but deliberately NOT down to a fixed,
 // restrictive allowlist: see config_filter.go's top comment and
 // client.EventDefinitionConfigKeys' doc comment for why (short
 // version: an earlier version of this file used a static registry as
@@ -96,9 +96,10 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource                = &eventDefinitionResource{}
-	_ resource.ResourceWithConfigure   = &eventDefinitionResource{}
-	_ resource.ResourceWithImportState = &eventDefinitionResource{}
+	_ resource.Resource                 = &eventDefinitionResource{}
+	_ resource.ResourceWithConfigure    = &eventDefinitionResource{}
+	_ resource.ResourceWithImportState  = &eventDefinitionResource{}
+	_ resource.ResourceWithUpgradeState = &eventDefinitionResource{}
 )
 
 // eventDefinitionResource implements the graylog_event_definition resource
@@ -126,7 +127,7 @@ type eventDefinitionResourceModel struct {
 	NotificationGracePeriodMs types.Int64                               `tfsdk:"notification_grace_period_ms"`
 	NotificationBacklogSize   types.Int64                               `tfsdk:"notification_backlog_size"`
 	Notifications             []eventDefinitionNotificationHandlerModel `tfsdk:"notifications"`
-	Config                    jsontypes.Normalized                      `tfsdk:"config"`
+	Configuration             jsontypes.Normalized                      `tfsdk:"configuration"`
 }
 
 // NewEventDefinitionResource is the constructor called by the provider
@@ -142,6 +143,8 @@ func (r *eventDefinitionResource) Metadata(ctx context.Context, req resource.Met
 // Schema defines the attributes available in the .tf file.
 func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		// Version 1 (0.2.0): attribute renames, see UpgradeState.
+		Version:     1,
 		Description: "Manages a Graylog event definition (the condition side of alerting — WHEN to raise an event, and which graylog_event_notification(s) to fire)",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -168,7 +171,7 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
-			"config": schema.StringAttribute{
+			"configuration": schema.StringAttribute{
 				Description: "Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type; check GET /events/entity_types on your Graylog instance. Only aggregation-v1 is verified against a real instance as of this writing: query, streams, group_by, series, conditions, search_within_ms, execute_every_ms, event_limit, use_cron_scheduling, cron_expression, cron_timezone (filters/query_parameters/stream_categories also exist on this type but their sub-shape isn't verified here).",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
@@ -243,9 +246,9 @@ func (r *eventDefinitionResource) Create(ctx context.Context, req resource.Creat
 		return
 	}
 
-	configMap, err := decodeEventDefinitionConfig(plan.Config.ValueString())
+	configMap, err := decodeEventDefinitionConfig(plan.Configuration.ValueString())
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid config", err.Error())
+		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
 	}
 	configMap["type"] = plan.Type.ValueString()
@@ -326,9 +329,9 @@ func (r *eventDefinitionResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
-	configMap, err := decodeEventDefinitionConfig(plan.Config.ValueString())
+	configMap, err := decodeEventDefinitionConfig(plan.Configuration.ValueString())
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid config", err.Error())
+		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
 	}
 	configMap["type"] = plan.Type.ValueString()
@@ -399,8 +402,8 @@ func scheduleFromState(state types.String) bool {
 }
 
 // mapEventDefinitionToState maps API response fields to the Terraform
-// state model, filtering "config" down to filterToReference (see
-// config_filter.go, and this file's top comment, for why). model.Config
+// state model, filtering "configuration" down to filterToReference (see
+// config_filter.go, and this file's top comment, for why). model.Configuration
 // is read BEFORE being overwritten below, as the reference for that
 // filtering: on Create/Update, model is the plan (so the reference is
 // whatever the user just applied); on a plain Read, model is the prior
@@ -410,7 +413,7 @@ func scheduleFromState(state types.String) bool {
 // fallback exists for.
 func mapEventDefinitionToState(definition *client.EventDefinition, model *eventDefinitionResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
-	reference := model.Config
+	reference := model.Configuration
 
 	model.ID = types.StringValue(definition.ID)
 	model.Title = types.StringValue(definition.Title)
@@ -436,10 +439,10 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	})
 	configJSON, err := json.Marshal(filtered)
 	if err != nil {
-		diags.AddError("Error encoding config", err.Error())
+		diags.AddError("Error encoding configuration", err.Error())
 		return diags
 	}
-	model.Config = jsontypes.NewNormalizedValue(string(configJSON))
+	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
 }
 
@@ -481,12 +484,20 @@ func notificationHandlersToModel(handlers []client.EventDefinitionNotificationHa
 	return models, diags
 }
 
-// decodeEventDefinitionConfig parses a "config"/"notification_parameters"
-// JSON string attribute into the map the Graylog API expects.
+// decodeEventDefinitionConfig parses a
+// "configuration"/"notification_parameters" JSON string attribute into the
+// map the Graylog API expects.
 func decodeEventDefinitionConfig(raw string) (map[string]interface{}, error) {
 	var decoded map[string]interface{}
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 		return nil, fmt.Errorf("value must be a valid JSON object: %w", err)
 	}
 	return decoded, nil
+}
+
+// UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
+func (r *eventDefinitionResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return map[int64]resource.StateUpgrader{
+		0: rawStateUpgrader(r, renameAttributes(v0ConfigRename)),
+	}
 }

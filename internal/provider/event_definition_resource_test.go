@@ -35,7 +35,7 @@ func TestAccEventDefinitionResource(t *testing.T) {
 					},
 				},
 			},
-			// ImportState. "config" is excluded from the comparison: an
+			// ImportState. "configuration" is excluded from the comparison: an
 			// import's first Read has no model to reference (see
 			// filterToReference's doc comment), so it falls back to
 			// client.EventDefinitionConfigKeys' full key list rather
@@ -48,7 +48,7 @@ func TestAccEventDefinitionResource(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"config"},
+				ImportStateVerifyIgnore: []string{"configuration"},
 			},
 			// Update (priority + state toggle to DISABLED)
 			{
@@ -148,12 +148,12 @@ func TestAccEventDefinitionResourceWithThreshold(t *testing.T) {
 				},
 			},
 			// See TestAccEventDefinitionResource's ImportState step for
-			// why "config" is excluded here too.
+			// why "configuration" is excluded here too.
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"config"},
+				ImportStateVerifyIgnore: []string{"configuration"},
 			},
 		},
 	})
@@ -187,12 +187,12 @@ func TestAccEventDefinitionResourceWithCron(t *testing.T) {
 				},
 			},
 			// See TestAccEventDefinitionResource's ImportState step for
-			// why "config" is excluded here too.
+			// why "configuration" is excluded here too.
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"config"},
+				ImportStateVerifyIgnore: []string{"configuration"},
 			},
 		},
 	})
@@ -221,7 +221,7 @@ resource "graylog_event_definition" "test" {
   priority = %d
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query            = ""
     streams          = []
     group_by         = []
@@ -244,7 +244,7 @@ resource "graylog_event_definition" "test" {
   state    = %q
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query            = ""
     streams          = []
     group_by         = []
@@ -267,7 +267,7 @@ resource "graylog_event_definition" "threshold" {
   state    = "DISABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query    = ""
     streams  = []
     group_by = []
@@ -309,7 +309,7 @@ resource "graylog_event_definition" "cron" {
   state    = "DISABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query                = ""
     streams              = []
     group_by             = []
@@ -333,7 +333,7 @@ resource "graylog_event_notification" "target" {
   title = %q
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.invalid/webhook"
     api_key_as_header     = false
     api_key               = ""
@@ -347,7 +347,7 @@ resource "graylog_event_definition" "with_notification" {
   state    = "DISABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query            = ""
     streams          = []
     group_by         = []
@@ -405,7 +405,7 @@ resource "graylog_event_definition" "nested" {
   state    = "DISABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query    = ""
     streams  = []
     group_by = ["source"]

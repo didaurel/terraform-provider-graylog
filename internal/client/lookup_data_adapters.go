@@ -16,7 +16,7 @@
 // field. Since several adapter types plausibly carry credentials (API
 // keys, LDAP bind passwords, ...) with no way to tell which ones from
 // Graylog's side, the provider resource layer (not this file) offers a
-// client-side-only secret_config split — see
+// client-side-only secret_configuration split — see
 // lookup_data_adapter_resource.go's top comment for how that's kept out of
 // state despite Graylog itself having no awareness of it at all.
 //

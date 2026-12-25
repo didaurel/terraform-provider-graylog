@@ -74,7 +74,7 @@ resource "graylog_lookup_data_adapter" "test" {
   description = "Adapter used by the lookup table acceptance test"
   name        = "%[1]s_adapter"
 
-  config = jsonencode({
+  configuration = jsonencode({
     type           = "csvfile"
     path           = "/tmp/%[1]s.csv"
     separator      = ","
@@ -90,7 +90,7 @@ resource "graylog_lookup_cache" "test" {
   description = "Cache used by the lookup table acceptance test"
   name        = "%[1]s_cache"
 
-  config = jsonencode({
+  configuration = jsonencode({
     type                     = "guava_cache"
     max_size                 = 1000
     expire_after_access      = 60

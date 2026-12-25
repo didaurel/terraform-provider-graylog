@@ -17,7 +17,7 @@ resource "graylog_event_notification" "webhook" {
   title = "On-call webhook"
   type  = "http-notification-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     url                   = "https://example.com/webhook"
     api_key_as_header     = false
     api_key               = ""
@@ -47,7 +47,7 @@ resource "graylog_event_definition" "example" {
   state    = "ENABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query    = "level:ERROR"
     streams  = [] # empty = search across all streams
     group_by = []
@@ -98,7 +98,7 @@ resource "graylog_event_definition" "cron_example" {
   state    = "ENABLED"
   type     = "aggregation-v1"
 
-  config = jsonencode({
+  configuration = jsonencode({
     query               = ""
     streams             = []
     group_by            = []
@@ -120,7 +120,7 @@ resource "graylog_event_definition" "cron_example" {
 
 ### Required
 
-- `config` (String) Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type; check GET /events/entity_types on your Graylog instance. Only aggregation-v1 is verified against a real instance as of this writing: query, streams, group_by, series, conditions, search_within_ms, execute_every_ms, event_limit, use_cron_scheduling, cron_expression, cron_timezone (filters/query_parameters/stream_categories also exist on this type but their sub-shape isn't verified here).
+- `configuration` (String) Processor-type-specific condition configuration, as a JSON object (use jsonencode(...)), excluding 'type' (set via the type attribute above). Keys vary entirely by processor type; check GET /events/entity_types on your Graylog instance. Only aggregation-v1 is verified against a real instance as of this writing: query, streams, group_by, series, conditions, search_within_ms, execute_every_ms, event_limit, use_cron_scheduling, cron_expression, cron_timezone (filters/query_parameters/stream_categories also exist on this type but their sub-shape isn't verified here).
 - `notifications` (Attributes List) Notifications (graylog_event_notification, by ID) to fire when this definition's condition matches. Use [] for none. (see [below for nested schema](#nestedatt--notifications))
 - `priority` (Number) Event priority. Observed valid values in practice: 1 (low) to 3 (high), matching Graylog's UI — not independently range-validated here.
 - `title` (String) Title of the event definition
@@ -160,7 +160,7 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 terraform import graylog_event_definition.example 5f3759df1234567890abcdef
 
 # The first "terraform plan" after import may show an in-place update
-# to "config": an import has no .tf config to compare against yet, so
+# to "configuration": an import has no .tf config to compare against yet, so
 # it reads back every key this provider knows about for the
 # definition's type, which can be more than your own .tf config
 # actually sets. This is expected — but it is NOT data-loss-free: that

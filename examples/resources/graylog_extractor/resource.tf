@@ -9,7 +9,7 @@ resource "graylog_extractor" "request_id" {
 
   # Keys are entirely specific to the extractor type — this is "regex"'s
   # own shape.
-  extractor_config = jsonencode({
+  configuration = jsonencode({
     regex_value = "request_id=(\\w+)"
   })
 

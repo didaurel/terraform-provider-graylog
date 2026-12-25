@@ -4,7 +4,7 @@
 // its parent (here, an input), with its own dedicated endpoints and ID —
 // composite import ID ("input_id/extractor_id"), same reasoning.
 //
-// extractor_config and converters are JSON strings, not native schemas,
+// configuration and converters are JSON strings, not native schemas,
 // for the same reason as graylog_input's configuration: their shape is
 // entirely specific to the extractor type.
 package provider
@@ -30,9 +30,10 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource                = &extractorResource{}
-	_ resource.ResourceWithConfigure   = &extractorResource{}
-	_ resource.ResourceWithImportState = &extractorResource{}
+	_ resource.Resource                 = &extractorResource{}
+	_ resource.ResourceWithConfigure    = &extractorResource{}
+	_ resource.ResourceWithImportState  = &extractorResource{}
+	_ resource.ResourceWithUpgradeState = &extractorResource{}
 )
 
 // extractorResource implements the graylog_extractor resource
@@ -42,17 +43,17 @@ type extractorResource struct {
 
 // extractorResourceModel maps the Terraform schema to Go types.
 type extractorResourceModel struct {
-	ID              types.String         `tfsdk:"id"`
-	InputID         types.String         `tfsdk:"input_id"`
-	Title           types.String         `tfsdk:"title"`
-	Type            types.String         `tfsdk:"type"`
-	CursorStrategy  types.String         `tfsdk:"cursor_strategy"`
-	SourceField     types.String         `tfsdk:"source_field"`
-	TargetField     types.String         `tfsdk:"target_field"`
-	ExtractorConfig jsontypes.Normalized `tfsdk:"extractor_config"`
-	Converters      jsontypes.Normalized `tfsdk:"converters"`
-	ConditionType   types.String         `tfsdk:"condition_type"`
-	ConditionValue  types.String         `tfsdk:"condition_value"`
+	ID             types.String         `tfsdk:"id"`
+	InputID        types.String         `tfsdk:"input_id"`
+	Title          types.String         `tfsdk:"title"`
+	Type           types.String         `tfsdk:"type"`
+	CursorStrategy types.String         `tfsdk:"cursor_strategy"`
+	SourceField    types.String         `tfsdk:"source_field"`
+	TargetField    types.String         `tfsdk:"target_field"`
+	Configuration  jsontypes.Normalized `tfsdk:"configuration"`
+	Converters     jsontypes.Normalized `tfsdk:"converters"`
+	ConditionType  types.String         `tfsdk:"condition_type"`
+	ConditionValue types.String         `tfsdk:"condition_value"`
 }
 
 // NewExtractorResource is the constructor called by the provider
@@ -68,6 +69,8 @@ func (r *extractorResource) Metadata(ctx context.Context, req resource.MetadataR
 // Schema defines the attributes available in the .tf file.
 func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		// Version 1 (0.2.0): attribute renames, see UpgradeState.
+		Version:     1,
 		Description: "Manages a field extractor on a Graylog input",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -96,7 +99,7 @@ func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaReque
 				Required:    true,
 				PlanModifiers: []planmodifier.String{
 					// Changing the extractor algorithm fundamentally
-					// changes extractor_config's required shape.
+					// changes configuration's required shape.
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
@@ -120,7 +123,7 @@ func (r *extractorResource) Schema(ctx context.Context, req resource.SchemaReque
 			// CustomType: jsontypes.NormalizedType compares JSON by content
 			// (ignoring key order/whitespace), not raw text — see
 			// graylog_input's "configuration" for why this matters.
-			"extractor_config": schema.StringAttribute{
+			"configuration": schema.StringAttribute{
 				Description: "Extractor-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by extractor type.",
 				CustomType:  jsontypes.NormalizedType{},
 				Required:    true,
@@ -163,7 +166,8 @@ func (r *extractorResource) Configure(ctx context.Context, req resource.Configur
 	}
 }
 
-// Create decodes extractor_config/converters and calls the API to create the extractor
+// Create decodes configuration/converters and calls the API to create the
+// extractor
 func (r *extractorResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan extractorResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -283,14 +287,14 @@ func (r *extractorResource) ImportState(ctx context.Context, req resource.Import
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
 }
 
-// buildWriteRequest decodes extractor_config/converters JSON and builds
+// buildWriteRequest decodes configuration/converters JSON and builds
 // the API request body.
 func (r *extractorResource) buildWriteRequest(plan *extractorResourceModel) (*client.ExtractorWriteRequest, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	var config map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.ExtractorConfig.ValueString()), &config); err != nil {
-		diags.AddError("Invalid extractor_config", fmt.Sprintf("extractor_config must be a valid JSON object: %s", err))
+	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &config); err != nil {
+		diags.AddError("Invalid configuration", fmt.Sprintf("configuration must be a valid JSON object: %s", err))
 		return nil, diags
 	}
 
@@ -331,10 +335,10 @@ func (r *extractorResource) mapExtractorToState(extractor *client.Extractor, inp
 
 	configJSON, err := json.Marshal(extractor.ExtractorConfig)
 	if err != nil {
-		diags.AddError("Error encoding extractor_config", err.Error())
+		diags.AddError("Error encoding configuration", err.Error())
 		return diags
 	}
-	model.ExtractorConfig = jsontypes.NewNormalizedValue(string(configJSON))
+	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 
 	convertersJSON, err := json.Marshal(extractor.Converters)
 	if err != nil {
@@ -344,4 +348,11 @@ func (r *extractorResource) mapExtractorToState(extractor *client.Extractor, inp
 	model.Converters = jsontypes.NewNormalizedValue(string(convertersJSON))
 
 	return diags
+}
+
+// UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
+func (r *extractorResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return map[int64]resource.StateUpgrader{
+		0: rawStateUpgrader(r, renameAttributes(map[string]string{"extractor_config": "configuration"})),
+	}
 }

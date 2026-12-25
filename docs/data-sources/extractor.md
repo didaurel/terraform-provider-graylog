@@ -39,9 +39,9 @@ output "example_extractor_source_field" {
 
 - `condition_type` (String) 'none', 'string', or 'regex' — whether this extractor only runs when a condition matches
 - `condition_value` (String) Condition checked when condition_type is 'string' or 'regex'
+- `configuration` (String) Extractor-type-specific configuration, as a JSON object
 - `converters` (String) Converters applied to the extracted value, as a JSON array
 - `cursor_strategy` (String) 'copy' (extract into target_field) or 'cut' (move into target_field, removing it from source_field)
-- `extractor_config` (String) Extractor-type-specific configuration, as a JSON object
 - `source_field` (String) Message field this extractor reads from
 - `target_field` (String) Message field the extracted value is written to
 - `type` (String) Extractor type (e.g. 'regex', 'grok', 'json', 'substring', 'copy_input')

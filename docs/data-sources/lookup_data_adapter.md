@@ -32,6 +32,6 @@ output "example_adapter_name" {
 
 ### Read-Only
 
-- `config` (String, Sensitive) Type-specific configuration, as a JSON object. Marked sensitive, same reasoning as graylog_lookup_data_adapter's own config attribute — note this includes whatever secret_config set too (Graylog echoes it back in plain text, see that resource's doc comment).
+- `configuration` (String, Sensitive) Type-specific configuration, as a JSON object. Marked sensitive, same reasoning as graylog_lookup_data_adapter's own configuration attribute — note this includes whatever secret_configuration set too (Graylog echoes it back in plain text, see that resource's doc comment).
 - `description` (String) Description of the data adapter
 - `name` (String) Unique name of the data adapter, referenced by graylog_lookup_table's data_adapter_id (via this data source's id, not this name)

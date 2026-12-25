@@ -86,6 +86,7 @@ variable "tls_key_password" {
 - `created_at` (String) Timestamp the input was last created/updated at (computed by Graylog; Graylog re-stamps this on every update, not just creation)
 - `creator_user_id` (String) ID of the user that most recently created or updated the input (computed by Graylog; Graylog re-stamps this on every update, not just creation)
 - `id` (String) Server-assigned input ID
+- `secret_keys_set` (Set of String) Encrypted configuration keys currently set on the Graylog side (never their values), as reported by Graylog. Informational: an encrypted key removed from secret_configuration stays set in Graylog (see secret_configuration).
 - `state` (String) The input's current run state, aggregated across every cluster node: "RUNNING" if running on every node where present, otherwise the first other state found (e.g. FAILED on one node while RUNNING on another); "STOPPED" if present on no node. A transient value like STARTING can briefly appear right after a change.
 
 ## Import

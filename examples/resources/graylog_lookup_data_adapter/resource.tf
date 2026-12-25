@@ -9,7 +9,7 @@ resource "graylog_lookup_data_adapter" "example" {
   description = "Looks up values from a CSV file"
   name        = "example_csv_adapter"
 
-  config = jsonencode({
+  configuration = jsonencode({
     type           = "csvfile"
     path           = "/etc/graylog/lookup-table.csv"
     separator      = ","

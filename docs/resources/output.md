@@ -70,6 +70,7 @@ resource "graylog_output" "mtls" {
 - `created_at` (String) Timestamp the output was created at (computed by Graylog)
 - `creator_user_id` (String) ID of the user that created the output (computed by Graylog)
 - `id` (String) Server-assigned output ID (used for import)
+- `secret_keys_set` (Set of String) Keys of secret_configuration this provider sent on the last create/update (never their values). Informational. Graylog has no notion of a secret output field, so this reflects what this resource last sent, not what Graylog reports; null after an import, or for an output created with 0.1.x, until the next apply.
 
 ## Import
 

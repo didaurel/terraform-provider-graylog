@@ -24,7 +24,7 @@ resource "graylog_extractor" "request_id" {
 
   # Keys are entirely specific to the extractor type — this is "regex"'s
   # own shape.
-  extractor_config = jsonencode({
+  configuration = jsonencode({
     regex_value = "request_id=(\\w+)"
   })
 
@@ -38,8 +38,8 @@ resource "graylog_extractor" "request_id" {
 ### Required
 
 - `condition_type` (String) 'none', 'string', or 'regex' — whether this extractor only runs when a condition matches
+- `configuration` (String) Extractor-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by extractor type.
 - `cursor_strategy` (String) 'copy' (extract into target_field) or 'cut' (move into target_field, removing it from source_field)
-- `extractor_config` (String) Extractor-type-specific configuration, as a JSON object (use jsonencode(...)). Keys vary entirely by extractor type.
 - `input_id` (String) ID of the input this extractor runs on (see graylog_input)
 - `source_field` (String) Message field this extractor reads from
 - `title` (String) Title of the extractor
