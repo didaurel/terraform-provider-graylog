@@ -37,7 +37,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
@@ -235,7 +234,7 @@ func (r *eventNotificationResource) Create(ctx context.Context, req resource.Cre
 
 	// Always merge on Create: there's no prior state to compare a
 	// version against.
-	if err := mergeSecretConfig(notifConfig, config.SecretConfig); err != nil {
+	if err := mergeSecret(notifConfig, config.SecretConfig, "secret_config"); err != nil {
 		resp.Diagnostics.AddError("Invalid secret_config", err.Error())
 		return
 	}
@@ -316,7 +315,7 @@ func (r *eventNotificationResource) Update(ctx context.Context, req resource.Upd
 	// preserving it (see UpdateEventNotification's doc comment), so
 	// secret_config must be resent on every Update for as long as it's
 	// set, not just on a version bump.
-	if err := mergeSecretConfig(notifConfig, config.SecretConfig); err != nil {
+	if err := mergeSecret(notifConfig, config.SecretConfig, "secret_config"); err != nil {
 		resp.Diagnostics.AddError("Invalid secret_config", err.Error())
 		return
 	}
@@ -405,14 +404,7 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 			return
 		}
 
-		provided := map[string]bool{}
-		if !config.SecretConfig.IsNull() && config.SecretConfig.ValueString() != "" {
-			if secretValues, err := decodeNotificationConfig(config.SecretConfig.ValueString()); err == nil {
-				for k := range secretValues {
-					provided[k] = true
-				}
-			}
-		}
+		provided := providedSecretKeys(config.SecretConfig)
 
 		var previouslySet []string
 		resp.Diagnostics.Append(state.SecretKeysSet.ElementsAs(ctx, &previouslySet, false)...)
@@ -459,41 +451,16 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 		}
 	}
 
-	if config.SecretConfig.IsNull() || config.SecretConfig.IsUnknown() || config.SecretConfig.ValueString() == "" {
-		return
+	for _, k := range duplicateSecretKeys(public, providedSecretKeys(config.SecretConfig)) {
+		resp.Diagnostics.AddAttributeWarning(
+			path.Root("secret_config"),
+			"Key set in both config and secret_config",
+			fmt.Sprintf(
+				"%q is set in both config and secret_config; the secret_config value is sent to Graylog and the config value is ignored.",
+				k,
+			),
+		)
 	}
-	secretValues, err := decodeNotificationConfig(config.SecretConfig.ValueString())
-	if err != nil {
-		// Create/Update will already surface this error themselves.
-		return
-	}
-	for k := range secretValues {
-		if _, ok := public[k]; ok {
-			resp.Diagnostics.AddAttributeWarning(
-				path.Root("secret_config"),
-				"Key set in both config and secret_config",
-				fmt.Sprintf(
-					"%q is set in both config and secret_config; the secret_config value is sent to Graylog and the config value is ignored.",
-					k,
-				),
-			)
-		}
-	}
-}
-
-// secretsToBeCleared returns, sorted, the keys in previouslySet that
-// aren't in provided — the pure part of ModifyPlan's clearing warning,
-// pulled out so it can be unit-tested without needing a real plan/state
-// (same reasoning as config_filter.go's filterToReference).
-func secretsToBeCleared(previouslySet []string, provided map[string]bool) []string {
-	var cleared []string
-	for _, k := range previouslySet {
-		if !provided[k] {
-			cleared = append(cleared, k)
-		}
-	}
-	sort.Strings(cleared)
-	return cleared
 }
 
 // mapNotificationToState maps API response fields to the Terraform state
@@ -544,26 +511,6 @@ func mapNotificationToState(notification *client.EventNotification, model *event
 	}
 	model.Config = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
-}
-
-// mergeSecretConfig decodes secret (if set) and merges its keys into
-// target, so its values are actually sent to Graylog instead of being
-// silently dropped. Unlike graylog_input's mergeSecretConfiguration,
-// every caller here must call this unconditionally whenever
-// secret_config is set — see Update's doc comment for why.
-func mergeSecretConfig(target map[string]interface{}, secret jsontypes.Normalized) error {
-	if secret.IsNull() || secret.ValueString() == "" {
-		return nil
-	}
-
-	var secretValues map[string]interface{}
-	if err := json.Unmarshal([]byte(secret.ValueString()), &secretValues); err != nil {
-		return fmt.Errorf("secret_config must be a valid JSON object: %w", err)
-	}
-	for k, v := range secretValues {
-		target[k] = v
-	}
-	return nil
 }
 
 // decodeNotificationConfig parses the "config"/"secret_config"
