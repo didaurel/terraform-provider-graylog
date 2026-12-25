@@ -22,11 +22,11 @@ func TestAccEventDefinitionResource(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
-				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 2, "ENABLED"),
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 2, true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "title", title),
 					resource.TestCheckResourceAttr(resourceName, "type", "aggregation-v1"),
-					resource.TestCheckResourceAttr(resourceName, "state", "ENABLED"),
+					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -50,12 +50,12 @@ func TestAccEventDefinitionResource(t *testing.T) {
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"configuration"},
 			},
-			// Update (priority + state toggle to DISABLED)
+			// Update (priority + enabled toggled to false)
 			{
-				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 3, "DISABLED"),
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 3, false),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "priority", "3"),
-					resource.TestCheckResourceAttr(resourceName, "state", "DISABLED"),
+					resource.TestCheckResourceAttr(resourceName, "enabled", "false"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{
@@ -63,19 +63,19 @@ func TestAccEventDefinitionResource(t *testing.T) {
 					},
 				},
 			},
-			// Removing "state" entirely (not re-setting it to "ENABLED")
+			// Removing "enabled" entirely (not re-setting it to true)
 			// must revert to the schema's Default, not silently keep
-			// the prior "DISABLED" value — this is exactly the
+			// the prior false value — this is exactly the
 			// Optional+Computed-without-Default footgun: without a
 			// Default, Terraform would carry the old state value
 			// forward forever on a null config value. See this
-			// resource's "state"/"alert"/
+			// resource's "enabled"/"alert"/
 			// notification_grace_period_ms/notification_backlog_size
 			// schema attributes.
 			{
 				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfigNoState(title, 3),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "state", "ENABLED"),
+					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{
@@ -236,12 +236,12 @@ resource "graylog_event_definition" "test" {
 `, title, priority)
 }
 
-func testAccEventDefinitionResourceConfig(title string, priority int, state string) string {
+func testAccEventDefinitionResourceConfig(title string, priority int, enabled bool) string {
 	return fmt.Sprintf(`
 resource "graylog_event_definition" "test" {
   title    = %q
   priority = %d
-  state    = %q
+  enabled  = %t
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -256,7 +256,7 @@ resource "graylog_event_definition" "test" {
 
   notifications = []
 }
-`, title, priority, state)
+`, title, priority, enabled)
 }
 
 func testAccEventDefinitionResourceThresholdConfig(title string) string {
@@ -264,7 +264,7 @@ func testAccEventDefinitionResourceThresholdConfig(title string) string {
 resource "graylog_event_definition" "threshold" {
   title    = %q
   priority = 2
-  state    = "DISABLED"
+  enabled  = false
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -306,7 +306,7 @@ func testAccEventDefinitionResourceCronConfig(title string) string {
 resource "graylog_event_definition" "cron" {
   title    = %q
   priority = 2
-  state    = "DISABLED"
+  enabled  = false
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -344,7 +344,7 @@ resource "graylog_event_notification" "target" {
 resource "graylog_event_definition" "with_notification" {
   title    = %q
   priority = 2
-  state    = "DISABLED"
+  enabled  = false
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -402,7 +402,7 @@ func testAccEventDefinitionResourceNestedPaddingConfig(title string) string {
 resource "graylog_event_definition" "nested" {
   title    = %q
   priority = 2
-  state    = "DISABLED"
+  enabled  = false
   type     = "aggregation-v1"
 
   configuration = jsonencode({

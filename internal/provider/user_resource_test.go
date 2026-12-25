@@ -69,7 +69,7 @@ func TestAccUserResource(t *testing.T) {
 			// Removing "roles" entirely must actually revoke every role
 			// (Default: an empty set), not silently keep whatever was
 			// assigned before — same Optional+Computed-without-Default
-			// footgun as graylog_event_definition's "state", but here
+			// footgun as graylog_event_definition's "enabled", but here
 			// the stale value would be an unrevoked permission, not just
 			// a cosmetic one (audit n°17). Confirmed empirically that
 			// Graylog accepts and echoes back "roles": [] as-is, no

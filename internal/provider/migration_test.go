@@ -81,15 +81,65 @@ var (
 	}
 )
 
+// replaceOnce replaces the single occurrence of old in s (for 0.1.x
+// attributes whose value changed too, which toV0Config can't express).
+func replaceOnce(t *testing.T, s, old, replacement string) string {
+	t.Helper()
+	if n := strings.Count(s, old); n != 1 {
+		t.Fatalf("%q found %d times in config, want 1", old, n)
+	}
+	return strings.Replace(s, old, replacement, 1)
+}
+
+// TestAccMigrationV0EventDefinition covers both v0 transforms chained in
+// one upgrader: config -> configuration and state "DISABLED" -> enabled
+// false.
 func TestAccMigrationV0EventDefinition(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-mig-eventdef")
 	cfg := testAccEventDefinitionResourceThresholdConfig(title)
+	v0 := toV0Config(t, cfg, "graylog_event_definition", v1ToV0Config)
+	v0 = replaceOnce(t, v0, "  enabled  = false\n", "  state    = \"DISABLED\"\n")
+	name := "graylog_event_definition.threshold"
 	resource.Test(t, resource.TestCase{
 		PreCheck:     func() { testAccPreCheck(t) },
 		CheckDestroy: testAccCheckEventDefinitionDestroy,
-		Steps: testAccMigrationSteps(
-			toV0Config(t, cfg, "graylog_event_definition", v1ToV0Config), cfg,
-			resource.TestCheckResourceAttrSet("graylog_event_definition.threshold", "configuration"),
+		Steps: testAccMigrationSteps(v0, cfg,
+			resource.TestCheckResourceAttrSet(name, "configuration"),
+			resource.TestCheckResourceAttr(name, "enabled", "false"),
+		),
+	})
+}
+
+// TestAccMigrationV0Stream uses a paused stream, so the disabled ->
+// enabled inversion is actually exercised (disabled = true -> enabled =
+// false).
+func TestAccMigrationV0Stream(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-mig-stream")
+	cfg := testAccStreamResourceConfig(title, "Created by a migration test", false)
+	v0 := replaceOnce(t, cfg, "  enabled     = false\n", "  disabled    = true\n")
+	name := "graylog_stream.test"
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckStreamDestroy,
+		Steps: testAccMigrationSteps(v0, cfg,
+			resource.TestCheckResourceAttr(name, "enabled", "false"),
+			resource.TestCheckResourceAttr(name, "default", "false"),
+			resource.TestCheckResourceAttr(name, "editable", "true"),
+			resource.TestCheckNoResourceAttr(name, "disabled"),
+		),
+	})
+}
+
+// TestAccMigrationV0IndexSet: creation_date (computed) -> created_at, no
+// config change.
+func TestAccMigrationV0IndexSet(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-mig-indexset")
+	cfg := testAccIndexSetResourceConfig(title, title, "Created by a migration test", 20)
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		Steps: testAccMigrationSteps(cfg, cfg,
+			resource.TestCheckResourceAttrSet("graylog_index_set.test", "created_at"),
+			resource.TestCheckNoResourceAttr("graylog_index_set.test", "creation_date"),
 		),
 	})
 }

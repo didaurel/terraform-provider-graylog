@@ -78,7 +78,6 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -88,7 +87,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -123,7 +121,7 @@ type eventDefinitionResourceModel struct {
 	Type                      types.String                              `tfsdk:"type"`
 	Priority                  types.Int64                               `tfsdk:"priority"`
 	Alert                     types.Bool                                `tfsdk:"alert"`
-	State                     types.String                              `tfsdk:"state"`
+	Enabled                   types.Bool                                `tfsdk:"enabled"`
 	NotificationGracePeriodMs types.Int64                               `tfsdk:"notification_grace_period_ms"`
 	NotificationBacklogSize   types.Int64                               `tfsdk:"notification_backlog_size"`
 	Notifications             []eventDefinitionNotificationHandlerModel `tfsdk:"notifications"`
@@ -186,14 +184,11 @@ func (r *eventDefinitionResource) Schema(ctx context.Context, req resource.Schem
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 			},
-			"state": schema.StringAttribute{
-				Description: "Whether the definition is scheduled to actually run: 'ENABLED' or 'DISABLED'. Defaults to 'ENABLED'. Confirmed empirically that Graylog controls this via a query parameter on create/update, not a body field — this provider handles that translation.",
+			"enabled": schema.BoolAttribute{
+				Description: "Whether the definition is scheduled to actually run (Graylog's ENABLED/DISABLED state). Defaults to true. Graylog controls this via a query parameter on create/update, not a body field (confirmed empirically); this provider handles that translation.",
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString("ENABLED"),
-				Validators: []validator.String{
-					stringvalidator.OneOf("ENABLED", "DISABLED"),
-				},
+				Default:     booldefault.StaticBool(true),
 			},
 			"notification_grace_period_ms": schema.Int64Attribute{
 				Description: "Minimum time (ms) between two notifications for the same event key. Defaults to 0 (no grace period).",
@@ -273,7 +268,7 @@ func (r *eventDefinitionResource) Create(ctx context.Context, req resource.Creat
 		Config:        configMap,
 	}
 
-	created, err := r.client.CreateEventDefinition(ctx, def, scheduleFromState(plan.State))
+	created, err := r.client.CreateEventDefinition(ctx, def, plan.Enabled.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error creating event definition",
@@ -356,7 +351,7 @@ func (r *eventDefinitionResource) Update(ctx context.Context, req resource.Updat
 		Config:        configMap,
 	}
 
-	updated, err := r.client.UpdateEventDefinition(ctx, state.ID.ValueString(), def, scheduleFromState(plan.State))
+	updated, err := r.client.UpdateEventDefinition(ctx, state.ID.ValueString(), def, plan.Enabled.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error updating event definition",
@@ -391,16 +386,6 @@ func (r *eventDefinitionResource) ImportState(ctx context.Context, req resource.
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// scheduleFromState translates the "state" attribute into the
-// "schedule" query param CreateEventDefinition/UpdateEventDefinition
-// expect — confirmed empirically that Graylog controls ENABLED/DISABLED
-// this way, not via a body field. "state" always has a known value by
-// the time this runs (Default: stringdefault.StaticString("ENABLED")),
-// so there's no null case to handle here.
-func scheduleFromState(state types.String) bool {
-	return state.ValueString() != "DISABLED"
-}
-
 // mapEventDefinitionToState maps API response fields to the Terraform
 // state model, filtering "configuration" down to filterToReference (see
 // config_filter.go, and this file's top comment, for why). model.Configuration
@@ -420,7 +405,7 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	model.Description = types.StringValue(definition.Description)
 	model.Priority = types.Int64Value(definition.Priority)
 	model.Alert = types.BoolValue(definition.Alert)
-	model.State = types.StringValue(definition.State)
+	model.Enabled = types.BoolValue(definition.State == "ENABLED")
 	model.NotificationGracePeriodMs = types.Int64Value(definition.NotificationSettings.GracePeriodMs)
 	model.NotificationBacklogSize = types.Int64Value(definition.NotificationSettings.BacklogSize)
 
@@ -498,6 +483,9 @@ func decodeEventDefinitionConfig(raw string) (map[string]interface{}, error) {
 // UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
 func (r *eventDefinitionResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
 	return map[int64]resource.StateUpgrader{
-		0: rawStateUpgrader(r, renameAttributes(v0ConfigRename)),
+		0: rawStateUpgrader(r, chain(
+			renameAttributes(v0ConfigRename),
+			convertAttribute("state", "enabled", enabledFromState),
+		)),
 	}
 }

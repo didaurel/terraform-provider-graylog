@@ -29,7 +29,7 @@ resource "graylog_event_notification" "webhook" {
 resource "graylog_event_definition" "example" {
   title    = "Example event definition"
   priority = 2 # 1 (low) to 3 (high)
-  state    = "ENABLED"
+  enabled  = true
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -80,7 +80,7 @@ resource "graylog_event_definition" "example" {
 resource "graylog_event_definition" "cron_example" {
   title    = "Example cron-scheduled event definition"
   priority = 2
-  state    = "ENABLED"
+  enabled  = true
   type     = "aggregation-v1"
 
   configuration = jsonencode({

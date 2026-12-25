@@ -44,7 +44,7 @@ resource "graylog_event_notification" "webhook" {
 resource "graylog_event_definition" "example" {
   title    = "Example event definition"
   priority = 2 # 1 (low) to 3 (high)
-  state    = "ENABLED"
+  enabled  = true
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -95,7 +95,7 @@ resource "graylog_event_definition" "example" {
 resource "graylog_event_definition" "cron_example" {
   title    = "Example cron-scheduled event definition"
   priority = 2
-  state    = "ENABLED"
+  enabled  = true
   type     = "aggregation-v1"
 
   configuration = jsonencode({
@@ -130,9 +130,9 @@ resource "graylog_event_definition" "cron_example" {
 
 - `alert` (Boolean) Whether this event definition represents an alert (vs. a plain, non-alerting event). Defaults to true, the typical case for a definition that fires notifications.
 - `description` (String) Description of the event definition. Defaults to "".
+- `enabled` (Boolean) Whether the definition is scheduled to actually run (Graylog's ENABLED/DISABLED state). Defaults to true. Graylog controls this via a query parameter on create/update, not a body field (confirmed empirically); this provider handles that translation.
 - `notification_backlog_size` (Number) Number of messages to include as context in a firing notification. Defaults to 0.
 - `notification_grace_period_ms` (Number) Minimum time (ms) between two notifications for the same event key. Defaults to 0 (no grace period).
-- `state` (String) Whether the definition is scheduled to actually run: 'ENABLED' or 'DISABLED'. Defaults to 'ENABLED'. Confirmed empirically that Graylog controls this via a query parameter on create/update, not a body field — this provider handles that translation.
 
 ### Read-Only
 

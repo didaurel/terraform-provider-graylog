@@ -32,9 +32,9 @@ output "default_stream_index_set_id" {
 
 ### Read-Only
 
+- `default` (Boolean) Whether this is Graylog's built-in default stream
 - `description` (String) Description of the stream
-- `disabled` (Boolean) Whether the stream is paused
+- `enabled` (Boolean) Whether the stream is active (false when paused)
 - `index_set_id` (String) ID of the index set this stream routes messages to
-- `is_default` (Boolean) Whether this is Graylog's built-in default stream
 - `matching_type` (String) How stream rules combine ('AND' or 'OR')
 - `remove_matches_from_default_stream` (Boolean) Whether messages matching this stream are removed from the default stream

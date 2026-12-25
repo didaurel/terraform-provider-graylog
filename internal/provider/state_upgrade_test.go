@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -74,6 +75,55 @@ func TestRawStateUpgraderErrors(t *testing.T) {
 			}
 			if got := resp.Diagnostics[0].Summary(); !strings.Contains(got, "Unable to upgrade state") {
 				t.Errorf("summary = %q", got)
+			}
+		})
+	}
+}
+
+func TestStateTransforms(t *testing.T) {
+	streamV0 := chain(
+		convertAttribute("disabled", "enabled", invertBool),
+		renameAttributes(map[string]string{"is_default": "default"}),
+	)
+	eventDefV0 := chain(
+		renameAttributes(v0ConfigRename),
+		convertAttribute("state", "enabled", enabledFromState),
+	)
+	tests := []struct {
+		name      string
+		transform func(rawState) error
+		in        string
+		want      string // JSON of the result; empty means an error is expected
+	}{
+		{"stream paused", streamV0, `{"disabled":true,"is_default":false}`, `{"default":false,"enabled":false}`},
+		{"stream active", streamV0, `{"disabled":false,"is_default":true}`, `{"default":true,"enabled":true}`},
+		{"null kept as null", streamV0, `{"disabled":null}`, `{"enabled":null}`},
+		{"missing key is fine", streamV0, `{"id":"x"}`, `{"id":"x"}`},
+		{"not a boolean", streamV0, `{"disabled":"yes"}`, ""},
+		{"event definition disabled", eventDefV0, `{"config":"{}","state":"DISABLED"}`, `{"configuration":"{}","enabled":false}`},
+		{"event definition enabled", eventDefV0, `{"state":"ENABLED"}`, `{"enabled":true}`},
+		{"unknown state value", eventDefV0, `{"state":"PAUSED"}`, ""},
+		{"new name already present", eventDefV0, `{"state":"ENABLED","enabled":true}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var state rawState
+			if err := json.Unmarshal([]byte(tt.in), &state); err != nil {
+				t.Fatal(err)
+			}
+			err := tt.transform(state)
+			if tt.want == "" {
+				if err == nil {
+					t.Fatalf("expected an error, got state %v", state)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got, _ := json.Marshal(state)
+			if string(got) != tt.want {
+				t.Errorf("got %s, want %s", got, tt.want)
 			}
 		})
 	}

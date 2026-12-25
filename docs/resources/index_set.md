@@ -54,7 +54,7 @@ resource "graylog_index_set" "audit_logs" {
 ### Read-Only
 
 - `can_be_default` (Boolean) Whether this index set is eligible to become the default (computed by Graylog)
-- `creation_date` (String) Timestamp the index set was created at (computed by Graylog)
+- `created_at` (String) Timestamp the index set was created at (computed by Graylog)
 - `default` (Boolean) Whether this is the cluster's default index set (computed by Graylog)
 - `id` (String) Server-assigned index set ID (used for import)
 - `writable` (Boolean) Whether the index set accepts writes (always true for index sets created by this provider)
