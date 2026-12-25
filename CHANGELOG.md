@@ -4,11 +4,14 @@
 
 BREAKING CHANGES:
 
-* Attribute renames, so every resource names its JSON configuration the same way as `graylog_input` and `graylog_output`. Existing state is migrated automatically on the first plan (schema version 1); only your `.tf` files need updating:
+* Attribute renames, for consistent names across resources. Existing state is migrated automatically on the first plan (schema version 1); only your `.tf` files need updating:
   * `graylog_event_definition`, `graylog_lookup_cache`: `config` → `configuration`.
   * `graylog_event_notification`, `graylog_lookup_data_adapter`: `config` → `configuration`, `secret_config` → `secret_configuration`, `secret_config_version` → `secret_configuration_version`.
   * `graylog_extractor`: `extractor_config` → `configuration`.
-  * The matching data sources (`graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`, `graylog_extractor`) expose `configuration` instead of `config` / `extractor_config`.
+  * `graylog_event_definition`: `state` (`"ENABLED"` / `"DISABLED"`) → `enabled` (boolean, default `true`). Replace `state = "DISABLED"` with `enabled = false`.
+  * `graylog_stream`: `disabled` → `enabled`, **inverted** (default `true`). Replace `disabled = true` with `enabled = false`. Computed `is_default` / `is_editable` → `default` / `editable`.
+  * `graylog_index_set`: computed `creation_date` → `created_at`, like the other resources.
+  * The matching data sources expose the new names too: `configuration` (event_definition, event_notification, lookup_cache, lookup_data_adapter, extractor), `enabled` (event_definition, stream) and `default` (stream).
 
 ENHANCEMENTS:
 

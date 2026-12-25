@@ -9,9 +9,9 @@
 // stream's own routing config
 // (title, description, index_set_id, matching_type,
 // remove_matches_from_default_stream) plus its paused/active state via
-// "disabled" (Graylog creates new streams paused — see
+// "enabled" (Graylog creates new streams paused — see
 // internal/client/streams.go — this resource resumes/pauses to match the
-// configured "disabled" value, defaulting to active).
+// configured "enabled" value, defaulting to active).
 package provider
 
 import (
@@ -34,9 +34,10 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource                = &streamResource{}
-	_ resource.ResourceWithConfigure   = &streamResource{}
-	_ resource.ResourceWithImportState = &streamResource{}
+	_ resource.Resource                 = &streamResource{}
+	_ resource.ResourceWithConfigure    = &streamResource{}
+	_ resource.ResourceWithImportState  = &streamResource{}
+	_ resource.ResourceWithUpgradeState = &streamResource{}
 )
 
 // streamResource implements the graylog_stream resource
@@ -52,11 +53,11 @@ type streamResourceModel struct {
 	IndexSetID                     types.String `tfsdk:"index_set_id"`
 	MatchingType                   types.String `tfsdk:"matching_type"`
 	RemoveMatchesFromDefaultStream types.Bool   `tfsdk:"remove_matches_from_default_stream"`
-	Disabled                       types.Bool   `tfsdk:"disabled"`
+	Enabled                        types.Bool   `tfsdk:"enabled"`
 	CreatorUserID                  types.String `tfsdk:"creator_user_id"`
 	CreatedAt                      types.String `tfsdk:"created_at"`
-	IsDefault                      types.Bool   `tfsdk:"is_default"`
-	IsEditable                     types.Bool   `tfsdk:"is_editable"`
+	Default                        types.Bool   `tfsdk:"default"`
+	Editable                       types.Bool   `tfsdk:"editable"`
 }
 
 // NewStreamResource is the constructor called by the provider
@@ -72,6 +73,8 @@ func (r *streamResource) Metadata(ctx context.Context, req resource.MetadataRequ
 // Schema defines the attributes available in the .tf file.
 func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		// Version 1 (0.2.0): attribute renames, see UpgradeState.
+		Version:     1,
 		Description: "Manages a Graylog stream. Created streams are activated automatically (Graylog creates new streams in a paused state).",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -112,13 +115,13 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			// Graylog creates every new stream paused regardless of what's
 			// sent on create (confirmed empirically) — this provider
 			// resumes/pauses it right after to match this value. Default
-			// false (active) preserves the pre-existing "always activate on
-			// create" behavior for anyone not setting it explicitly.
-			"disabled": schema.BoolAttribute{
-				Description: "Whether to pause the stream (stops routing messages into it, independent of destroying it). Defaults to false (active).",
+			// true (active) preserves the "always activate on create"
+			// behavior for anyone not setting it explicitly.
+			"enabled": schema.BoolAttribute{
+				Description: "Whether the stream is active. false pauses it (stops routing messages into it, independent of destroying it). Defaults to true.",
 				Optional:    true,
 				Computed:    true,
-				Default:     booldefault.StaticBool(false),
+				Default:     booldefault.StaticBool(true),
 			},
 			// UseStateForUnknown: neither of these ever changes after
 			// creation, so there's no reason for every subsequent plan to
@@ -140,11 +143,11 @@ func (r *streamResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
-			"is_default": schema.BoolAttribute{
+			"default": schema.BoolAttribute{
 				Description: "Whether this is Graylog's built-in default stream (computed by Graylog)",
 				Computed:    true,
 			},
-			"is_editable": schema.BoolAttribute{
+			"editable": schema.BoolAttribute{
 				Description: "Whether the stream can be edited (computed by Graylog; false for built-in streams)",
 				Computed:    true,
 			},
@@ -198,9 +201,9 @@ func (r *streamResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 
 	// Graylog creates every stream paused — only resume if the plan wants
-	// it active (the default). If disabled=true was requested, it's
+	// it active (the default). If enabled = false was requested, it's
 	// already in that state, nothing to do.
-	if !plan.Disabled.ValueBool() {
+	if plan.Enabled.ValueBool() {
 		if err := r.client.ResumeStream(ctx, created.ID); err != nil {
 			resp.Diagnostics.AddError(
 				"Error activating stream",
@@ -279,15 +282,16 @@ func (r *streamResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	// disabled isn't a field UpdateStream's PUT body actually changes (see
+	// enabled isn't a field UpdateStream's PUT body actually changes (see
 	// CreateStream's doc comment) — it's driven by the dedicated
 	// resume/pause endpoints, only called when the desired value differs
 	// from what's already in Graylog.
-	if plan.Disabled.ValueBool() != updated.Disabled {
-		if plan.Disabled.ValueBool() {
-			err = r.client.PauseStream(ctx, state.ID.ValueString())
-		} else {
+	// Enabled == Disabled means the desired and actual states differ.
+	if plan.Enabled.ValueBool() == updated.Disabled {
+		if plan.Enabled.ValueBool() {
 			err = r.client.ResumeStream(ctx, state.ID.ValueString())
+		} else {
+			err = r.client.PauseStream(ctx, state.ID.ValueString())
 		}
 		if err != nil {
 			resp.Diagnostics.AddError(
@@ -339,9 +343,19 @@ func (r *streamResource) mapStreamToState(stream *client.Stream, model *streamRe
 	model.IndexSetID = types.StringValue(stream.IndexSetID)
 	model.MatchingType = types.StringValue(stream.MatchingType)
 	model.RemoveMatchesFromDefaultStream = types.BoolValue(stream.RemoveMatchesFromDefaultStream)
-	model.Disabled = types.BoolValue(stream.Disabled)
+	model.Enabled = types.BoolValue(!stream.Disabled)
 	model.CreatorUserID = types.StringValue(stream.CreatorUserID)
 	model.CreatedAt = types.StringValue(normalizeTimestamp(stream.CreatedAt))
-	model.IsDefault = types.BoolValue(stream.IsDefault)
-	model.IsEditable = types.BoolValue(stream.IsEditable)
+	model.Default = types.BoolValue(stream.IsDefault)
+	model.Editable = types.BoolValue(stream.IsEditable)
+}
+
+// UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
+func (r *streamResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return map[int64]resource.StateUpgrader{
+		0: rawStateUpgrader(r, chain(
+			convertAttribute("disabled", "enabled", invertBool),
+			renameAttributes(map[string]string{"is_default": "default", "is_editable": "editable"}),
+		)),
+	}
 }

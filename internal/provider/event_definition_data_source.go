@@ -50,7 +50,7 @@ type eventDefinitionDataSourceModel struct {
 	Type                      types.String                              `tfsdk:"type"`
 	Priority                  types.Int64                               `tfsdk:"priority"`
 	Alert                     types.Bool                                `tfsdk:"alert"`
-	State                     types.String                              `tfsdk:"state"`
+	Enabled                   types.Bool                                `tfsdk:"enabled"`
 	NotificationGracePeriodMs types.Int64                               `tfsdk:"notification_grace_period_ms"`
 	NotificationBacklogSize   types.Int64                               `tfsdk:"notification_backlog_size"`
 	Notifications             []eventDefinitionNotificationHandlerModel `tfsdk:"notifications"`
@@ -114,8 +114,8 @@ func (d *eventDefinitionDataSource) Schema(ctx context.Context, req datasource.S
 				Description: "Whether this event definition represents an alert",
 				Computed:    true,
 			},
-			"state": schema.StringAttribute{
-				Description: "Whether the definition is scheduled to actually run: 'ENABLED' or 'DISABLED'",
+			"enabled": schema.BoolAttribute{
+				Description: "Whether the definition is scheduled to actually run (Graylog's ENABLED/DISABLED state)",
 				Computed:    true,
 			},
 			"notification_grace_period_ms": schema.Int64Attribute{
@@ -196,7 +196,7 @@ func (d *eventDefinitionDataSource) Read(ctx context.Context, req datasource.Rea
 	config.Description = types.StringValue(definition.Description)
 	config.Priority = types.Int64Value(definition.Priority)
 	config.Alert = types.BoolValue(definition.Alert)
-	config.State = types.StringValue(definition.State)
+	config.Enabled = types.BoolValue(definition.State == "ENABLED")
 	config.NotificationGracePeriodMs = types.Int64Value(definition.NotificationSettings.GracePeriodMs)
 	config.NotificationBacklogSize = types.Int64Value(definition.NotificationSettings.BacklogSize)
 

@@ -19,7 +19,7 @@ func TestAccEventDefinitionDataSource(t *testing.T) {
 		CheckDestroy:             testAccCheckEventDefinitionDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 2, "ENABLED") + `
+				Config: testAccProviderConfig() + testAccEventDefinitionResourceConfig(title, 2, true) + `
 data "graylog_event_definition" "by_title" {
   title = graylog_event_definition.test.title
 }
@@ -33,7 +33,7 @@ data "graylog_event_definition" "by_id" {
 					resource.TestCheckResourceAttrPair("data.graylog_event_definition.by_id", "title", "graylog_event_definition.test", "title"),
 					resource.TestCheckResourceAttr("data.graylog_event_definition.by_title", "type", "aggregation-v1"),
 					resource.TestCheckResourceAttr("data.graylog_event_definition.by_title", "priority", "2"),
-					resource.TestCheckResourceAttr("data.graylog_event_definition.by_title", "state", "ENABLED"),
+					resource.TestCheckResourceAttr("data.graylog_event_definition.by_title", "enabled", "true"),
 					resource.TestCheckResourceAttr("data.graylog_event_definition.by_title", "notifications.#", "0"),
 				),
 			},

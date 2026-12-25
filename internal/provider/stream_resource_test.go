@@ -21,14 +21,14 @@ func TestAccStreamResource(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create + Read
 			{
-				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Created by an acceptance test", false),
+				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Created by an acceptance test", true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "title", title),
 					resource.TestCheckResourceAttr(resourceName, "description", "Created by an acceptance test"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttrSet(resourceName, "index_set_id"),
 					// Create must leave the stream active, not paused
-					resource.TestCheckResourceAttr(resourceName, "disabled", "false"),
+					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
 				),
 			},
 			// ImportState
@@ -39,24 +39,24 @@ func TestAccStreamResource(t *testing.T) {
 			},
 			// Update + Read
 			{
-				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Updated description", false),
+				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Updated description", true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "description", "Updated description"),
 				),
 			},
-			// Pause it (disabled=true) — proves Update calls PauseStream,
+			// Pause it (enabled = false) — proves Update calls PauseStream,
 			// not just Create's ResumeStream path.
-			{
-				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Updated description", true),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "disabled", "true"),
-				),
-			},
-			// Resume it again (disabled=false) — proves toggling back works.
 			{
 				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Updated description", false),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "disabled", "false"),
+					resource.TestCheckResourceAttr(resourceName, "enabled", "false"),
+				),
+			},
+			// Resume it again (enabled = true) — proves toggling back works.
+			{
+				Config: testAccProviderConfig() + testAccStreamResourceConfig(title, "Updated description", true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
 				),
 			},
 		},
@@ -82,7 +82,7 @@ func testAccCheckStreamDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccStreamResourceConfig(title, description string, disabled bool) string {
+func testAccStreamResourceConfig(title, description string, enabled bool) string {
 	return fmt.Sprintf(`
 resource "graylog_index_set" "test" {
   title       = "%[1]s-index-set"
@@ -103,11 +103,11 @@ resource "graylog_index_set" "test" {
 resource "graylog_stream" "test" {
   title       = %[1]q
   description = %[2]q
-  disabled    = %[3]t
+  enabled     = %[3]t
 
   index_set_id                       = graylog_index_set.test.id
   matching_type                      = "AND"
   remove_matches_from_default_stream = false
 }
-`, title, description, disabled)
+`, title, description, enabled)
 }

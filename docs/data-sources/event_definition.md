@@ -35,11 +35,11 @@ output "example_event_definition_state" {
 - `alert` (Boolean) Whether this event definition represents an alert
 - `configuration` (String) Processor-type-specific condition configuration, as a JSON object, excluding 'type'
 - `description` (String) Description of the event definition
+- `enabled` (Boolean) Whether the definition is scheduled to actually run (Graylog's ENABLED/DISABLED state)
 - `notification_backlog_size` (Number) Number of messages included as context in a firing notification
 - `notification_grace_period_ms` (Number) Minimum time (ms) between two notifications for the same event key
 - `notifications` (Attributes List) Notifications (graylog_event_notification, by ID) fired when this definition's condition matches (see [below for nested schema](#nestedatt--notifications))
 - `priority` (Number) Event priority
-- `state` (String) Whether the definition is scheduled to actually run: 'ENABLED' or 'DISABLED'
 - `type` (String) Processor type (e.g. 'aggregation-v1')
 
 <a id="nestedatt--notifications"></a>

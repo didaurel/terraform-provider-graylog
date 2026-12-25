@@ -27,9 +27,10 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource                = &indexSetResource{}
-	_ resource.ResourceWithConfigure   = &indexSetResource{}
-	_ resource.ResourceWithImportState = &indexSetResource{}
+	_ resource.Resource                 = &indexSetResource{}
+	_ resource.ResourceWithConfigure    = &indexSetResource{}
+	_ resource.ResourceWithImportState  = &indexSetResource{}
+	_ resource.ResourceWithUpgradeState = &indexSetResource{}
 )
 
 // indexSetResource implements the graylog_index_set resource
@@ -53,7 +54,7 @@ type indexSetResourceModel struct {
 	Default                types.Bool   `tfsdk:"default"`
 	Writable               types.Bool   `tfsdk:"writable"`
 	CanBeDefault           types.Bool   `tfsdk:"can_be_default"`
-	CreationDate           types.String `tfsdk:"creation_date"`
+	CreatedAt              types.String `tfsdk:"created_at"`
 }
 
 // NewIndexSetResource is the constructor called by the provider
@@ -75,6 +76,8 @@ func (r *indexSetResource) Metadata(ctx context.Context, req resource.MetadataRe
 // parameters are.
 func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		// Version 1 (0.2.0): attribute renames, see UpgradeState.
+		Version:     1,
 		Description: "Manages a Graylog index set",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -161,7 +164,7 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 					boolplanmodifier.UseStateForUnknown(),
 				},
 			},
-			"creation_date": schema.StringAttribute{
+			"created_at": schema.StringAttribute{
 				Description: "Timestamp the index set was created at (computed by Graylog)",
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
@@ -319,5 +322,12 @@ func (r *indexSetResource) mapIndexSetToState(indexSet *client.IndexSet, model *
 	model.Default = types.BoolValue(indexSet.Default)
 	model.Writable = types.BoolValue(indexSet.Writable)
 	model.CanBeDefault = types.BoolValue(indexSet.CanBeDefault)
-	model.CreationDate = types.StringValue(normalizeTimestamp(indexSet.CreationDate))
+	model.CreatedAt = types.StringValue(normalizeTimestamp(indexSet.CreationDate))
+}
+
+// UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
+func (r *indexSetResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return map[int64]resource.StateUpgrader{
+		0: rawStateUpgrader(r, renameAttributes(map[string]string{"creation_date": "created_at"})),
+	}
 }

@@ -52,8 +52,8 @@ type streamDataSourceModel struct {
 	IndexSetID                     types.String `tfsdk:"index_set_id"`
 	MatchingType                   types.String `tfsdk:"matching_type"`
 	RemoveMatchesFromDefaultStream types.Bool   `tfsdk:"remove_matches_from_default_stream"`
-	Disabled                       types.Bool   `tfsdk:"disabled"`
-	IsDefault                      types.Bool   `tfsdk:"is_default"`
+	Enabled                        types.Bool   `tfsdk:"enabled"`
+	Default                        types.Bool   `tfsdk:"default"`
 }
 
 func NewStreamDataSource() datasource.DataSource {
@@ -109,11 +109,11 @@ func (d *streamDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 				Description: "Whether messages matching this stream are removed from the default stream",
 				Computed:    true,
 			},
-			"disabled": schema.BoolAttribute{
-				Description: "Whether the stream is paused",
+			"enabled": schema.BoolAttribute{
+				Description: "Whether the stream is active (false when paused)",
 				Computed:    true,
 			},
-			"is_default": schema.BoolAttribute{
+			"default": schema.BoolAttribute{
 				Description: "Whether this is Graylog's built-in default stream",
 				Computed:    true,
 			},
@@ -171,8 +171,8 @@ func (d *streamDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	config.IndexSetID = types.StringValue(stream.IndexSetID)
 	config.MatchingType = types.StringValue(stream.MatchingType)
 	config.RemoveMatchesFromDefaultStream = types.BoolValue(stream.RemoveMatchesFromDefaultStream)
-	config.Disabled = types.BoolValue(stream.Disabled)
-	config.IsDefault = types.BoolValue(stream.IsDefault)
+	config.Enabled = types.BoolValue(!stream.Disabled)
+	config.Default = types.BoolValue(stream.IsDefault)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, config)...)
 }
