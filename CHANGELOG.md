@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+NOTES:
+
+* The acceptance suite now runs in CI on Graylog 7.1 and 7.2, each with both Terraform and OpenTofu.
+
 BUG FIXES:
 
 * A read (GET) that failed at the network level (timeout, connection refused or reset, connection closed mid-response) failed the whole plan or refresh. It is now retried like a 5xx response: up to 3 retries with backoff, never after Terraform cancels the operation. Writes (POST/PUT/DELETE) still aren't retried after a network error, since Graylog may have applied them already. Each attempt gets the full `timeout` (default 30s), so on an instance that stops responding, a read can take up to 4 times `timeout` before failing; lower `timeout` if you'd rather fail fast.

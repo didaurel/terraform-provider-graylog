@@ -124,18 +124,41 @@ jobs:
   # it caught a real graylog_input run-state race (fixed in v0.1.5). No
   # secrets involved: the stack's admin password is a fixed, throwaway
   # value meant only for this disposable instance.
+  #
+  # Matrix: the two supported Graylog minors (7.2 from
+  # testacc/docker-compose.yml, 7.1 from the testacc/graylog-7.1 override)
+  # times both CLIs. OpenTofu resolves a bare "graylog" provider on
+  # registry.opentofu.org, so setup-opentofu's provider_acceptance_tests
+  # points terraform-plugin-testing at that host and at the tofu binary.
   acceptance:
+    name: acceptance (Graylog ${{ matrix.graylog }}, ${{ matrix.cli }})
     runs-on: ubuntu-latest
     # go test's own -timeout 30m only bounds the test run itself — it
     # doesn't help if `docker compose up`/the readiness wait hangs instead,
     # so the job needs its own ceiling too.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        graylog: ["7.2", "7.1"]
+        cli: [terraform, opentofu]
+    env:
+      COMPOSE_FILE: ${{ matrix.graylog == '7.1' && 'docker-compose.yml:graylog-7.1/docker-compose.yml' || 'docker-compose.yml' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - if: matrix.cli == 'terraform'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - if: matrix.cli == 'opentofu'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_wrapper: false
+          provider_acceptance_tests: true
       - name: Start Graylog stack
         working-directory: testacc
         run: docker compose up -d
@@ -152,9 +175,13 @@ jobs:
           done
           if [ "$code" != "200" ]; then
             echo "Graylog never became ready (last HTTP $code) — dumping logs:"
-            docker compose -f testacc/docker-compose.yml logs
+            (cd testacc && docker compose logs)
             exit 1
           fi
+      - name: Versions under test
+        run: |
+          curl -s -u admin:admin -H 'X-Requested-By: cli' http://localhost:9000/api/system | jq -r '"Graylog " + .version'
+          if [ "${{ matrix.cli }}" = opentofu ]; then tofu version; else terraform version; fi
       - name: Create an API token for the acceptance tests
         id: token
         run: |

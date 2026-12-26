@@ -21,6 +21,8 @@ GRAYLOG_ENDPOINT=http://localhost:9000/api GRAYLOG_TOKEN="$token" make testacc
 docker compose -f testacc/docker-compose.yml down -v
 ```
 
+CI runs the acceptance suite on Graylog 7.2 and 7.1, each with Terraform and with OpenTofu. To reproduce the 7.1 column locally, add the override: `COMPOSE_FILE=docker-compose.yml:graylog-7.1/docker-compose.yml` (run from `testacc/`). For OpenTofu, also set `TF_ACC_TERRAFORM_PATH=$(command -v tofu)` and `TF_ACC_PROVIDER_HOST=registry.opentofu.org`.
+
 The migration tests (`migration_test.go`) download the last 0.1.x release from the registry, so they need network access.
 
 To try a change by hand in a real plan, [`dev/`](dev/README.md) is a small configuration wired to `make install`.
