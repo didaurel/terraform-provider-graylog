@@ -7,7 +7,10 @@ package provider
 // attributes in state, so nothing changes in Graylog.
 
 import (
+	"context"
+	"fmt"
 	"math/rand"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -229,4 +232,29 @@ resource "graylog_extractor" "e" {
 	if got := toV0Config(t, in, "graylog_extractor", map[string]string{"configuration": "extractor_config"}); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+// TestAccMigrationV0LDAPDefaultRoles: a 0.1.9 configuration giving
+// default_roles as role IDs (what 0.1.9's documentation said) plans no
+// change with 0.2.0, which also accepts names. No schema version change
+// here, only the new computed default_role_ids.
+func TestAccMigrationV0LDAPDefaultRoles(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-mig-ldap")
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("acceptance test, TF_ACC not set") // the config needs a live role ID
+	}
+	readerID, err := testAccClient().GetRoleID(context.Background(), "Reader")
+	if err != nil || readerID == "" {
+		t.Fatalf("could not look up the Reader role ID: %v", err)
+	}
+	cfg := testAccLDAPDefaultRolesConfig(title, acctest.RandomWithPrefix("tf-acc-mig-ldap-role"), fmt.Sprintf("[%q]", readerID))
+	name := "graylog_ldap_authentication_backend.roles"
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckLDAPAuthenticationBackendDestroy,
+		Steps: testAccMigrationSteps(cfg, cfg,
+			resource.TestCheckTypeSetElemAttr(name, "default_roles.*", readerID),
+			resource.TestCheckTypeSetElemAttr(name, "default_role_ids.*", readerID),
+		),
+	})
 }

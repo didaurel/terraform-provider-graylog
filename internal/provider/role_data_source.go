@@ -39,6 +39,7 @@ type roleDataSourceModel struct {
 	// Name is the search criterion (input)
 	Name types.String `tfsdk:"name"`
 	// The following fields are outputs (Computed)
+	ID          types.String `tfsdk:"id"`
 	Description types.String `tfsdk:"description"`
 	Permissions types.Set    `tfsdk:"permissions"`
 	ReadOnly    types.Bool   `tfsdk:"read_only"`
@@ -66,6 +67,10 @@ func (d *roleDataSource) Schema(ctx context.Context, req datasource.SchemaReques
 				Required:    true,
 			},
 			// Outputs: values returned by the API
+			"id": schema.StringAttribute{
+				Description: "Graylog's ID for the role, what other objects reference (e.g. graylog_ldap_authentication_backend's default_roles)",
+				Computed:    true,
+			},
 			"description": schema.StringAttribute{
 				Description: "Description of the role",
 				Computed:    true,
@@ -120,7 +125,24 @@ func (d *roleDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 		return
 	}
 
-	// 4. Map the API data to the Terraform model
+	// 4. Map the API data to the Terraform model. The ID only comes from
+	// /authz/roles, not /roles/{name}.
+	id, err := d.client.GetRoleID(ctx, config.Name.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading role ID",
+			fmt.Sprintf("Could not look up the ID of role %s: %s", config.Name.ValueString(), err),
+		)
+		return
+	}
+	if id == "" {
+		resp.Diagnostics.AddError(
+			"Error reading role ID",
+			fmt.Sprintf("Role %s is not listed by /authz/roles", config.Name.ValueString()),
+		)
+		return
+	}
+	config.ID = types.StringValue(id)
 	config.Description = types.StringValue(role.Description)
 	config.ReadOnly = types.BoolValue(role.ReadOnly)
 

@@ -28,6 +28,7 @@ func TestAccRoleResource(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "permissions.#", "1"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "permissions.*", "streams:read"),
 					resource.TestCheckResourceAttrSet(resourceName, "read_only"),
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},
 			// ImportState — this resource is addressed by "name", not an

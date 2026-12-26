@@ -32,5 +32,6 @@ output "admin_permissions" {
 ### Read-Only
 
 - `description` (String) Description of the role
+- `id` (String) Graylog's ID for the role, what other objects reference (e.g. graylog_ldap_authentication_backend's default_roles)
 - `permissions` (Set of String) Set of permissions held by the role
 - `read_only` (Boolean) Whether the role is read-only (built-in)

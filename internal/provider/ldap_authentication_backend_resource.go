@@ -72,6 +72,7 @@ type ldapAuthenticationBackendResourceModel struct {
 	Title                   types.String      `tfsdk:"title"`
 	Description             types.String      `tfsdk:"description"`
 	DefaultRoles            types.Set         `tfsdk:"default_roles"`
+	DefaultRoleIDs          types.Set         `tfsdk:"default_role_ids"`
 	DefaultUserTimezone     types.String      `tfsdk:"default_user_timezone"`
 	Servers                 []ldapServerModel `tfsdk:"servers"`
 	TransportSecurity       types.String      `tfsdk:"transport_security"`
@@ -121,11 +122,20 @@ func (r *ldapAuthenticationBackendResource) Schema(ctx context.Context, req reso
 				Default:     stringdefault.StaticString(""),
 			},
 			"default_roles": schema.SetAttribute{
-				Description: "IDs (not names) of the roles automatically granted to a user authenticating through this backend. Graylog does not validate them: a role name is accepted but grants nothing. List role IDs with GET /api/authz/roles. Defaults to an empty set.",
+				Description: "Roles automatically granted to a user authenticating through this backend, each given by name (e.g. \"Reader\") or by ID (e.g. graylog_role.x.id). Names are converted to IDs before being sent, since Graylog only applies role IDs here; an unknown name or ID fails the plan. Defaults to an empty set.",
 				Optional:    true,
 				Computed:    true,
 				ElementType: types.StringType,
 				Default:     setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})),
+			},
+			// Set by ModifyPlan from default_roles (resolved to IDs), and
+			// read back from Graylog: a difference between the two (e.g. a
+			// role name stored as is by 0.1.8, which Graylog ignores)
+			// shows up as a planned update that fixes it.
+			"default_role_ids": schema.SetAttribute{
+				Description: "Role IDs Graylog actually stores for default_roles (computed).",
+				Computed:    true,
+				ElementType: types.StringType,
 			},
 			"default_user_timezone": schema.StringAttribute{
 				Description: "Default timezone assigned to a user authenticating through this backend, if not otherwise set on their account. Defaults to null (no override).",
@@ -267,7 +277,13 @@ func (r *ldapAuthenticationBackendResource) Create(ctx context.Context, req reso
 		return
 	}
 
-	backend, diags := backendFromModel(ctx, &plan, config.SystemUserPasswordWO)
+	roles, roleIDs, diags := r.resolveDefaultRoles(ctx, plan.DefaultRoles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	backend, diags := backendFromModel(ctx, &plan, config.SystemUserPasswordWO, roleIDs)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -282,7 +298,7 @@ func (r *ldapAuthenticationBackendResource) Create(ctx context.Context, req reso
 		return
 	}
 
-	diags = mapBackendToState(created, &plan)
+	diags = mapBackendToState(ctx, created, &plan, roles)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -309,7 +325,16 @@ func (r *ldapAuthenticationBackendResource) Read(ctx context.Context, req resour
 		return
 	}
 
-	diags := mapBackendToState(backend, &state)
+	var roles []client.AuthzRole
+	if len(backend.DefaultRoles) > 0 {
+		roles, err = r.client.ListAuthzRoles(ctx)
+		if err != nil {
+			resp.Diagnostics.AddError("Error listing roles", fmt.Sprintf("Could not list roles to map default_roles: %s", err))
+			return
+		}
+	}
+
+	diags := mapBackendToState(ctx, backend, &state, roles)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -339,7 +364,13 @@ func (r *ldapAuthenticationBackendResource) Update(ctx context.Context, req reso
 		return
 	}
 
-	backend, diags := backendFromModel(ctx, &plan, config.SystemUserPasswordWO)
+	roles, roleIDs, diags := r.resolveDefaultRoles(ctx, plan.DefaultRoles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	backend, diags := backendFromModel(ctx, &plan, config.SystemUserPasswordWO, roleIDs)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -354,7 +385,7 @@ func (r *ldapAuthenticationBackendResource) Update(ctx context.Context, req reso
 		return
 	}
 
-	diags = mapBackendToState(updated, &plan)
+	diags = mapBackendToState(ctx, updated, &plan, roles)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -392,6 +423,11 @@ func (r *ldapAuthenticationBackendResource) ImportState(ctx context.Context, req
 func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Destroy: no plan to modify.
 	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	r.planDefaultRoleIDs(ctx, req, resp)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -459,11 +495,8 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 // backendFromModel converts the Terraform plan into the API struct.
 // password is system_user_password_wo's real value, read from Config by
 // the caller (WriteOnly, never present on model itself).
-func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResourceModel, password types.String) (*client.AuthenticationBackend, diag.Diagnostics) {
+func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResourceModel, password types.String, defaultRoleIDs []string) (*client.AuthenticationBackend, diag.Diagnostics) {
 	var diags diag.Diagnostics
-
-	defaultRoles, rolesDiags := extractStringSet(ctx, model.DefaultRoles)
-	diags.Append(rolesDiags...)
 
 	emailAttributes, emailDiags := extractStringList(ctx, model.EmailAttributes)
 	diags.Append(emailDiags...)
@@ -488,7 +521,7 @@ func backendFromModel(ctx context.Context, model *ldapAuthenticationBackendResou
 	backend := &client.AuthenticationBackend{
 		Title:               model.Title.ValueString(),
 		Description:         model.Description.ValueString(),
-		DefaultRoles:        defaultRoles,
+		DefaultRoles:        defaultRoleIDs,
 		DefaultUserTimezone: defaultUserTimezone,
 		Config: client.LDAPBackendConfig{
 			Type:                  "ldap",
@@ -525,16 +558,29 @@ func ldapPasswordIsSet(raw interface{}) bool {
 // model. Deliberately does NOT set model.SystemUserPasswordWO (WriteOnly,
 // never populated from a response) — system_user_password_set is the
 // read-back signal instead, from Graylog's own is_set.
-func mapBackendToState(backend *client.AuthenticationBackend, model *ldapAuthenticationBackendResourceModel) diag.Diagnostics {
+//
+// roles is the role list default_roles is mapped against (see
+// roleRefsForState); model.DefaultRoles, read before being overwritten,
+// decides which form (name or ID) each role keeps in state.
+func mapBackendToState(ctx context.Context, backend *client.AuthenticationBackend, model *ldapAuthenticationBackendResourceModel, roles []client.AuthzRole) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	model.ID = types.StringValue(backend.ID)
 	model.Title = types.StringValue(backend.Title)
 	model.Description = types.StringValue(backend.Description)
 
-	defaultRoles, rolesDiags := types.SetValueFrom(context.Background(), types.StringType, backend.DefaultRoles)
+	prior, priorDiags := extractStringSet(ctx, model.DefaultRoles)
+	diags.Append(priorDiags...)
+	storedIDs := backend.DefaultRoles
+	if storedIDs == nil {
+		storedIDs = []string{}
+	}
+	defaultRoles, rolesDiags := types.SetValueFrom(ctx, types.StringType, roleRefsForState(storedIDs, prior, roles))
 	diags.Append(rolesDiags...)
 	model.DefaultRoles = defaultRoles
+	defaultRoleIDs, idsDiags := types.SetValueFrom(ctx, types.StringType, storedIDs)
+	diags.Append(idsDiags...)
+	model.DefaultRoleIDs = defaultRoleIDs
 
 	if backend.DefaultUserTimezone == nil {
 		model.DefaultUserTimezone = types.StringNull()
@@ -566,4 +612,75 @@ func mapBackendToState(backend *client.AuthenticationBackend, model *ldapAuthent
 	model.EmailAttributes = emailAttributes
 
 	return diags
+}
+
+// resolveDefaultRoles converts default_roles (names or IDs) to role IDs,
+// returning the role list it used too (nil when default_roles is empty:
+// no API call needed).
+func (r *ldapAuthenticationBackendResource) resolveDefaultRoles(ctx context.Context, defaultRoles types.Set) ([]client.AuthzRole, []string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	refs, refsDiags := extractStringSet(ctx, defaultRoles)
+	diags.Append(refsDiags...)
+	if diags.HasError() || len(refs) == 0 {
+		return nil, []string{}, diags
+	}
+	roles, err := r.client.ListAuthzRoles(ctx)
+	if err != nil {
+		diags.AddError("Error listing roles", fmt.Sprintf("Could not list roles to resolve default_roles: %s", err))
+		return nil, nil, diags
+	}
+	ids, err := resolveRoleRefs(refs, roles)
+	if err != nil {
+		diags.AddAttributeError(path.Root("default_roles"), "Invalid default_roles", err.Error())
+		return nil, nil, diags
+	}
+	return roles, ids, diags
+}
+
+// planDefaultRoleIDs sets the planned default_role_ids to default_roles
+// resolved to IDs (unknown while default_roles is). When that differs from
+// the IDs Graylog stores, the plan shows an update, which is how a role
+// name stored by 0.1.8 (ignored by Graylog) gets fixed. It also makes an
+// unknown name or ID fail at plan time rather than at apply.
+func (r *ldapAuthenticationBackendResource) planDefaultRoleIDs(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Provider not configured yet (e.g. a terraform validate run with no
+	// credentials available): nothing to resolve roles against, so
+	// default_role_ids stays unknown in the plan. Same guard as
+	// graylog_input's ModifyPlan.
+	if r.client == nil {
+		return
+	}
+	var defaultRoles types.Set
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("default_roles"), &defaultRoles)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	idsPath := path.Root("default_role_ids")
+	if !setFullyKnown(defaultRoles) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, idsPath, types.SetUnknown(types.StringType))...)
+		return
+	}
+	_, ids, diags := r.resolveDefaultRoles(ctx, defaultRoles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	idSet, diags := types.SetValueFrom(ctx, types.StringType, ids)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, idsPath, idSet)...)
+}
+
+// setFullyKnown reports whether set and every element are known (an
+// element can be unknown while the set itself isn't, e.g. a role ID from a
+// role not created yet).
+func setFullyKnown(set types.Set) bool {
+	if set.IsUnknown() {
+		return false
+	}
+	for _, e := range set.Elements() {
+		if e.IsUnknown() {
+			return false
+		}
+	}
+	return true
 }

@@ -15,10 +15,37 @@ type Role struct {
 	ReadOnly    bool     `json:"read_only"`
 }
 
-// RolesResponse represents the API response for the list of roles
-type RolesResponse struct {
-	Roles []Role `json:"roles"`
-	Total int    `json:"total"`
+// AuthzRole is a role as listed by /authz/roles: same fields as Role plus
+// its ID, which /roles/{name} doesn't return. Role IDs are what other
+// objects reference (e.g. an authentication backend's default_roles).
+type AuthzRole struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Permissions []string `json:"permissions"`
+	ReadOnly    bool     `json:"read_only"`
+}
+
+// ListAuthzRoles returns every role with its ID (paginated, items under
+// "roles" — confirmed empirically, 2026-12-26).
+// Endpoint: GET /authz/roles
+func (c *GraylogClient) ListAuthzRoles(ctx context.Context) ([]AuthzRole, error) {
+	return listAllPages[AuthzRole](ctx, c, "/authz/roles", "roles")
+}
+
+// GetRoleID returns the ID of the role named name, or "" if there is none.
+// Exact, case-sensitive match.
+func (c *GraylogClient) GetRoleID(ctx context.Context, name string) (string, error) {
+	roles, err := c.ListAuthzRoles(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range roles {
+		if r.Name == name {
+			return r.ID, nil
+		}
+	}
+	return "", nil
 }
 
 // GetRole retrieves a role by name (nil if it doesn't exist)
