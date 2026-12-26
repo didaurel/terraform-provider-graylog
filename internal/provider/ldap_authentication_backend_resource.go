@@ -8,10 +8,10 @@
 //
 // system_user_password_wo is WriteOnly (same idiom as graylog_input's
 // secret_configuration and graylog_event_notification's secret_configuration),
-// not just Sensitive — audit n°28's finding on the first version of this
-// resource, which stored it in plaintext in state via a plain Sensitive
-// string. Confirmed empirically (2026-12-16) that Graylog CLEARS the bind
-// password when a PUT omits it entirely (is_set flips to false right in
+// not just Sensitive: the first version of this resource stored it in
+// plaintext in state via a plain Sensitive string. Confirmed empirically
+// (2026-12-16) that Graylog CLEARS the bind password when a PUT omits it
+// entirely (is_set flips to false right in
 // the PUT response, same behavior as graylog_event_notification's
 // secret_configuration, NOT graylog_input's, which preserves an omitted
 // field) — so, like event_notification's secret_configuration,
@@ -440,7 +440,7 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 	// Unknown (e.g. derived from a resource not yet applied): can't tell
 	// yet whether a password will actually be provided, so neither the
 	// correction below nor the clearing warning can be computed reliably
-	// without risking a false positive (audit n°29's finding) — skip
+	// without risking a false positive — skip
 	// both. ModifyPlan runs again with the real value at apply time
 	// (Terraform re-plans once dependencies resolve), not on some
 	// separate future "plan".
@@ -458,7 +458,7 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 	// re-detected as something to fix: refresh picks up the new is_set
 	// into state, but a bare Computed attribute changing on refresh
 	// alone produces no diff, so the plan would stay empty and the real
-	// password would never actually get resent (audit n°29's finding).
+	// password would never actually get resent.
 	// Also gives this value at plan time on Create, not just Update —
 	// same idea as graylog_pipeline_rule/graylog_pipeline's title.
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("system_user_password_set"),
@@ -466,8 +466,8 @@ func (r *ldapAuthenticationBackendResource) ModifyPlan(ctx context.Context, req 
 
 	// Clearing warning only applies to an actual Update: Create has no
 	// prior state. The no-op check compares resp.Plan (the corrected
-	// plan, after the SetAttribute above), not req.Plan — audit n°30's
-	// finding: comparing the ORIGINAL incoming plan meant the correction
+	// plan, after the SetAttribute above), not req.Plan: comparing the
+	// ORIGINAL incoming plan meant the correction
 	// itself (true -> false, with nothing else changing) was exactly the
 	// one case this check would wrongly call a no-op, skipping the
 	// warning for precisely the scenario it exists to catch (an import,

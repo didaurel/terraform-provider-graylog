@@ -130,7 +130,7 @@ func (r *userResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 			// null, same footgun as every other missing-Default case in
 			// this provider — except here that means an admin role
 			// staying granted after the user believed they'd removed it
-			// from their .tf (audit n°17).
+			// from their .tf.
 			"roles": schema.SetAttribute{
 				Description: "Set of role names assigned to the user (e.g. 'Admin', 'Reader'). Defaults to an empty set (no roles) if omitted.",
 				Optional:    true,

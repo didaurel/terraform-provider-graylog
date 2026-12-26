@@ -451,10 +451,10 @@ resource "graylog_input" "test" {
 
 // TestAggregateInputState covers aggregateInputState's multi-node
 // reconciliation logic with plain maps — the only way to exercise it
-// without an actual multi-node Graylog cluster (audit n°25).
+// without an actual multi-node Graylog cluster.
 // TestStaticFieldsDiff covers Update's pure diff logic: a key unchanged
-// between old and new must NOT be in toUpsert (audit n°28's finding — this
-// used to upsert every key in new unconditionally).
+// between old and new must NOT be in toUpsert (this used to upsert every
+// key in new unconditionally).
 func TestStaticFieldsDiff(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -601,7 +601,7 @@ func TestAggregateInputState(t *testing.T) {
 		// than one: with just 2 node keys, an unsorted map iteration
 		// would still pick the "right" one about half the time, so a
 		// single run doesn't meaningfully guard against the sort being
-		// removed by accident (audit n°26).
+		// removed by accident.
 		repeat int
 	}{
 		{

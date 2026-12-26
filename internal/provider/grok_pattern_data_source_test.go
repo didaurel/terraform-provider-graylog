@@ -44,8 +44,7 @@ data "graylog_grok_pattern" "by_id" {
 
 // TestAccGrokPatternDataSourceNotFound proves the "not found" error path a
 // user actually hits (a typo'd name/id) surfaces a clear error instead of
-// an empty/zero-value result — audit n°32 flagged that no data source had
-// any negative-path test coverage at all.
+// an empty/zero-value result.
 func TestAccGrokPatternDataSourceNotFound(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -65,8 +64,7 @@ data "graylog_grok_pattern" "missing" {
 
 // TestAccGrokPatternDataSourceExactlyOneOf proves the ConfigValidators
 // check (shared machinery across every title/name-keyed data source) does
-// fire at plan time when neither name nor id is set — the third negative
-// path audit n°32 flagged.
+// fire at plan time when neither name nor id is set.
 func TestAccGrokPatternDataSourceExactlyOneOf(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },

@@ -70,7 +70,7 @@ func testAccLookupCacheResourceConfig(name string, maxSize int) string {
 	// Graylog pads the response with extra null-valued keys
 	// (expire_after_write_unit, ignore_null, ttl_empty, ttl_empty_unit);
 	// writing them here too would hide the filterToReference regression
-	// this minimal config is meant to catch (audit n°23).
+	// this minimal config is meant to catch.
 	return fmt.Sprintf(`
 resource "graylog_lookup_cache" "test" {
   title       = %[1]q

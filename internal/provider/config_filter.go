@@ -4,7 +4,7 @@
 // graylog_lookup_data_adapter.
 //
 // The lookup resources hit the exact same padding problem empirically
-// (audit n°23, 2026-12-14): a minimal guava_cache config (5 keys) comes
+// (2026-12-14): a minimal guava_cache config (5 keys) comes
 // back from Graylog with 4 extra null-valued keys
 // (expire_after_write_unit, ignore_null, ttl_empty, ttl_empty_unit) —
 // unlike event_definition/event_notification, there's no static per-type
