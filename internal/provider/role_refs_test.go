@@ -1,11 +1,16 @@
 package provider
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 var testRoles = []client.AuthzRole{
@@ -68,5 +73,28 @@ func TestRoleRefsForState(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestLDAPModifyPlanWithoutClient: with the provider not configured (nil
+// client, e.g. terraform validate without credentials), ModifyPlan must not
+// try to resolve default_roles through the API.
+func TestLDAPModifyPlanWithoutClient(t *testing.T) {
+	ctx := context.Background()
+	r := &ldapAuthenticationBackendResource{}
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+
+	plan := tfsdk.Plan{Schema: schemaResp.Schema, Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), nil)}
+	if diags := plan.SetAttribute(ctx, path.Root("default_roles"), []string{"Reader"}); diags.HasError() {
+		t.Fatalf("building the plan: %v", diags)
+	}
+	config := tfsdk.Config(plan)
+	req := resource.ModifyPlanRequest{Plan: plan, Config: config, State: tfsdk.State{Schema: plan.Schema, Raw: tftypes.NewValue(plan.Raw.Type(), nil)}}
+	resp := &resource.ModifyPlanResponse{Plan: plan}
+
+	r.ModifyPlan(ctx, req, resp) // must not panic on the nil client
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
 	}
 }

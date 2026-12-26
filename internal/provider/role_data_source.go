@@ -135,6 +135,13 @@ func (d *roleDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 		)
 		return
 	}
+	if id == "" {
+		resp.Diagnostics.AddError(
+			"Error reading role ID",
+			fmt.Sprintf("Role %s is not listed by /authz/roles", config.Name.ValueString()),
+		)
+		return
+	}
 	config.ID = types.StringValue(id)
 	config.Description = types.StringValue(role.Description)
 	config.ReadOnly = types.BoolValue(role.ReadOnly)

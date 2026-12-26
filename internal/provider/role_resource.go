@@ -253,8 +253,14 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	// 4. Update the state
+	// 4. Update the state. The ID is looked up again rather than taken from
+	// state: a 0.1.x state has none, and with -refresh=false the plan's id
+	// would still be unknown here.
 	plan.ReadOnly = types.BoolValue(updatedRole.ReadOnly)
+	resp.Diagnostics.Append(r.setRoleID(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// 5. Save
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)

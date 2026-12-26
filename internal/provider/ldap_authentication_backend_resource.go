@@ -643,6 +643,13 @@ func (r *ldapAuthenticationBackendResource) resolveDefaultRoles(ctx context.Cont
 // name stored by 0.1.8 (ignored by Graylog) gets fixed. It also makes an
 // unknown name or ID fail at plan time rather than at apply.
 func (r *ldapAuthenticationBackendResource) planDefaultRoleIDs(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Provider not configured yet (e.g. a terraform validate run with no
+	// credentials available): nothing to resolve roles against, so
+	// default_role_ids stays unknown in the plan. Same guard as
+	// graylog_input's ModifyPlan.
+	if r.client == nil {
+		return
+	}
 	var defaultRoles types.Set
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("default_roles"), &defaultRoles)...)
 	if resp.Diagnostics.HasError() {
