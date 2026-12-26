@@ -9,7 +9,7 @@ description: |-
 
 This guide connects the provider to a Graylog instance and creates an index set, a stream that routes messages to it, and a stream rule. It takes about ten minutes.
 
-You need Terraform or OpenTofu 1.11 or later, and a Graylog user allowed to manage what you plan to manage. Users, roles, inputs and index sets need an admin user. See [Compatibility](compatibility) for the tested Graylog versions.
+You need Terraform or OpenTofu 1.11 or later, and a Graylog user allowed to manage what you plan to manage. Users, roles, inputs and index sets need an admin user. See [Compatibility](https://registry.terraform.io/providers/didaurel/graylog/latest/docs/guides/compatibility) for the tested Graylog versions.
 
 ## 1. Create an API token
 
@@ -43,7 +43,7 @@ provider "graylog" {
 }
 ```
 
-If Graylog uses a certificate from an internal CA, add `ca_certificate = file("ca.pem")` rather than `insecure_skip_verify`. If it is slow to answer, raise `timeout` (see [Compatibility](compatibility#timeouts-and-retries)).
+If Graylog uses a certificate from an internal CA, add `ca_certificate = file("ca.pem")` rather than `insecure_skip_verify`. If it is slow to answer, raise `timeout` (see [Compatibility](https://registry.terraform.io/providers/didaurel/graylog/latest/docs/guides/compatibility#timeouts-and-retries)).
 
 ## 3. Describe a first set of objects
 
@@ -98,5 +98,5 @@ To remove them, run `terraform destroy`. An index set's indices are kept unless 
 ## Next steps
 
 - **Bring existing objects under Terraform:** every resource supports `terraform import` (or an `import` block), except `graylog_user_token`. The [README](https://github.com/didaurel/terraform-provider-graylog#importing-existing-objects) lists the import ID of each resource.
-- **Manage passwords and other secrets:** see [Secrets](secrets), which explains what ends up in the state and what doesn't.
+- **Manage passwords and other secrets:** see [Secrets](https://registry.terraform.io/providers/didaurel/graylog/latest/docs/guides/secrets), which explains what ends up in the state and what doesn't.
 - **Look up objects you don't manage:** most resources have a data source of the same name, by ID or by title (for example `data "graylog_stream" "all" { title = "All messages" }`).

@@ -16,7 +16,7 @@ Every change runs the full acceptance suite against a real Graylog, on each of t
 | **Graylog 7.2** (7.2.3) | ✓ | ✓ |
 | **Graylog 7.1** (7.1.13) | ✓ | ✓ |
 
-- **Terraform or OpenTofu:** 1.11 or later. Write-only arguments, used for every secret (see [Secrets](secrets)), need 1.11. The provider speaks plugin protocol 6.
+- **Terraform or OpenTofu:** 1.11 or later. Write-only arguments, used for every secret (see [Secrets](https://registry.terraform.io/providers/didaurel/graylog/latest/docs/guides/secrets)), need 1.11. The provider speaks plugin protocol 6.
 - **Graylog:** other versions may work, but aren't tested. Graylog Open is enough: the provider only uses its features, none of Graylog Operations or Security.
 
 ## Timeouts and retries
