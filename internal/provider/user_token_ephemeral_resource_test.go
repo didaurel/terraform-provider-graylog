@@ -37,12 +37,12 @@ func TestAccUserTokenEphemeralResource(t *testing.T) {
 		CheckDestroy: func(*terraform.State) error { return testAccCheckNoTokenNamed(adminID, name) },
 		Steps: []resource.TestStep{
 			{
-				Config:      testAccProviderConfig() + testAccUserTokenEphemeralConfig(name, `token_ttl = "1h"`),
+				Config:      testAccProviderConfig() + testAccUserTokenEphemeralConfig(name, `token_ttl = "1h"`, "token"),
 				ExpectError: regexp.MustCompile(`must be an ISO-8601 duration`),
 				PlanOnly:    true,
 			},
 			{
-				Config: testAccProviderConfig() + testAccUserTokenEphemeralConfig(name, ""),
+				Config: testAccProviderConfig() + testAccUserTokenEphemeralConfig(name, "", "token"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("echo.token", "data.id"),
 					resource.TestCheckResourceAttrSet("echo.token", "data.token"),
@@ -61,9 +61,11 @@ func TestAccUserTokenEphemeralResource(t *testing.T) {
 				),
 			},
 			{
-				Config: testAccProviderConfig() + testAccUserTokenEphemeralConfig(name, `token_ttl = "PT15M"`),
+				// A new echo resource: echo never updates one that already
+				// exists, so echo.token would still show the first run's result.
+				Config: testAccProviderConfig() + testAccUserTokenEphemeralConfig(name, `token_ttl = "PT15M"`, "token_15m"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("echo.token", "data.token_ttl", "PT15M"),
+					resource.TestCheckResourceAttr("echo.token_15m", "data.token_ttl", "PT15M"),
 					func(*terraform.State) error { return testAccCheckNoTokenNamed(adminID, name) },
 				),
 			},
@@ -109,7 +111,7 @@ func testAccCheckStateLacks(s *terraform.State, value string) error {
 	return nil
 }
 
-func testAccUserTokenEphemeralConfig(name, extra string) string {
+func testAccUserTokenEphemeralConfig(name, extra, echoName string) string {
 	return fmt.Sprintf(`
 data "graylog_user" "admin" {
   username = "admin"
@@ -137,6 +139,6 @@ provider "echo" {
   data = ephemeral.graylog_user_token.test
 }
 
-resource "echo" "token" {}
-`, name, extra)
+resource "echo" %[3]q {}
+`, name, extra, echoName)
 }
