@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+FEATURES:
+
+* New ephemeral resource `graylog_user_token`: a user API token generated when Terraform needs it and revoked at the end of the plan or apply, never stored in the plan or the state. Use it to pass a token to a write-only argument or another provider's configuration for the duration of a run. `token_ttl` defaults to one hour, so a token Terraform couldn't revoke expires on its own. Requires Terraform or OpenTofu 1.10 or later.
+
+ENHANCEMENTS:
+
+* `graylog_user` data source: new computed `id`, needed for `graylog_user_token`'s `user_id` when the user isn't managed by Terraform.
+
 NOTES:
 
 * New guides: [Getting started](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/getting-started.md), [Secrets](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/secrets.md) (what ends up in the state, and when a secret is cleared) and [Compatibility](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/compatibility.md) (tested versions, timeouts and retries).

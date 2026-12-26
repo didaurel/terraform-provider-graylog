@@ -26,6 +26,7 @@ data "graylog_user" "by_username" {
 }
 `,
 				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.graylog_user.by_username", "id", "graylog_user.test", "id"),
 					resource.TestCheckResourceAttrPair("data.graylog_user.by_username", "email", "graylog_user.test", "email"),
 					resource.TestCheckResourceAttr("data.graylog_user.by_username", "first_name", "Test"),
 					resource.TestCheckResourceAttr("data.graylog_user.by_username", "last_name", "User"),
