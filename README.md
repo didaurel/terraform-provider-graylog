@@ -35,7 +35,47 @@ variable "graylog_token" {
 
 See [`examples/provider/provider.tf`](examples/provider/provider.tf) and [`docs/`](docs/) for the full set of provider settings, resources, and data sources, each with its own example and (where relevant) import instructions.
 
+**Upgrading from 0.1.x?** 0.2.0 renames several attributes (state is migrated automatically): see the [upgrade guide](docs/guides/upgrade-to-0.2.md).
+
+## Importing existing objects
+
+Every resource except `graylog_user_token` can be imported. The ID to pass to `terraform import` (or an `import` block) is:
+
+| Resource | Import ID | Example |
+|---|---|---|
+| `graylog_entity_share` | the entity's GRN | `grn::::stream:6b205632afdc76f8059bf2d9` |
+| `graylog_event_definition` | ID | `5f3759df1234567890abcdef` |
+| `graylog_event_notification` | ID | `5f3759df1234567890abcdef` |
+| `graylog_extractor` | `<input_id>/<extractor_id>` | `5f3759df1234567890abcdef/ecfba250-f46e-11f1-a8bb-3e7603b75dc4` |
+| `graylog_grok_pattern` | ID | `6b1fff91afdc76f8059bbfcc` |
+| `graylog_index_set` | ID (not the title) | `5f3759df1234567890abcdef` |
+| `graylog_input` | ID | `5f3759df1234567890abcdef` |
+| `graylog_ldap_authentication_backend` | ID | `6b205632afdc76f8059bf2d9` |
+| `graylog_lookup_cache` | ID | `6b203674afdc76f8059bde4a` |
+| `graylog_lookup_data_adapter` | ID | `6b203639afdc76f8059bde25` |
+| `graylog_lookup_table` | ID | `6b2036a6afdc76f8059bde68` |
+| `graylog_output` | ID | `6b205632afdc76f8059bf2d9` |
+| `graylog_pipeline` | ID | `6b2010cdafdc76f8059bc8ca` |
+| `graylog_pipeline_connection` | the **stream's** ID | `6b202b92afdc76f8059bd862` |
+| `graylog_pipeline_rule` | ID | `6b200303afdc76f8059bc1b0` |
+| `graylog_role` | name | `developers` |
+| `graylog_stream` | ID | `5f3759df1234567890abcdef` |
+| `graylog_stream_output` | `<stream_id>/<output_id>` | `5f3759df1234567890abcdef/5f3759df1234567890abcde0` |
+| `graylog_stream_rule` | `<stream_id>/<rule_id>` | `5f3759df1234567890abcdef/5f3759df1234567890abcde0` |
+| `graylog_user` | username | `jdoe` |
+
+`graylog_user_token` can't be imported: Graylog only returns a token's value when it is created.
+
+After an import, check the first plan before applying:
+
+- **JSON `configuration`** (event definitions, event notifications, inputs, lookup caches and data adapters): with no `.tf` to compare against yet, the import reads back every key Graylog returns, so the first plan may show an in-place update. Applying it resets keys missing from your `.tf` to Graylog's defaults: copy into your `.tf` whatever you want to keep.
+- **Secrets**: Graylog returns output and lookup data adapter configurations in clear, so the imported state contains their secrets until the next apply. Declare those keys in `secret_configuration` and apply right after the import. Write-only attributes (`secret_configuration`, `system_user_password_wo`, `password_wo`) can't be read back, and event notifications and LDAP backends clear an omitted secret on update: set them before applying.
+
+Each resource's page in [`docs/resources/`](docs/resources/) has the details.
+
 ## Developing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the conventions (attribute names, state upgrades, tests).
 
 ```sh
 make build    # compile the provider binary
