@@ -46,7 +46,7 @@ func (c *GraylogClient) ListGrokPatterns(ctx context.Context) ([]GrokPattern, er
 
 // GetGrokPatternByName finds a grok pattern by its name. Returns nil (no
 // error) if none has that name. The "more than one match" branch is dead
-// code in practice — confirmed empirically (2026-12-19, audit n°32's
+// code in practice — confirmed empirically (2026-12-19, while writing a
 // negative-path test) that Graylog enforces name uniqueness for grok
 // patterns via a MongoDB unique index (idx_name_asc_unique): creating a
 // second pattern with an existing name fails outright with a 500 "E11000

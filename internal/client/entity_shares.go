@@ -33,8 +33,8 @@
 // about.
 //
 // Graylog does NOT auto-grant the creating user an "own" (or any) share on
-// an entity — confirmed empirically (2026-12-16, audit n°29's concern)
-// with a genuinely non-root user: creating a stream and immediately
+// an entity — confirmed empirically (2026-12-16) with a genuinely
+// non-root user: creating a stream and immediately
 // calling prepare on it returns active_shares: [], not a self-grant. A
 // graylog_entity_share resource's full-replace Update is therefore safe
 // to use even when the entity's creator differs from whoever runs

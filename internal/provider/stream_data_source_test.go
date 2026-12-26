@@ -46,7 +46,6 @@ data "graylog_stream" "by_id" {
 // pattern names — see grok_patterns.go's GetGrokPatternByName doc comment
 // for the empirical finding that moved this test off graylog_grok_pattern,
 // where it's actually impossible) errors instead of silently picking one.
-// One of the negative paths audit n°32 flagged.
 func TestAccStreamDataSourceAmbiguousTitle(t *testing.T) {
 	title := acctest.RandomWithPrefix("tf-acc-stream-ds-dup")
 

@@ -81,8 +81,7 @@ func TestAccLDAPAuthenticationBackendResourcePassword(t *testing.T) {
 			// this is the actual justification for resending it
 			// unconditionally rather than gating on the version: the
 			// common case is "something else about this resource
-			// changed", not "the password changed" (audit n°29's
-			// finding — this step was missing).
+			// changed", not "the password changed".
 			{
 				Config: testAccProviderConfig() + testAccLDAPAuthenticationBackendResourcePasswordConfig(title+"_kept", true),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -133,9 +132,8 @@ resource "graylog_ldap_authentication_backend" "pwd_test" {
 // TestAccLDAPAuthenticationBackendResourceExternalPasswordClear proves
 // ModifyPlan's proactive correction actually detects a password cleared
 // OUTSIDE Terraform (e.g. the Graylog UI): nothing in the Terraform
-// config changes, but the plan must still be non-empty — audit n°30's
-// motivating scenario for fixing the no-op check to compare the
-// corrected plan, not the original incoming one.
+// config changes, but the plan must still be non-empty. This is why the
+// no-op check compares the corrected plan, not the original incoming one.
 func TestAccLDAPAuthenticationBackendResourceExternalPasswordClear(t *testing.T) {
 	// testAccLDAPAuthenticationBackendResourcePasswordConfig always names
 	// its resource "pwd_test", regardless of which test function uses it.
@@ -200,8 +198,8 @@ func TestAccLDAPAuthenticationBackendResourceExternalPasswordClear(t *testing.T)
 // explicit system_user_password_wo = "" (anonymous bind) is reported as
 // system_user_password_set = false, both at plan time (ModifyPlan's
 // proactive correction) and after apply (Graylog's real is_set) — the one
-// assumption that correction depends on (audit n°30's finding: this
-// hadn't actually been checked against a real Graylog response).
+// assumption that correction depends on, checked here against a real
+// Graylog response.
 func TestAccLDAPAuthenticationBackendResourceEmptyPassword(t *testing.T) {
 	resourceName := "graylog_ldap_authentication_backend.empty_pw_test"
 	title := acctest.RandomWithPrefix("tf-acc-ldap-backend-emptypw")

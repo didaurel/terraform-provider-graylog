@@ -23,6 +23,8 @@ docker compose -f testacc/docker-compose.yml down -v
 
 The migration tests (`migration_test.go`) download the last 0.1.x release from the registry, so they need network access.
 
+To try a change by hand in a real plan, [`dev/`](dev/README.md) is a small configuration wired to `make install`.
+
 CI fails if `make docs` would change `docs/`, if `gofmt`, `go vet` or `golangci-lint` report anything, or if a test fails.
 
 ## Attribute names

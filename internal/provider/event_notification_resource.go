@@ -174,8 +174,8 @@ func (r *eventNotificationResource) Schema(ctx context.Context, req resource.Sch
 			// match that same prior state too; when an Update actually
 			// adds or clears a secret, the real post-apply value
 			// differs, and the framework reports "Provider produced
-			// inconsistent result after apply" — confirmed the hard way
-			// (audit n°16): leaving this attribute's planned value
+			// inconsistent result after apply" — confirmed the hard way:
+			// leaving this attribute's planned value
 			// genuinely Unknown on a changing plan (the framework's own
 			// default for a Computed attribute with no value-stability
 			// guarantee) is what's actually correct here, same lesson
@@ -389,7 +389,7 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 	// A plan that's a true no-op (req.Plan.Raw equals req.State.Raw —
 	// nothing anywhere on this resource is changing) means no Update
 	// will actually run, so nothing will be sent to Graylog either —
-	// warning on every such plan (audit n°16's finding) would make it
+	// warning on every such plan would make it
 	// fire on every single "tofu plan" for a notification whose secret
 	// is managed outside Terraform entirely, training users to ignore
 	// it by the time it's ever actually accurate.
@@ -397,7 +397,7 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 	// yet applied) is deliberately excluded here: we can't tell yet
 	// whether a secret will actually be provided, so warning now would
 	// risk a false "will be cleared" for a secret that's about to be
-	// resent once the value resolves — audit n°29's finding. ModifyPlan
+	// resent once the value resolves. ModifyPlan
 	// runs again with the real value at apply time (Terraform re-plans
 	// once dependencies resolve), not on some separate future "plan".
 	if !req.State.Raw.IsNull() && !req.Plan.Raw.Equal(req.State.Raw) && !config.SecretConfiguration.IsUnknown() {

@@ -744,7 +744,7 @@ func inputPresentInStates(states map[string][]client.InputState, id string) bool
 // apply that change asynchronously, so a node that hasn't caught up yet
 // would make this return a "started" that contradicts the plan's known
 // value and fail with "Provider produced inconsistent result after apply"
-// (identified as a real risk by audit n°24, not yet hit in practice: this
+// (a real risk, though not yet hit in practice: this
 // dev instance only has one node, where the local change is effectively
 // immediate). Only Read(), which has no "known" value to be consistent
 // with, uses this for started too.
@@ -818,9 +818,9 @@ func decodeInputConfiguration(raw string) (map[string]interface{}, error) {
 // bulk-replace endpoint — see that schema attribute's doc comment): which
 // keys to delete (present in old, gone from new), and which to upsert (new,
 // or present in both but with a different value). A key present in both
-// with the SAME value needs no request at all — audit n°28's finding: this
-// used to upsert every key in new unconditionally, one unnecessary POST
-// per unchanged key on every Update.
+// with the SAME value needs no request at all. This used to upsert every
+// key in new unconditionally, one unnecessary POST per unchanged key on
+// every Update.
 func staticFieldsDiff(oldFields, newFields map[string]string) (toDelete []string, toUpsert map[string]string) {
 	for key := range oldFields {
 		if _, stillPresent := newFields[key]; !stillPresent {

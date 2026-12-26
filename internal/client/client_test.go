@@ -410,8 +410,8 @@ func TestRedirectNotFollowed(t *testing.T) {
 // TestRedirectReturnsClearError verifies a refused redirect (see
 // TestRedirectNotFollowed) surfaces as a specific, actionable error instead
 // of falling through to apiError's unhelpful "API error 3xx: " (redirect
-// responses are typically body-less) — audit n°28's finding, since 0.1.3
-// and earlier would have silently followed the same redirect.
+// responses are typically body-less). 0.1.3 and earlier silently followed
+// the same redirect.
 func TestRedirectReturnsClearError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://elsewhere.example.com/api", http.StatusMovedPermanently)
@@ -448,10 +448,10 @@ func TestAPIErrorBodyTruncated(t *testing.T) {
 	}
 }
 
-// TestListAllPagesWalksEveryPage guards against the exact regression audit
-// n°32 flagged: every Get*ByTitle built on a paginated list endpoint
-// (event definitions, notifications, lookup tables/caches/adapters,
-// authentication backends) used to only read the first page, silently
+// TestListAllPagesWalksEveryPage guards against a past bug: every
+// Get*ByTitle built on a paginated list endpoint (event definitions,
+// notifications, lookup tables/caches/adapters, authentication backends)
+// used to only read the first page, silently
 // missing a match — or a duplicate-title ambiguity — past that page.
 func TestListAllPagesWalksEveryPage(t *testing.T) {
 	type item struct {
@@ -496,8 +496,8 @@ func TestListAllPagesWalksEveryPage(t *testing.T) {
 	}
 }
 
-// TestListAllPagesMissingItemsKeyErrors guards against audit n°33's
-// finding: a response missing itemsKey entirely (e.g. a typo'd key, or a
+// TestListAllPagesMissingItemsKeyErrors guards against a past bug: a
+// response missing itemsKey entirely (e.g. a typo'd key, or a
 // future Graylog API rename) used to be silently treated as "0 items",
 // which a Get*ByTitle caller then reports as a false "not found" instead
 // of surfacing the real problem.

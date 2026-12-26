@@ -71,7 +71,7 @@ func mapHasUnknownElement(m types.Map) bool {
 // shared implementation — this used to exist as three separate,
 // functionally-identical copies (roleResource.extractPermissions,
 // setToStringSlice on graylog_user, and one specific to
-// graylog_pipeline_connection), flagged as duplication by audit n°23.
+// graylog_pipeline_connection).
 func extractStringSet(ctx context.Context, set types.Set) ([]string, diag.Diagnostics) {
 	var diags diag.Diagnostics
 

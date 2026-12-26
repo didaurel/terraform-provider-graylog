@@ -389,7 +389,7 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 	// applied) is treated the same as "nothing provided" by
 	// providedSecretKeys, which would make the clearing warning
 	// below fire for a secret that's about to be resent once the value
-	// resolves — audit n°29's finding. Skip both checks; ModifyPlan runs
+	// resolves. Skip both checks; ModifyPlan runs
 	// again with the real value at apply time (Terraform re-plans once
 	// dependencies resolve), not on some separate future "plan".
 	if config.SecretConfiguration.IsUnknown() {

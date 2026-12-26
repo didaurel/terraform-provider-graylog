@@ -144,7 +144,7 @@ func TestAccEventNotificationResourceWithSecretField(t *testing.T) {
 // real transitions of "secret_keys_set" actually apply cleanly — not
 // just plan: adding a secret ([] -> ["basic_auth"]) and Graylog truly
 // clearing one on an Update that omits it (["basic_auth"] -> []).
-// Audit n°16 found a real "Provider produced inconsistent result
+// Both used to fail with "Provider produced inconsistent result
 // after apply" on both transitions: the schema's original
 // UseStateForUnknown plan modifier forced the planned value to match
 // the OLD state, but these two cases genuinely change the value —
