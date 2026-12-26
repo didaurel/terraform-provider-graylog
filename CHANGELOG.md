@@ -4,6 +4,7 @@
 
 NOTES:
 
+* New guides: [Getting started](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/getting-started.md), [Secrets](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/secrets.md) (what ends up in the state, and when a secret is cleared) and [Compatibility](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/compatibility.md) (tested versions, timeouts and retries).
 * The acceptance suite now runs in CI on Graylog 7.1 and 7.2, each with both Terraform and OpenTofu.
 * Releases now include a build provenance attestation for each archive and the `SHA256SUMS` file (check with `gh attestation verify`), and an SPDX SBOM of the provider binary. An OpenSSF Scorecard workflow scores the repository weekly.
 

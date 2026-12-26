@@ -8,7 +8,7 @@ Full resource and data source documentation is on the [Terraform Registry](https
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) or [OpenTofu](https://opentofu.org/docs/intro/install/) >= 1.11 (a few resources use write-only attributes for secrets, which need this version)
 - [Go](https://go.dev/doc/install) >= 1.26 (only to build the provider from source)
-- A Graylog instance reachable over HTTP(S), and either a username/password or an API token — tested against Graylog 7.2.3
+- A Graylog instance reachable over HTTP(S), and either a username/password or an API token — tested against Graylog 7.1 and 7.2 (see [Compatibility](docs/guides/compatibility.md))
 
 ## Using the provider
 
@@ -34,6 +34,8 @@ variable "graylog_token" {
 ```
 
 See [`examples/provider/provider.tf`](examples/provider/provider.tf) and [`docs/`](docs/) for the full set of provider settings, resources, and data sources, each with its own example and (where relevant) import instructions.
+
+**New to the provider?** Start with the [Getting started](docs/guides/getting-started.md) guide. [Secrets](docs/guides/secrets.md) explains what ends up in the state.
 
 **Upgrading from 0.1.x?** 0.2.0 renames several attributes (state is migrated automatically): see the [upgrade guide](docs/guides/upgrade-to-0.2.md).
 

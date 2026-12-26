@@ -31,7 +31,7 @@ resource "graylog_event_notification" "webhook" {
 
 # A notification type with a secret/encrypted configuration field (HTTP
 # basic auth, an API secret, ...) splits that field out into
-# secret_configuration instead of config.
+# secret_configuration instead of configuration.
 #
 # Unlike graylog_input's secret_configuration, this MUST be resent on
 # every apply as long as it should stay set — Graylog clears an omitted
