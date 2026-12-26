@@ -3,12 +3,12 @@
 page_title: "graylog_user_token Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog user API token. Graylog has no update/renew endpoint for tokens: use the keepers attribute to force a rotation (destroy + recreate) when needed.
+  Manages a Graylog user API token. Graylog has no update/renew endpoint for tokens: use the keepers attribute to force a rotation (destroy + recreate) when needed. The token's value is stored in the state: for a token needed only during a Terraform run, use the ephemeral graylog_user_token instead.
 ---
 
 # graylog_user_token (Resource)
 
-Manages a Graylog user API token. Graylog has no update/renew endpoint for tokens: use the `keepers` attribute to force a rotation (destroy + recreate) when needed.
+Manages a Graylog user API token. Graylog has no update/renew endpoint for tokens: use the `keepers` attribute to force a rotation (destroy + recreate) when needed. The token's value is stored in the state: for a token needed only during a Terraform run, use the ephemeral graylog_user_token instead.
 
 ## Example Usage
 

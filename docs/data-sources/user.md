@@ -34,5 +34,6 @@ output "admin_roles" {
 - `email` (String) Email address of the user
 - `first_name` (String) First name of the user
 - `full_name` (String) Full display name of the user (computed by Graylog from first_name/last_name)
+- `id` (String) Server-assigned user ID, e.g. for graylog_user_token's user_id
 - `last_name` (String) Last name of the user
 - `roles` (Set of String) Set of role names assigned to the user

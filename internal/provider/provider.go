@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -30,7 +31,10 @@ import (
 )
 
 // Ensures GraylogProvider implements the provider.Provider interface
-var _ provider.Provider = &GraylogProvider{}
+var (
+	_ provider.Provider                       = &GraylogProvider{}
+	_ provider.ProviderWithEphemeralResources = &GraylogProvider{}
+)
 
 // GraylogProvider defines the Terraform provider for Graylog
 type GraylogProvider struct {
@@ -345,6 +349,14 @@ func (p *GraylogProvider) Configure(ctx context.Context, req provider.ConfigureR
 	// resp.ResourceData is passed to resources
 	resp.DataSourceData = graylogClient
 	resp.ResourceData = graylogClient
+	resp.EphemeralResourceData = graylogClient
+}
+
+// EphemeralResources returns the list of available ephemeral resources
+func (p *GraylogProvider) EphemeralResources(ctx context.Context) []func() ephemeral.EphemeralResource {
+	return []func() ephemeral.EphemeralResource{
+		NewUserTokenEphemeralResource,
+	}
 }
 
 // DataSources returns the list of available data sources

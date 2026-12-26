@@ -36,6 +36,7 @@ type userDataSource struct {
 // userDataSourceModel maps the schema.
 // username is the input (Required), everything else is output (Computed).
 type userDataSourceModel struct {
+	ID        types.String `tfsdk:"id"`
 	Username  types.String `tfsdk:"username"`
 	Email     types.String `tfsdk:"email"`
 	FirstName types.String `tfsdk:"first_name"`
@@ -59,6 +60,10 @@ func (d *userDataSource) Schema(ctx context.Context, req datasource.SchemaReques
 	resp.Schema = schema.Schema{
 		Description: "Fetches information about an existing Graylog user",
 		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Description: "Server-assigned user ID, e.g. for graylog_user_token's user_id",
+				Computed:    true,
+			},
 			"username": schema.StringAttribute{
 				Description: "Username to look up",
 				Required:    true,
@@ -129,6 +134,7 @@ func (d *userDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 	}
 
 	// 4. Map API response to Terraform state
+	config.ID = types.StringValue(user.ID)
 	config.Email = types.StringValue(user.Email)
 	config.FirstName = types.StringValue(user.FirstName)
 	config.LastName = types.StringValue(user.LastName)

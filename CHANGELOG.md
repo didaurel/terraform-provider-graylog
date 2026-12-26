@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+FEATURES:
+
+* New ephemeral resource `graylog_user_token`: a user API token generated when Terraform needs it and revoked at the end of the plan or apply, never stored in the plan or the state. Use it to pass a token to a write-only argument or another provider's configuration for the duration of a run. `token_ttl` defaults to one hour, so a token Terraform couldn't revoke expires on its own. Requires Terraform or OpenTofu 1.10 or later.
+
+ENHANCEMENTS:
+
+* `graylog_user` data source: new computed `id`, needed for `graylog_user_token`'s `user_id` when the user isn't managed by Terraform.
+
 NOTES:
 
 * The acceptance suite now runs in CI on Graylog 7.1 and 7.2, each with both Terraform and OpenTofu.

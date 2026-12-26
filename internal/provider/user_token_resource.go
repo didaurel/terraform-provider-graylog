@@ -79,7 +79,8 @@ func (r *userTokenResource) Metadata(ctx context.Context, req resource.MetadataR
 func (r *userTokenResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Manages a Graylog user API token. Graylog has no update/renew endpoint for tokens: " +
-			"use the `keepers` attribute to force a rotation (destroy + recreate) when needed.",
+			"use the `keepers` attribute to force a rotation (destroy + recreate) when needed. " +
+			"The token's value is stored in the state: for a token needed only during a Terraform run, use the ephemeral graylog_user_token instead.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "Server-assigned token ID",
