@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestAccLookupCacheResource(t *testing.T) {
 			{
 				Config: testAccProviderConfig() + testAccLookupCacheResourceConfig(name, 2000),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrSet(resourceName, "id"),
+					resource.TestMatchResourceAttr(resourceName, "configuration", regexp.MustCompile(`"max_size":\s*2000\b`)),
 				),
 			},
 		},
