@@ -96,6 +96,12 @@ For local, pre-publication testing against a real Terraform/OpenTofu configurati
 
 Tagging a commit `vX.Y.Z` and pushing the tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs [GoReleaser](https://goreleaser.com/) ([`.goreleaser.yml`](.goreleaser.yml)) to build, checksum, GPG-sign, and publish a GitHub release with the artifacts the Terraform/OpenTofu registry expects — see [Publishing Providers](https://developer.hashicorp.com/terraform/registry/providers/publishing) for the registry side of this (linking the GitHub repo and GPG key once, the first time).
 
+Each release also carries a build provenance attestation for every archive and the `SHA256SUMS` file, and an SPDX SBOM of the provider binary (`terraform-provider-graylog_X.Y.Z_sbom.spdx.json`). To check that an archive was built by this repository's release workflow:
+
+```sh
+gh attestation verify terraform-provider-graylog_X.Y.Z_linux_amd64.zip --repo didaurel/terraform-provider-graylog
+```
+
 ## License
 
 [Mozilla Public License 2.0](LICENSE)

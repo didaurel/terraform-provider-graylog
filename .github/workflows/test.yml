@@ -81,6 +81,20 @@ jobs:
         with:
           version: '~> v2'
           args: release --snapshot --clean --skip=sign,publish
+      # Same SBOM step as release.yml, so a broken bump of the action
+      # shows up here rather than on a tag.
+      - name: Locate the SBOM subject
+        id: sbom
+        run: echo "binary=$(ls dist/*_linux_amd64*/terraform-provider-graylog_v*)" >> "$GITHUB_OUTPUT"
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          file: ${{ steps.sbom.outputs.binary }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Check the SBOM lists the provider's dependencies
+        run: jq -e '.packages | map(.name) | index("github.com/hashicorp/terraform-plugin-framework")' sbom.spdx.json
 
   lint:
     runs-on: ubuntu-latest
