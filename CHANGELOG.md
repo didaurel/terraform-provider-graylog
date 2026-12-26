@@ -15,11 +15,14 @@ BREAKING CHANGES:
 
 ENHANCEMENTS:
 
+* `graylog_ldap_authentication_backend`: `default_roles` now accepts role names (e.g. `"Reader"`) as well as IDs, and converts names to IDs before sending them, since Graylog only applies IDs. An unknown name or ID fails the plan instead of being stored and silently ignored. State keeps the form your configuration uses, so 0.1.9 configurations with IDs plan no change. New computed `default_role_ids`: the IDs Graylog actually stores.
+* `graylog_role` (resource and data source): new computed `id`, the role ID other objects reference (e.g. `default_roles = [graylog_role.x.id]`).
 * `graylog_input`: new computed `secret_keys_set`, the encrypted configuration keys Graylog reports as set (never their values).
 * `graylog_output`: new computed `secret_keys_set`, the `secret_configuration` keys sent on the last create/update (Graylog has no notion of a secret output field to read it back from). Since Read can't compute it, it stays null for an imported output and for any output created with 0.1.x, until its next apply.
 
 BUG FIXES:
 
+* `graylog_ldap_authentication_backend`: role names stored in `default_roles` by 0.1.8, whose documentation said to use names, granted no role at all (Graylog ignores them). The first plan with 0.2.0 now shows an update that replaces them with the matching role IDs.
 * `graylog_input`: an input could stay stopped after an apply although `started = true`. Updating a running input (or its static fields) makes Graylog restart it asynchronously, and a start request sent during that restart was lost. The provider now waits for the run state to settle after each create/update, and resends start/stop if it doesn't match `started` (up to 3 times). This adds a fraction of a second to each input create/update.
 * `graylog_event_definition`, `graylog_event_notification`, `graylog_lookup_cache`, `graylog_lookup_data_adapter`: keys that Graylog adds inside nested objects of the JSON configuration no longer cause a diff or a failed apply. For example, an aggregation `series` entry written without `field` (`count`) or without `whole_number` (`avg`) made the apply fail with "Provider produced inconsistent result after apply". Only top-level keys were filtered before; nested objects and same-length arrays are now filtered against your config too.
 

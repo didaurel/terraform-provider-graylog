@@ -46,14 +46,9 @@ resource "graylog_ldap_authentication_backend" "example" {
   user_name_attribute      = "uid"
   user_full_name_attribute = "cn"
 
-  # Role IDs, not names: Graylog accepts a name but it grants nothing.
-  # curl -u admin https://graylog.example.com/api/authz/roles | jq '.roles[] | {name, id}'
-  default_roles = [var.reader_role_id]
-}
-
-variable "reader_role_id" {
-  type        = string
-  description = "ID of Graylog's built-in Reader role"
+  # Role names or IDs (e.g. graylog_role.example.id); names are converted
+  # to IDs, and an unknown role fails the plan.
+  default_roles = ["Reader"]
 }
 ```
 
@@ -74,7 +69,7 @@ variable "reader_role_id" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `default_roles` (Set of String) IDs (not names) of the roles automatically granted to a user authenticating through this backend. Graylog does not validate them: a role name is accepted but grants nothing. List role IDs with GET /api/authz/roles. Defaults to an empty set.
+- `default_roles` (Set of String) Roles automatically granted to a user authenticating through this backend, each given by name (e.g. "Reader") or by ID (e.g. graylog_role.x.id). Names are converted to IDs before being sent, since Graylog only applies role IDs here; an unknown name or ID fails the plan. Defaults to an empty set.
 - `default_user_timezone` (String) Default timezone assigned to a user authenticating through this backend, if not otherwise set on their account. Defaults to null (no override).
 - `description` (String) Description of the authentication backend. Defaults to "".
 - `email_attributes` (List of String) LDAP attributes tried, in order, for the user's email address. Defaults to ['mail', 'rfc822Mailbox'].
@@ -86,6 +81,7 @@ variable "reader_role_id" {
 
 ### Read-Only
 
+- `default_role_ids` (Set of String) Role IDs Graylog actually stores for default_roles (computed).
 - `id` (String) Server-assigned backend ID (used for import)
 - `system_user_password_set` (Boolean) Whether Graylog currently has a bind password set for this backend (never the value itself) — read from the server's own is_set signal, used by ModifyPlan's clearing warning.
 

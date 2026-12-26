@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -40,6 +41,8 @@ type roleResource struct {
 // roleResourceModel is the Terraform data model for a role
 // The `tfsdk` tags map the .tf file attributes to the Go fields
 type roleResourceModel struct {
+	// ID is Graylog's role ID, what other objects reference (computed)
+	ID types.String `tfsdk:"id"`
 	// Name is the role's unique identifier (primary key)
 	Name types.String `tfsdk:"name"`
 	// Description of the role
@@ -66,6 +69,17 @@ func (r *roleResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 	resp.Schema = schema.Schema{
 		Description: "Manages a Graylog role",
 		Attributes: map[string]schema.Attribute{
+			// The name stays this resource's import key; id is read from
+			// /authz/roles, since /roles/{name} doesn't return it.
+			// UseStateForUnknown: a role can't be renamed (name forces a
+			// replacement), so its ID never changes in place.
+			"id": schema.StringAttribute{
+				Description: "Graylog's ID for the role (computed). This is what other objects reference, e.g. graylog_ldap_authentication_backend's default_roles.",
+				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"name": schema.StringAttribute{
 				Description: "Unique name of the role",
 				Required:    true,
@@ -152,6 +166,10 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 
 	// 4. Update the state with the values returned by the API
 	plan.ReadOnly = types.BoolValue(createdRole.ReadOnly)
+	resp.Diagnostics.Append(r.setRoleID(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// 5. Save the state
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -186,6 +204,10 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.Name = types.StringValue(role.Name)
 	state.Description = types.StringValue(role.Description)
 	state.ReadOnly = types.BoolValue(role.ReadOnly)
+	resp.Diagnostics.Append(r.setRoleID(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// Convert permissions to types.Set
 	permissionsSet, diags := types.SetValueFrom(ctx, types.StringType, role.Permissions)
@@ -305,4 +327,20 @@ func (v permissionsValidator) ValidateSet(ctx context.Context, req validator.Set
 			return
 		}
 	}
+}
+
+// setRoleID looks up model's role ID by name (see the "id" attribute).
+func (r *roleResource) setRoleID(ctx context.Context, model *roleResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+	id, err := r.client.GetRoleID(ctx, model.Name.ValueString())
+	if err != nil {
+		diags.AddError("Error reading role ID", fmt.Sprintf("Could not look up the ID of role %s: %s", model.Name.ValueString(), err))
+		return diags
+	}
+	if id == "" {
+		diags.AddError("Error reading role ID", fmt.Sprintf("Role %s is not listed by /authz/roles", model.Name.ValueString()))
+		return diags
+	}
+	model.ID = types.StringValue(id)
+	return diags
 }

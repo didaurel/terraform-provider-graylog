@@ -30,6 +30,7 @@ data "graylog_role" "by_name" {
 					resource.TestCheckResourceAttr("data.graylog_role.by_name", "permissions.#", "1"),
 					resource.TestCheckTypeSetElemAttr("data.graylog_role.by_name", "permissions.*", "streams:read"),
 					resource.TestCheckResourceAttr("data.graylog_role.by_name", "read_only", "false"),
+					resource.TestCheckResourceAttrPair("data.graylog_role.by_name", "id", "graylog_role.test", "id"),
 				),
 			},
 		},

@@ -40,6 +40,7 @@ resource "graylog_role" "developers" {
 
 ### Read-Only
 
+- `id` (String) Graylog's ID for the role (computed). This is what other objects reference, e.g. graylog_ldap_authentication_backend's default_roles.
 - `read_only` (Boolean) Whether the role is read-only (computed by Graylog)
 
 ## Import
