@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestTokenAuth verifies that token authentication is sent as HTTP Basic
@@ -701,5 +706,167 @@ func TestUserAgent(t *testing.T) {
 	c.AddHeader("User-Agent", "custom")
 	if ua := call(c); ua != "custom" {
 		t.Errorf("User-Agent with custom header = %q, want %q", ua, "custom")
+	}
+}
+
+// TestRetryGETAfterTimeout verifies a GET whose first attempt times out is
+// retried, so one slow read doesn't fail a whole plan.
+func TestRetryGETAfterTimeout(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&attempts, 1) == 1 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	c.HTTPClient.Timeout = 100 * time.Millisecond
+	resp, err := c.do(context.Background(), http.MethodGet, "/whatever", nil)
+	if err != nil {
+		t.Fatalf("do() returned an unexpected error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if got := atomic.LoadInt32(&attempts); got != 2 {
+		t.Errorf("server received %d requests, want 2 (one retry)", got)
+	}
+}
+
+// TestRetryGETAfterConnectionClosed verifies a GET is retried when the
+// server closes the connection without answering.
+func TestRetryGETAfterConnectionClosed(t *testing.T) {
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&attempts, 1) == 1 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	resp, err := c.do(context.Background(), http.MethodGet, "/whatever", nil)
+	if err != nil {
+		t.Fatalf("do() returned an unexpected error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if got := atomic.LoadInt32(&attempts); got != 2 {
+		t.Errorf("server received %d requests, want 2 (one retry)", got)
+	}
+}
+
+// TestNoRetryAfterTimeoutForNonGET verifies a write that timed out isn't
+// retried: the server may have applied it already.
+func TestNoRetryAfterTimeoutForNonGET(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			var attempts int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&attempts, 1)
+				time.Sleep(300 * time.Millisecond)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			c := NewGraylogClientWithToken(server.URL, "t")
+			c.HTTPClient.Timeout = 100 * time.Millisecond
+			_, err := c.do(context.Background(), method, "/whatever", nil)
+			if err == nil {
+				t.Fatal("do() returned no error, want a timeout")
+			}
+			if got := atomic.LoadInt32(&attempts); got != 1 {
+				t.Errorf("server received %d requests, want 1 (no retry)", got)
+			}
+		})
+	}
+}
+
+// TestNoRetryAfterContextCanceled verifies nothing is retried once the
+// caller's context is done.
+func TestNoRetryAfterContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var attempts int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&attempts, 1)
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	c := NewGraylogClientWithToken(server.URL, "t")
+	_, err := c.do(ctx, http.MethodGet, "/whatever", nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("do() error = %v, want context.Canceled", err)
+	}
+	if got := atomic.LoadInt32(&attempts); got != 1 {
+		t.Errorf("server received %d requests, want 1 (no retry)", got)
+	}
+}
+
+// TestRetryGETTransportErrorExhausted verifies a GET that keeps failing
+// gives up after maxRetries retries and says how many attempts were made.
+func TestRetryGETTransportErrorExhausted(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close() // nothing listens there now: every attempt is refused
+
+	c := NewGraylogClientWithToken("http://"+addr, "t")
+	_, err = c.do(context.Background(), http.MethodGet, "/whatever", nil)
+	if err == nil {
+		t.Fatal("do() returned no error, want connection refused")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("do() error = %v, want it to wrap ECONNREFUSED", err)
+	}
+	if want := fmt.Sprintf("(%d attempts)", maxRetries+1); !strings.Contains(err.Error(), want) {
+		t.Errorf("do() error = %q, want it to contain %q", err, want)
+	}
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+func TestIsRetryableTransportError(t *testing.T) {
+	wrap := func(err error) error { return &url.Error{Op: "Get", URL: "http://x", Err: err} }
+	tests := []struct {
+		name   string
+		method string
+		err    error
+		want   bool
+	}{
+		{"timeout GET", http.MethodGet, wrap(timeoutError{}), true},
+		{"refused GET", http.MethodGet, wrap(syscall.ECONNREFUSED), true},
+		{"reset GET", http.MethodGet, wrap(syscall.ECONNRESET), true},
+		{"broken pipe GET", http.MethodGet, wrap(syscall.EPIPE), true},
+		{"EOF GET", http.MethodGet, wrap(io.EOF), true},
+		{"unexpected EOF GET", http.MethodGet, wrap(io.ErrUnexpectedEOF), true},
+		{"other error GET", http.MethodGet, wrap(errors.New("x509: bad certificate")), false},
+		{"timeout POST", http.MethodPost, wrap(timeoutError{}), false},
+		{"timeout PUT", http.MethodPut, wrap(timeoutError{}), false},
+		{"reset DELETE", http.MethodDelete, wrap(syscall.ECONNRESET), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isRetryableTransportError(tt.method, tt.err); got != tt.want {
+				t.Errorf("isRetryableTransportError(%s, %v) = %v, want %v", tt.method, tt.err, got, tt.want)
+			}
+		})
 	}
 }
