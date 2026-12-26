@@ -15,7 +15,7 @@ BREAKING CHANGES:
 
 NOTES:
 
-* New [upgrade guide](docs/guides/upgrade-to-0.2.md) for the 0.2.0 renames, an import table in the README, and a CONTRIBUTING.md with the naming and state upgrade conventions.
+* New [upgrade guide](https://github.com/didaurel/terraform-provider-graylog/blob/main/docs/guides/upgrade-to-0.2.md) for the 0.2.0 renames, an import table in the README, and a CONTRIBUTING.md with the naming and state upgrade conventions.
 
 ENHANCEMENTS:
 

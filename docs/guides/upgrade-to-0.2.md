@@ -94,7 +94,7 @@ resource "graylog_stream" "archive" {
 }
 ```
 
-A stream that didn't set `disabled` needs no change: `enabled` defaults to `true`, like `disabled` defaulted to `false`.
+A stream that didn't set `disabled` needs no change: `enabled` defaults to `true`, like `disabled` defaulted to `false`. Likewise, an event definition that didn't set `state` needs no change: `enabled` defaults to `true`, like `state` defaulted to `"ENABLED"`.
 
 ## Expected plan changes
 

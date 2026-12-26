@@ -13,12 +13,11 @@ Acceptance tests (`make testacc`) create, update and destroy real objects, so ru
 
 ```sh
 docker compose -f testacc/docker-compose.yml up -d
-# once Graylog answers on :9000, create a token for admin (throwaway password "admin")
-API=http://localhost:9000/api
-USER_ID=$(curl -s -u admin:admin "$API/users/admin" | jq -r .id)
-TOKEN=$(curl -s -u admin:admin -H 'X-Requested-By: cli' -H 'Content-Type: application/json' \
-  -X POST "$API/users/$USER_ID/tokens/acc" -d '{}' | jq -r .token)
-GRAYLOG_ENDPOINT=$API GRAYLOG_TOKEN=$TOKEN make testacc
+# once Graylog answers on :9000, create a token for admin (throwaway password
+# "admin"), same commands as CI (.github/workflows/test.yml)
+user_id="$(curl -s -u admin:admin -H 'X-Requested-By: cli' http://localhost:9000/api/users/admin | jq -r '.id')"
+token="$(curl -s -u admin:admin -H 'X-Requested-By: cli' -X POST "http://localhost:9000/api/users/${user_id}/tokens/ci" | jq -r '.token')"
+GRAYLOG_ENDPOINT=http://localhost:9000/api GRAYLOG_TOKEN="$token" make testacc
 docker compose -f testacc/docker-compose.yml down -v
 ```
 
