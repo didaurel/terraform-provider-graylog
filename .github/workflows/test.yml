@@ -130,7 +130,7 @@ jobs:
   # times both CLIs. OpenTofu resolves a bare "graylog" provider on
   # registry.opentofu.org, so setup-opentofu's provider_acceptance_tests
   # points terraform-plugin-testing at that host and at the tofu binary.
-  acceptance:
+  acceptance-matrix:
     name: acceptance (Graylog ${{ matrix.graylog }}, ${{ matrix.cli }})
     runs-on: ubuntu-latest
     # go test's own -timeout 30m only bounds the test run itself — it
@@ -203,3 +203,19 @@ jobs:
         if: always()
         working-directory: testacc
         run: docker compose down -v
+
+  # The single check the main ruleset requires: it passes only if every
+  # matrix column above passed, so adding or removing a column needs no
+  # ruleset change. if: always() makes it report a failure (instead of
+  # being skipped, which a required check treats as passing) when a
+  # column fails or is cancelled.
+  acceptance:
+    needs: acceptance-matrix
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All acceptance columns passed
+        run: |
+          result='${{ needs.acceptance-matrix.result }}'
+          echo "acceptance matrix: $result"
+          [ "$result" = success ]
