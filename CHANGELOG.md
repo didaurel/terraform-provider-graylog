@@ -13,6 +13,10 @@ BREAKING CHANGES:
   * `graylog_index_set`: computed `creation_date` → `created_at`, like the other resources.
   * The matching data sources expose the new names too: `configuration` (event_definition, event_notification, lookup_cache, lookup_data_adapter, extractor), `enabled` (event_definition, stream) and `default` (stream).
 
+NOTES:
+
+* New [upgrade guide](docs/guides/upgrade-to-0.2.md) for the 0.2.0 renames, an import table in the README, and a CONTRIBUTING.md with the naming and state upgrade conventions.
+
 ENHANCEMENTS:
 
 * `graylog_ldap_authentication_backend`: `default_roles` now accepts role names (e.g. `"Reader"`) as well as IDs, and converts names to IDs before sending them, since Graylog only applies IDs. An unknown name or ID fails the plan instead of being stored and silently ignored. State keeps the form your configuration uses, so 0.1.9 configurations with IDs plan no change. New computed `default_role_ids`: the IDs Graylog actually stores.
