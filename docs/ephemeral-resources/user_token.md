@@ -3,12 +3,12 @@
 page_title: "graylog_user_token Ephemeral Resource - graylog"
 subcategory: ""
 description: |-
-  A Graylog user API token that exists only for the duration of a Terraform run: generated when Terraform needs its value, revoked at the end of the plan or apply, and never stored in the plan or the state. Each run creates and revokes its own token. Use it to pass a token to a write-only argument or to another provider's configuration; for a token used outside Terraform, use the graylog_user_token resource. Requires Terraform or OpenTofu 1.10 or later.
+  A Graylog user API token that exists only for the duration of a Terraform run: generated when Terraform needs its value, revoked at the end of the plan or apply, and never stored in the plan or the state. Each run creates and revokes its own token. Use it to pass a token to a write-only argument or to another provider's configuration; for a token used outside Terraform, use the graylog_user_token resource. Requires Terraform or OpenTofu 1.11 or later.
 ---
 
 # graylog_user_token (Ephemeral Resource)
 
-A Graylog user API token that exists only for the duration of a Terraform run: generated when Terraform needs its value, revoked at the end of the plan or apply, and never stored in the plan or the state. Each run creates and revokes its own token. Use it to pass a token to a write-only argument or to another provider's configuration; for a token used outside Terraform, use the graylog_user_token resource. Requires Terraform or OpenTofu 1.10 or later.
+A Graylog user API token that exists only for the duration of a Terraform run: generated when Terraform needs its value, revoked at the end of the plan or apply, and never stored in the plan or the state. Each run creates and revokes its own token. Use it to pass a token to a write-only argument or to another provider's configuration; for a token used outside Terraform, use the graylog_user_token resource. Requires Terraform or OpenTofu 1.11 or later.
 
 ## Example Usage
 

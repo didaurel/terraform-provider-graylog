@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (December 26, 2026)
 
 FEATURES:
 
-* New ephemeral resource `graylog_user_token`: a user API token generated when Terraform needs it and revoked at the end of the plan or apply, never stored in the plan or the state. Use it to pass a token to a write-only argument or another provider's configuration for the duration of a run. `token_ttl` defaults to one hour, so a token Terraform couldn't revoke expires on its own. Requires Terraform or OpenTofu 1.10 or later.
+* New ephemeral resource `graylog_user_token`: a user API token generated when Terraform needs it and revoked at the end of the plan or apply, never stored in the plan or the state. Use it to pass a token to a write-only argument or another provider's configuration for the duration of a run. `token_ttl` defaults to one hour, so a token Terraform couldn't revoke expires on its own. Requires Terraform or OpenTofu 1.11 or later, like the rest of the provider.
 
 ENHANCEMENTS:
 
