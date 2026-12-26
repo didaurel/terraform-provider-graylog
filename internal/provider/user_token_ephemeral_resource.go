@@ -89,6 +89,7 @@ func (r *userTokenEphemeralResource) Schema(ctx context.Context, req ephemeral.S
 			"token_ttl": schema.StringAttribute{
 				Description: "Token time-to-live as an ISO-8601 duration. Defaults to 'PT1H' (one hour), so a token Terraform couldn't revoke (for example after a crash) expires on its own.",
 				Optional:    true,
+				Computed:    true,
 				Validators: []validator.String{
 					stringvalidator.RegexMatches(isoDurationShapePattern, "must be an ISO-8601 duration, e.g. 'PT1H', 'PT15M', 'P1D'"),
 					stringvalidator.RegexMatches(isoDurationHasDigitPattern, "must contain at least one numeric component"),
@@ -143,8 +144,18 @@ func (r *userTokenEphemeralResource) Open(ctx context.Context, req ephemeral.Ope
 		return
 	}
 
-	// Store what Close needs before anything else can fail, so a token
-	// that exists in Graylog always gets revoked.
+	// Terraform doesn't call Close after a failed Open: revoke the token
+	// here if anything below fails, or it would stay valid until its TTL.
+	defer func() {
+		if !resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.client.RevokeToken(ctx, userID, token.ID); err != nil {
+			resp.Diagnostics.AddError("Error Revoking Graylog User Token",
+				fmt.Sprintf("Open failed after generating token %s of user %s, and revoking it failed too: %s. It expires on its own at the end of its token_ttl.", token.ID, userID, err))
+		}
+	}()
+
 	private, err := json.Marshal(ephemeralTokenPrivate{UserID: userID, TokenID: token.ID})
 	if err != nil {
 		resp.Diagnostics.AddError("Error Saving Graylog User Token ID", err.Error())
