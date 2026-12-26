@@ -75,7 +75,8 @@ func (r *userTokenEphemeralResource) Schema(ctx context.Context, req ephemeral.S
 		Description: "A Graylog user API token that exists only for the duration of a Terraform run: generated when Terraform needs its value, " +
 			"revoked at the end of the plan or apply, and never stored in the plan or the state. Each run creates and revokes its own token. " +
 			"Use it to pass a token to a write-only argument or to another provider's configuration; for a token used outside Terraform, use the graylog_user_token resource. " +
-			"Requires Terraform or OpenTofu 1.11 or later.",
+			"Requires Terraform or OpenTofu 1.11 or later. " +
+			"With OpenTofu 1.11, the plan still lists the ephemeral resource, so tools reading the plan in JSON may report a change; OpenTofu 1.12 no longer does.",
 		Attributes: map[string]schema.Attribute{
 			"user_id": schema.StringAttribute{
 				Description: "Server-assigned ID of the user the token belongs to (see graylog_user's 'id' attribute). The token has this user's permissions.",
