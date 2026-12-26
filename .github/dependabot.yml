@@ -24,3 +24,17 @@ updates:
         patterns:
           - "graylog/graylog"
           - "graylog/graylog-datanode"
+  # Graylog 7.1 column of the acceptance matrix: patch bumps only, so it
+  # keeps testing the previous minor instead of following /testacc to 7.2.
+  - package-ecosystem: "docker-compose"
+    directory: "/testacc/graylog-7.1"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      graylog-7-1:
+        patterns:
+          - "graylog/graylog"
+          - "graylog/graylog-datanode"

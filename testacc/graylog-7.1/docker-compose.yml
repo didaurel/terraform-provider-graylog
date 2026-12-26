@@ -1,0 +1,15 @@
+# Override for running the acceptance stack on Graylog 7.1 instead of the
+# 7.2 pinned in ../docker-compose.yml. Only the images change:
+#
+#   docker compose -f testacc/docker-compose.yml -f testacc/graylog-7.1/docker-compose.yml up -d
+#
+# It lives in its own directory so Dependabot tracks it separately from
+# ../docker-compose.yml, and only proposes 7.1.x patch bumps for it (see
+# .github/dependabot.yml). graylog and graylog-datanode must stay on the
+# same version, as in ../docker-compose.yml.
+services:
+  datanode:
+    image: graylog/graylog-datanode:7.1.13-1
+
+  graylog:
+    image: graylog/graylog:7.1.13-1
