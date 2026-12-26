@@ -9,13 +9,16 @@ package client
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -186,6 +189,14 @@ func (c *GraylogClient) setHeaders(req *http.Request) {
 //     create the same object twice; PUT and DELETE are idempotent.
 //   - 500/502/504 are only retried for GET.
 //
+// A GET is also retried after a transport error that a later attempt can
+// fix (see isRetryableTransportError): a timeout, a refused or reset
+// connection, or a connection closed mid-response. Reported on a real
+// instance answering some reads in 5-11s under parallel load (December
+// 2026): one timed-out read failed a whole plan. Other methods aren't: the
+// request may have been applied before the connection failed. Nothing is
+// retried once ctx is done.
+//
 // Every attempt is logged at DEBUG (method, path, status, duration — never
 // bodies or headers, which carry credentials and secret configuration), and
 // every retry at WARN. Visible with TF_LOG=DEBUG.
@@ -227,7 +238,21 @@ func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Rea
 		logFields["duration_ms"] = time.Since(start).Milliseconds()
 		if err != nil {
 			logFields["error"] = err.Error()
+			if ctx.Err() == nil && attempt < maxRetries && isRetryableTransportError(method, err) {
+				delay := retryDelay(nil, attempt)
+				logFields["retry_in_ms"] = delay.Milliseconds()
+				tflog.Warn(ctx, "Graylog API request failed, will be retried", logFields)
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(delay):
+				}
+				continue
+			}
 			tflog.Debug(ctx, "Graylog API request failed", logFields)
+			if attempt > 0 {
+				return nil, fmt.Errorf("error calling API (%d attempts): %w", attempt+1, err)
+			}
 			return nil, fmt.Errorf("error calling API: %w", err)
 		}
 		logFields["status"] = resp.StatusCode
@@ -282,13 +307,35 @@ func isRetryableStatus(method string, status int) bool {
 	}
 }
 
+// isRetryableTransportError reports whether err, returned by the HTTP
+// client for a request with this method, is worth retrying: only for GET
+// (see do()), and only for errors a later attempt can fix. A positive list,
+// so that e.g. a certificate or URL error fails right away.
+func isRetryableTransportError(method string, err error) bool {
+	if method != http.MethodGet {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.EOF)
+}
+
 // retryDelay picks how long to wait before the next attempt: the
-// response's Retry-After header if present and sane, otherwise a capped
+// response's Retry-After header if present and sane (resp is nil after a
+// transport error), otherwise a capped
 // exponential backoff with full jitter (spreads out retries from
 // concurrent operations instead of waking them all up at once).
 func retryDelay(resp *http.Response, attempt int) time.Duration {
-	if d, ok := parseRetryAfter(resp.Header.Get("Retry-After")); ok {
-		return d
+	if resp != nil {
+		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After")); ok {
+			return d
+		}
 	}
 
 	delay := retryBaseDelay * time.Duration(1<<attempt)
