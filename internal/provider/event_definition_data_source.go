@@ -196,7 +196,9 @@ func (d *eventDefinitionDataSource) Read(ctx context.Context, req datasource.Rea
 	config.Description = types.StringValue(definition.Description)
 	config.Priority = types.Int64Value(definition.Priority)
 	config.Alert = types.BoolValue(definition.Alert)
-	config.Enabled = types.BoolValue(definition.State == "ENABLED")
+	enabled, stateDiags := eventDefinitionEnabled(definition)
+	resp.Diagnostics.Append(stateDiags...)
+	config.Enabled = enabled
 	config.NotificationGracePeriodMs = types.Int64Value(definition.NotificationSettings.GracePeriodMs)
 	config.NotificationBacklogSize = types.Int64Value(definition.NotificationSettings.BacklogSize)
 

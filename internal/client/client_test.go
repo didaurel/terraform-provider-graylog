@@ -715,14 +715,14 @@ func TestRetryGETAfterTimeout(t *testing.T) {
 	var attempts int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if atomic.AddInt32(&attempts, 1) == 1 {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
 
 	c := NewGraylogClientWithToken(server.URL, "t")
-	c.HTTPClient.Timeout = 100 * time.Millisecond
+	c.HTTPClient.Timeout = 50 * time.Millisecond
 	resp, err := c.do(context.Background(), http.MethodGet, "/whatever", nil)
 	if err != nil {
 		t.Fatalf("do() returned an unexpected error: %v", err)
@@ -772,13 +772,13 @@ func TestNoRetryAfterTimeoutForNonGET(t *testing.T) {
 			var attempts int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				atomic.AddInt32(&attempts, 1)
-				time.Sleep(300 * time.Millisecond)
+				time.Sleep(150 * time.Millisecond)
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer server.Close()
 
 			c := NewGraylogClientWithToken(server.URL, "t")
-			c.HTTPClient.Timeout = 100 * time.Millisecond
+			c.HTTPClient.Timeout = 50 * time.Millisecond
 			_, err := c.do(context.Background(), method, "/whatever", nil)
 			if err == nil {
 				t.Fatal("do() returned no error, want a timeout")

@@ -43,12 +43,17 @@ const defaultTimeout = 30 * time.Second
 const maxErrorBodyBytes = 64 * 1024
 
 // Retry tuning for do(): bounded exponential backoff with full jitter,
-// capped, on a 429/5xx response.
+// capped, on a 429/5xx response or a GET's transport error.
 const (
 	maxRetries         = 3
-	retryBaseDelay     = 500 * time.Millisecond
-	maxRetryDelay      = 5 * time.Second
 	maxRetryAfterDelay = 30 * time.Second
+)
+
+// Backoff delays. Variables only so tests can shorten them (see
+// TestMain); nothing else changes them.
+var (
+	retryBaseDelay = 500 * time.Millisecond
+	maxRetryDelay  = 5 * time.Second
 )
 
 const defaultUserAgent = "terraform-provider-graylog"

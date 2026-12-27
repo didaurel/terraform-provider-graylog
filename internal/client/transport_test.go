@@ -108,7 +108,7 @@ func TestTimeout(t *testing.T) {
 	defer close(release)
 
 	c := NewGraylogClientWithToken(server.URL, "t")
-	if err := c.ConfigureTransport(TransportOptions{Timeout: 200 * time.Millisecond}); err != nil {
+	if err := c.ConfigureTransport(TransportOptions{Timeout: 50 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
