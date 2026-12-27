@@ -303,9 +303,9 @@ func (r *extractorResource) ImportState(ctx context.Context, req resource.Import
 func (r *extractorResource) buildWriteRequest(plan *extractorResourceModel) (*client.ExtractorWriteRequest, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
-	var config map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &config); err != nil {
-		diags.AddError("Invalid configuration", fmt.Sprintf("configuration must be a valid JSON object: %s", err))
+	config, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
+	if err != nil {
+		diags.AddError("Invalid configuration", err.Error())
 		return nil, diags
 	}
 
@@ -313,6 +313,13 @@ func (r *extractorResource) buildWriteRequest(plan *extractorResourceModel) (*cl
 	if !plan.Converters.IsNull() && plan.Converters.ValueString() != "" {
 		if err := json.Unmarshal([]byte(plan.Converters.ValueString()), &converters); err != nil {
 			diags.AddError("Invalid converters", fmt.Sprintf("converters must be a valid JSON array: %s", err))
+			return nil, diags
+		}
+		// JSON null decodes to a nil slice without error. Sending it, or []
+		// instead, would read back as [] and differ from the configured
+		// "null": rejected with a clear message instead.
+		if converters == nil {
+			diags.AddError("Invalid converters", "converters must be a JSON array, not null: omit it or use [] for no converters")
 			return nil, diags
 		}
 	}

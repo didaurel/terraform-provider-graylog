@@ -399,7 +399,7 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 	provided := providedSecretKeys(config.SecretConfiguration)
 
 	if !config.Configuration.IsUnknown() && !config.Configuration.IsNull() {
-		if public, err := decodeDataAdapterConfig(config.Configuration.ValueString()); err == nil {
+		if public, err := decodeJSONObject("configuration", config.Configuration.ValueString()); err == nil {
 			for _, k := range duplicateSecretKeys(public, provided) {
 				resp.Diagnostics.AddAttributeError(
 					path.Root("secret_configuration"),
@@ -450,7 +450,7 @@ func (r *lookupDataAdapterResource) ModifyPlan(ctx context.Context, req resource
 // merge secret_configuration into it separately (mergeSecret,
 // secret_config.go) before sending it to the API.
 func (r *lookupDataAdapterResource) buildDataAdapter(plan *lookupDataAdapterResourceModel) (*client.DataAdapter, error) {
-	config, err := decodeDataAdapterConfig(plan.Configuration.ValueString())
+	config, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		return nil, err
 	}
@@ -519,16 +519,6 @@ func (r *lookupDataAdapterResource) mapDataAdapterToState(adapter *client.DataAd
 	}
 	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
-}
-
-// decodeDataAdapterConfig parses the "configuration"/"secret_configuration"
-// attributes' JSON string into the map the Graylog API expects.
-func decodeDataAdapterConfig(raw string) (map[string]interface{}, error) {
-	var decoded map[string]interface{}
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
-	}
-	return decoded, nil
 }
 
 // UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.

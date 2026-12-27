@@ -3,6 +3,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -130,6 +131,23 @@ func extractStringMap(ctx context.Context, m types.Map) (map[string]string, diag
 	}
 
 	return values, diags
+}
+
+// decodeJSONObject decodes raw, the value of the JSON string attribute
+// attr (e.g. "configuration"), into the map sent to Graylog. JSON null is
+// rejected too: json.Unmarshal accepts it without error and leaves the map
+// nil, which callers then write into (the "type" key, merged secrets) and
+// crash the provider, e.g. with configuration = jsonencode(var.cfg) and
+// var.cfg null.
+func decodeJSONObject(attr, raw string) (map[string]interface{}, error) {
+	var decoded map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return nil, fmt.Errorf("%s must be a valid JSON object: %w", attr, err)
+	}
+	if decoded == nil {
+		return nil, fmt.Errorf("%s must be a JSON object, not null", attr)
+	}
+	return decoded, nil
 }
 
 // clientFromProviderData extracts the configured *client.GraylogClient from

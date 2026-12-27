@@ -471,6 +471,15 @@ func TestNotificationHandlersToClient(t *testing.T) {
 			t.Fatal("expected an error for a JSON array")
 		}
 	})
+
+	t.Run("null parameters", func(t *testing.T) {
+		_, err := notificationHandlersToClient([]eventDefinitionNotificationHandlerModel{
+			{NotificationID: types.StringValue("n1"), NotificationParameters: jsontypes.NewNormalizedValue(`null`)},
+		})
+		if err == nil || err.Error() != "notification_parameters must be a JSON object, not null" {
+			t.Fatalf("error = %v, want the null error", err)
+		}
+	})
 }
 
 func TestNotificationHandlersToModel(t *testing.T) {

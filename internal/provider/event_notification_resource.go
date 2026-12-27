@@ -228,7 +228,7 @@ func (r *eventNotificationResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 
-	notifConfig, err := decodeNotificationConfig(plan.Configuration.ValueString())
+	notifConfig, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
@@ -305,7 +305,7 @@ func (r *eventNotificationResource) Update(ctx context.Context, req resource.Upd
 		return
 	}
 
-	notifConfig, err := decodeNotificationConfig(plan.Configuration.ValueString())
+	notifConfig, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
@@ -435,7 +435,7 @@ func (r *eventNotificationResource) ModifyPlan(ctx context.Context, req resource
 		return
 	}
 
-	public, err := decodeNotificationConfig(config.Configuration.ValueString())
+	public, err := decodeJSONObject("configuration", config.Configuration.ValueString())
 	if err != nil {
 		// Create/Update will already surface this error themselves.
 		return
@@ -514,16 +514,6 @@ func mapNotificationToState(notification *client.EventNotification, model *event
 	}
 	model.Configuration = jsontypes.NewNormalizedValue(string(configJSON))
 	return diags
-}
-
-// decodeNotificationConfig parses the "configuration"/"secret_configuration"
-// attributes' JSON string into the map the Graylog API expects.
-func decodeNotificationConfig(raw string) (map[string]interface{}, error) {
-	var decoded map[string]interface{}
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
-	}
-	return decoded, nil
 }
 
 // UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.

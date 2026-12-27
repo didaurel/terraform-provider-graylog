@@ -176,7 +176,9 @@ func TestExtractorBuildWriteRequest(t *testing.T) {
 		summary                   string
 	}{
 		"configuration not an object": {jsontypes.NewNormalizedValue(`[1]`), jsontypes.NewNormalizedNull(), "Invalid configuration"},
+		"configuration JSON null":     {jsontypes.NewNormalizedValue(`null`), jsontypes.NewNormalizedNull(), "Invalid configuration"},
 		"converters not an array":     {jsontypes.NewNormalizedValue(`{}`), jsontypes.NewNormalizedValue(`{"type":"lowercase"}`), "Invalid converters"},
+		"converters JSON null":        {jsontypes.NewNormalizedValue(`{}`), jsontypes.NewNormalizedValue(`null`), "Invalid converters"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, diags := r.buildWriteRequest(plan(tc.configuration, tc.converters))

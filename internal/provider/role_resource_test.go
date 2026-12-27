@@ -136,6 +136,21 @@ func TestPermissionsValidator(t *testing.T) {
 		{name: "empty set", value: strs()},
 		{name: "valid permissions", value: strs("streams:read", "dashboards:read")},
 		{name: "one empty permission", value: strs("streams:read", ""), wantError: true},
+		{
+			// e.g. "streams:read:${graylog_stream.x.id}" before the
+			// stream exists: not an empty permission.
+			name: "unknown element",
+			value: types.SetValueMust(types.StringType, []attr.Value{
+				types.StringValue("streams:read"), types.StringUnknown(),
+			}),
+		},
+		{
+			name: "unknown element next to an empty one",
+			value: types.SetValueMust(types.StringType, []attr.Value{
+				types.StringUnknown(), types.StringValue(""),
+			}),
+			wantError: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -153,4 +168,37 @@ func TestPermissionsValidator(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAccRoleResourceStreamPermission creates a stream and a role granting
+// access to it in the same apply: the permission is unknown at plan time,
+// which permissionsValidator used to reject as an empty permission.
+func TestAccRoleResourceStreamPermission(t *testing.T) {
+	name := acctest.RandomWithPrefix("tf-acc-role-stream")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckRoleDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccStreamResourceConfig(name, "Stream for the role permission test", true) + fmt.Sprintf(`
+resource "graylog_role" "test" {
+  name        = %q
+  permissions = ["streams:read:${graylog_stream.test.id}"]
+}
+`, name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("graylog_role.test", "permissions.#", "1"),
+					func(s *terraform.State) error {
+						stream, ok := s.RootModule().Resources["graylog_stream.test"]
+						if !ok {
+							return fmt.Errorf("graylog_stream.test not found in state")
+						}
+						return resource.TestCheckTypeSetElemAttr("graylog_role.test", "permissions.*", "streams:read:"+stream.Primary.ID)(s)
+					},
+				),
+			},
+		},
+	})
 }

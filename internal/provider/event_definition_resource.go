@@ -241,7 +241,7 @@ func (r *eventDefinitionResource) Create(ctx context.Context, req resource.Creat
 		return
 	}
 
-	configMap, err := decodeEventDefinitionConfig(plan.Configuration.ValueString())
+	configMap, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
@@ -324,7 +324,7 @@ func (r *eventDefinitionResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
-	configMap, err := decodeEventDefinitionConfig(plan.Configuration.ValueString())
+	configMap, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
@@ -457,9 +457,9 @@ func notificationHandlersToClient(models []eventDefinitionNotificationHandlerMod
 	for _, m := range models {
 		handler := client.EventDefinitionNotificationHandler{NotificationID: m.NotificationID.ValueString()}
 		if !m.NotificationParameters.IsNull() && m.NotificationParameters.ValueString() != "" {
-			params, err := decodeEventDefinitionConfig(m.NotificationParameters.ValueString())
+			params, err := decodeJSONObject("notification_parameters", m.NotificationParameters.ValueString())
 			if err != nil {
-				return nil, fmt.Errorf("notification_parameters must be a valid JSON object: %w", err)
+				return nil, err
 			}
 			handler.NotificationParameters = params
 		}
@@ -487,17 +487,6 @@ func notificationHandlersToModel(handlers []client.EventDefinitionNotificationHa
 		models = append(models, m)
 	}
 	return models, diags
-}
-
-// decodeEventDefinitionConfig parses a
-// "configuration"/"notification_parameters" JSON string attribute into the
-// map the Graylog API expects.
-func decodeEventDefinitionConfig(raw string) (map[string]interface{}, error) {
-	var decoded map[string]interface{}
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		return nil, fmt.Errorf("value must be a valid JSON object: %w", err)
-	}
-	return decoded, nil
 }
 
 // UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
