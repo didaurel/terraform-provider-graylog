@@ -15,7 +15,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -31,6 +30,7 @@ var (
 	_ resource.Resource                = &streamOutputResource{}
 	_ resource.ResourceWithConfigure   = &streamOutputResource{}
 	_ resource.ResourceWithImportState = &streamOutputResource{}
+	_ resource.ResourceWithIdentity    = &streamOutputResource{}
 )
 
 type streamOutputResource struct {
@@ -127,6 +127,7 @@ func (r *streamOutputResource) Create(ctx context.Context, req resource.CreateRe
 
 	plan.ID = types.StringValue(streamOutputID(streamID, outputID))
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	resp.Diagnostics.Append(streamOutputIdentity.set(ctx, resp.Identity, plan.StreamID.ValueString(), plan.OutputID.ValueString())...)
 }
 
 // Read removes the resource from state if the stream is gone or the output
@@ -156,6 +157,7 @@ func (r *streamOutputResource) Read(ctx context.Context, req resource.ReadReques
 
 	state.ID = types.StringValue(streamOutputID(streamID, outputID))
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	resp.Diagnostics.Append(streamOutputIdentity.set(ctx, resp.Identity, state.StreamID.ValueString(), state.OutputID.ValueString())...)
 }
 
 // Update is never called: every attribute is RequiresReplace or Computed.
@@ -183,20 +185,28 @@ func (r *streamOutputResource) Delete(ctx context.Context, req resource.DeleteRe
 	}
 }
 
-// ImportState allows `terraform import graylog_stream_output.example <stream_id>/<output_id>`
+var streamOutputIdentity = compositeIdentity{
+	parentAttr: "stream_id", parentDesc: "ID of the stream.",
+	childAttr: "output_id", childDesc: "ID of the output attached to it.",
+}
+
+func (r *streamOutputResource) IdentitySchema(ctx context.Context, req resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
+	resp.IdentitySchema = streamOutputIdentity.schema()
+}
+
+// ImportState accepts `<stream_id>/<output_id>` or, with
+// Terraform/OpenTofu 1.12+, an identity with stream_id and output_id.
 func (r *streamOutputResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	parts := strings.SplitN(req.ID, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		resp.Diagnostics.AddError(
-			"Unexpected Import Identifier",
-			fmt.Sprintf("Expected import identifier with format: stream_id/output_id. Got: %q", req.ID),
-		)
+	streamID, outputID, diags := streamOutputIdentity.importIDs(ctx, req)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("stream_id"), parts[0])...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("output_id"), parts[1])...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), streamOutputID(streamID, outputID))...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("stream_id"), streamID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("output_id"), outputID)...)
+	resp.Diagnostics.Append(streamOutputIdentity.set(ctx, resp.Identity, streamID, outputID)...)
 }
 
 func streamOutputID(streamID, outputID string) string {

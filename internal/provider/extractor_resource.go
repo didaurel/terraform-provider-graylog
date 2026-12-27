@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -34,6 +33,7 @@ var (
 	_ resource.ResourceWithConfigure    = &extractorResource{}
 	_ resource.ResourceWithImportState  = &extractorResource{}
 	_ resource.ResourceWithUpgradeState = &extractorResource{}
+	_ resource.ResourceWithIdentity     = &extractorResource{}
 )
 
 // extractorResource implements the graylog_extractor resource
@@ -193,6 +193,7 @@ func (r *extractorResource) Create(ctx context.Context, req resource.CreateReque
 	diags = r.mapExtractorToState(created, plan.InputID.ValueString(), &plan)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	resp.Diagnostics.Append(extractorIdentity.set(ctx, resp.Identity, plan.InputID.ValueString(), plan.ID.ValueString())...)
 }
 
 // Read fetches the current extractor from Graylog and updates the Terraform state
@@ -220,6 +221,7 @@ func (r *extractorResource) Read(ctx context.Context, req resource.ReadRequest, 
 	diags := r.mapExtractorToState(extractor, state.InputID.ValueString(), &state)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	resp.Diagnostics.Append(extractorIdentity.set(ctx, resp.Identity, state.InputID.ValueString(), state.ID.ValueString())...)
 }
 
 // Update sends the new attribute values to the API
@@ -254,6 +256,7 @@ func (r *extractorResource) Update(ctx context.Context, req resource.UpdateReque
 	diags = r.mapExtractorToState(updated, state.InputID.ValueString(), &plan)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	resp.Diagnostics.Append(extractorIdentity.set(ctx, resp.Identity, plan.InputID.ValueString(), plan.ID.ValueString())...)
 }
 
 // Delete removes the extractor from its input
@@ -272,19 +275,27 @@ func (r *extractorResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 }
 
-// ImportState allows `terraform import graylog_extractor.example <input_id>/<extractor_id>`
+var extractorIdentity = compositeIdentity{
+	parentAttr: "input_id", parentDesc: "ID of the input the extractor belongs to.",
+	childAttr: "extractor_id", childDesc: "ID of the extractor.",
+}
+
+func (r *extractorResource) IdentitySchema(ctx context.Context, req resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
+	resp.IdentitySchema = extractorIdentity.schema()
+}
+
+// ImportState accepts `<input_id>/<extractor_id>` or, with
+// Terraform/OpenTofu 1.12+, an identity with input_id and extractor_id.
 func (r *extractorResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	parts := strings.SplitN(req.ID, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		resp.Diagnostics.AddError(
-			"Unexpected Import Identifier",
-			fmt.Sprintf("Expected import identifier with format: input_id/extractor_id. Got: %q", req.ID),
-		)
+	inputID, extractorID, diags := extractorIdentity.importIDs(ctx, req)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("input_id"), parts[0])...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("input_id"), inputID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), extractorID)...)
+	resp.Diagnostics.Append(extractorIdentity.set(ctx, resp.Identity, inputID, extractorID)...)
 }
 
 // buildWriteRequest decodes configuration/converters JSON and builds
