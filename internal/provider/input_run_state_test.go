@@ -2,6 +2,9 @@ package provider
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,5 +134,181 @@ func TestWaitForSettledInputStateNeedsStableReads(t *testing.T) {
 	// 5 scripted reads, then RUNNING repeated until runStateStableReads.
 	if want := 4 + runStateStableReads; c.listCalls != want {
 		t.Errorf("listCalls = %d, want %d", c.listCalls, want)
+	}
+}
+
+// TestInputPresentInStates covers the pure presence check in isolation.
+func TestInputPresentInStates(t *testing.T) {
+	states := map[string][]client.InputState{
+		"node-1": {{ID: "input-1", State: "RUNNING"}},
+		"node-2": {},
+	}
+	if !inputPresentInStates(states, "input-1") {
+		t.Error("expected input-1 to be present")
+	}
+	if inputPresentInStates(states, "input-2") {
+		t.Error("expected input-2 to NOT be present")
+	}
+	if inputPresentInStates(map[string][]client.InputState{}, "input-1") {
+		t.Error("expected no input present in an empty states map")
+	}
+}
+
+// TestWaitForInputPresence proves the retry actually happens: a server
+// that reports the input absent for the first two calls, then present,
+// must still be retried until it succeeds — this is the exact scenario
+// that caused a real acceptance-test failure (see the function's doc
+// comment) when a brand-new input hadn't yet propagated into Graylog's
+// own run-state bookkeeping.
+func TestWaitForInputPresence(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusOK)
+		if n < 3 {
+			_, _ = w.Write([]byte(`{"node-1":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"node-1":[{"id":"input-1","state":"RUNNING"}]}`))
+	}))
+	defer server.Close()
+
+	c := client.NewGraylogClientWithToken(server.URL, "t")
+	states, err := waitForInputPresence(context.Background(), c, "input-1")
+	if err != nil {
+		t.Fatalf("waitForInputPresence() returned an unexpected error: %v", err)
+	}
+	if !inputPresentInStates(states, "input-1") {
+		t.Errorf("expected input-1 to be present after retrying, got: %+v", states)
+	}
+	if got := atomic.LoadInt32(&calls); got != 3 {
+		t.Errorf("server received %d calls, want 3 (2 absent + 1 present)", got)
+	}
+}
+
+// TestWaitForInputPresenceGivesUp verifies an input that's genuinely,
+// persistently absent doesn't retry forever — the caller gets back the
+// last (empty) snapshot after maxPresenceCheckAttempts, same as if this
+// fix didn't exist, just with a bounded grace period first.
+func TestWaitForInputPresenceGivesUp(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"node-1":[]}`))
+	}))
+	defer server.Close()
+
+	c := client.NewGraylogClientWithToken(server.URL, "t")
+	states, err := waitForInputPresence(context.Background(), c, "input-1")
+	if err != nil {
+		t.Fatalf("waitForInputPresence() returned an unexpected error: %v", err)
+	}
+	if inputPresentInStates(states, "input-1") {
+		t.Errorf("expected input-1 to still be absent, got: %+v", states)
+	}
+	if got := atomic.LoadInt32(&calls); got != maxPresenceCheckAttempts {
+		t.Errorf("server received %d calls, want %d (maxPresenceCheckAttempts)", got, maxPresenceCheckAttempts)
+	}
+}
+
+// TestAggregateInputState covers aggregateInputState's multi-node
+// reconciliation logic with plain maps — the only way to exercise it
+// without an actual multi-node Graylog cluster.
+func TestAggregateInputState(t *testing.T) {
+	const id = "input-1"
+
+	tests := []struct {
+		name        string
+		states      map[string][]client.InputState
+		wantStarted bool
+		wantState   string
+		// repeat re-runs the same call this many times in a row (default
+		// 1 when zero) — only the deterministic-order case needs more
+		// than one: with just 2 node keys, an unsorted map iteration
+		// would still pick the "right" one about half the time, so a
+		// single run doesn't meaningfully guard against the sort being
+		// removed by accident.
+		repeat int
+	}{
+		{
+			name:        "absent everywhere",
+			states:      map[string][]client.InputState{"n1": {}, "n2": {}},
+			wantStarted: false,
+			wantState:   "STOPPED",
+		},
+		{
+			name: "running on both nodes",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "RUNNING"}},
+				"n2": {{ID: id, State: "RUNNING"}},
+			},
+			wantStarted: true,
+			wantState:   "RUNNING",
+		},
+		{
+			name: "failed on one node",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "RUNNING"}},
+				"n2": {{ID: id, State: "FAILED"}},
+			},
+			wantStarted: true,
+			wantState:   "FAILED",
+		},
+		{
+			name: "present on only one node",
+			states: map[string][]client.InputState{
+				"n1": {{ID: id, State: "STARTING"}},
+				"n2": {},
+			},
+			wantStarted: true,
+			wantState:   "STARTING",
+		},
+		{
+			// A node's list contains every input, not just the one being
+			// looked up — proves the `if s.ID != id { continue }` filter
+			// actually works, not just that a single-input list happens
+			// to match.
+			name: "ignores other inputs' states on the same node",
+			states: map[string][]client.InputState{
+				"n1": {
+					{ID: "other-input", State: "FAILED"},
+					{ID: id, State: "RUNNING"},
+				},
+			},
+			wantStarted: true,
+			wantState:   "RUNNING",
+		},
+		{
+			// Node IDs are sorted before iterating (n1 before n2), so the
+			// first non-RUNNING state found is deterministically n1's,
+			// regardless of Go's own (random) map iteration order.
+			name: "different states on two nodes, order must be deterministic",
+			states: map[string][]client.InputState{
+				"n2": {{ID: id, State: "STARTING"}},
+				"n1": {{ID: id, State: "FAILED"}},
+			},
+			wantStarted: true,
+			wantState:   "FAILED",
+			repeat:      50,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repeat := tt.repeat
+			if repeat == 0 {
+				repeat = 1
+			}
+			for i := 0; i < repeat; i++ {
+				gotStarted, gotState := aggregateInputState(tt.states, id)
+				if gotStarted != tt.wantStarted {
+					t.Fatalf("iteration %d: started = %v, want %v", i, gotStarted, tt.wantStarted)
+				}
+				if gotState != tt.wantState {
+					t.Fatalf("iteration %d: state = %q, want %q", i, gotState, tt.wantState)
+				}
+			}
+		})
 	}
 }
