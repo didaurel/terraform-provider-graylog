@@ -13,7 +13,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -33,6 +32,7 @@ var (
 	_ resource.Resource                = &streamRuleResource{}
 	_ resource.ResourceWithConfigure   = &streamRuleResource{}
 	_ resource.ResourceWithImportState = &streamRuleResource{}
+	_ resource.ResourceWithIdentity    = &streamRuleResource{}
 )
 
 // streamRuleResource implements the graylog_stream_rule resource
@@ -155,6 +155,7 @@ func (r *streamRuleResource) Create(ctx context.Context, req resource.CreateRequ
 
 	r.mapStreamRuleToState(created, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	resp.Diagnostics.Append(streamRuleIdentity.set(ctx, resp.Identity, plan.StreamID.ValueString(), plan.ID.ValueString())...)
 }
 
 // Read fetches the current rule from Graylog and updates the Terraform state
@@ -175,12 +176,13 @@ func (r *streamRuleResource) Read(ctx context.Context, req resource.ReadRequest,
 	}
 
 	if rule == nil {
-		resp.State.RemoveResource(ctx)
+		streamRuleIdentity.remove(ctx, resp, state.StreamID.ValueString(), state.ID.ValueString())
 		return
 	}
 
 	r.mapStreamRuleToState(rule, &state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	resp.Diagnostics.Append(streamRuleIdentity.set(ctx, resp.Identity, state.StreamID.ValueString(), state.ID.ValueString())...)
 }
 
 // Update sends the new attribute values to the API
@@ -216,6 +218,7 @@ func (r *streamRuleResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	r.mapStreamRuleToState(updated, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	resp.Diagnostics.Append(streamRuleIdentity.set(ctx, resp.Identity, plan.StreamID.ValueString(), plan.ID.ValueString())...)
 }
 
 // Delete removes the rule from the stream
@@ -234,19 +237,27 @@ func (r *streamRuleResource) Delete(ctx context.Context, req resource.DeleteRequ
 	}
 }
 
-// ImportState allows `terraform import graylog_stream_rule.example <stream_id>/<rule_id>`
+var streamRuleIdentity = compositeIdentity{
+	parentAttr: "stream_id", parentDesc: "ID of the stream the rule belongs to.",
+	childAttr: "rule_id", childDesc: "ID of the rule.",
+}
+
+func (r *streamRuleResource) IdentitySchema(ctx context.Context, req resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
+	resp.IdentitySchema = streamRuleIdentity.schema()
+}
+
+// ImportState accepts `<stream_id>/<rule_id>` or, with Terraform/OpenTofu
+// 1.12+, an identity with stream_id and rule_id.
 func (r *streamRuleResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	parts := strings.SplitN(req.ID, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		resp.Diagnostics.AddError(
-			"Unexpected Import Identifier",
-			fmt.Sprintf("Expected import identifier with format: stream_id/rule_id. Got: %q", req.ID),
-		)
+	streamID, ruleID, diags := streamRuleIdentity.importIDs(ctx, req)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("stream_id"), parts[0])...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), parts[1])...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("stream_id"), streamID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), ruleID)...)
+	resp.Diagnostics.Append(streamRuleIdentity.set(ctx, resp.Identity, streamID, ruleID)...)
 }
 
 // mapStreamRuleToState maps API response fields to the Terraform state model.

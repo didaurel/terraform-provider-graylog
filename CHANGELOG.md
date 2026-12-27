@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+ENHANCEMENTS:
+
+* `graylog_extractor`, `graylog_stream_output`, `graylog_stream_rule`: resource identity. With Terraform or OpenTofu 1.12 and later, an `import` block can name both parts of the ID (for example `identity = { stream_id = "...", rule_id = "..." }`) instead of the `<parent>/<child>` string, which keeps working. Older versions ignore the identity.
+
 ## 0.3.0 (December 27, 2026)
 
 FEATURES:

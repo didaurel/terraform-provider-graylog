@@ -68,6 +68,8 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 
 `graylog_user_token` can't be imported: Graylog only returns a token's value when it is created.
 
+With Terraform or OpenTofu 1.12 and later, the three resources with a composite ID (`graylog_extractor`, `graylog_stream_output`, `graylog_stream_rule`) can also be imported with an `identity` in the `import` block, which names both parts instead of joining them with a slash.
+
 After an import, check the first plan before applying:
 
 - **JSON `configuration`** (event definitions, event notifications, inputs, lookup caches and data adapters): with no `.tf` to compare against yet, the import reads back every key Graylog returns, so the first plan may show an in-place update. Applying it resets keys missing from your `.tf` to Graylog's defaults: copy into your `.tf` whatever you want to keep.
