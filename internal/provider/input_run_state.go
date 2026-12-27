@@ -16,6 +16,7 @@ package provider
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
@@ -121,4 +122,118 @@ func waitForSettledInputState(ctx context.Context, c inputRunStateClient, id str
 		case <-time.After(runStatePollInterval):
 		}
 	}
+}
+
+// waitForInputPresence calls ListClusterInputStates, retrying a few times
+// with a short delay if the given input isn't present in the result at
+// all yet. Confirmed empirically (2026-12-17, against a disposable
+// single-node Graylog + Data Node stack used to validate CI feasibility):
+// a brand-new or just-updated input can take a short but non-negligible
+// moment to actually appear in Graylog's live run-state bookkeeping — long
+// enough that an immediate read sees it as entirely absent, not just
+// transiently non-RUNNING, which aggregateInputState (below) would
+// otherwise report as a real "STOPPED". The window was wide enough to
+// make graylog_input's static_fields acceptance test fail 100% of the
+// time on that stack, but not reproducible via any manually-timed curl
+// sequence — consistent with it being a genuine, if narrow, race that
+// only a tight loop of back-to-back native HTTP calls (no per-request
+// process-spawn overhead) can actually hit.
+//
+// Bounded, not infinite: if the input still isn't present after
+// maxPresenceCheckAttempts, callers get back the last observed snapshot
+// and treat "still absent" as a real stop, exactly as before this fix —
+// this only buys a brief, cheap grace period, it doesn't change behavior
+// for an input that's genuinely, persistently stopped.
+const (
+	maxPresenceCheckAttempts = 5
+	presenceCheckDelay       = 200 * time.Millisecond
+)
+
+func waitForInputPresence(ctx context.Context, c *client.GraylogClient, id string) (map[string][]client.InputState, error) {
+	var states map[string][]client.InputState
+	for attempt := 0; attempt < maxPresenceCheckAttempts; attempt++ {
+		var err error
+		states, err = c.ListClusterInputStates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if inputPresentInStates(states, id) {
+			return states, nil
+		}
+		select {
+		case <-ctx.Done():
+			return states, nil
+		case <-time.After(presenceCheckDelay):
+		}
+	}
+	return states, nil
+}
+
+// inputPresentInStates reports whether id appears in states at all, on
+// any node, regardless of what state it's reported in.
+func inputPresentInStates(states map[string][]client.InputState, id string) bool {
+	for _, nodeStates := range states {
+		for _, s := range nodeStates {
+			if s.ID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// aggregateInputState reconciles one input's run state across every
+// cluster node (states, from ListClusterInputStates) into (started, state).
+// started is true if the input is present on at least one node (absent
+// everywhere, "STOPPED", is synthesized locally the same way as the old
+// single-node 404 — Graylog has no "STOPPED" state of its own). state is
+// "RUNNING" only if every node where the input is present reports RUNNING;
+// otherwise it's the first non-RUNNING state found, surfacing a
+// node-disagreement (e.g. one node FAILED while another is RUNNING) rather
+// than hiding it behind a possibly-stale single value. Node IDs are sorted
+// before iterating so this is deterministic — map iteration order in Go
+// is not, and this result is used for acceptance-test assertions too.
+//
+// Deliberately a pure function, not a direct model-setter: Create/Update
+// must NOT overwrite "started" with this result (see their call sites) —
+// right after StartInputCluster/StopInputCluster, other cluster nodes
+// apply that change asynchronously, so a node that hasn't caught up yet
+// would make this return a "started" that contradicts the plan's known
+// value and fail with "Provider produced inconsistent result after apply"
+// (a real risk, though not yet hit in practice: this
+// dev instance only has one node, where the local change is effectively
+// immediate). Only Read(), which has no "known" value to be consistent
+// with, uses this for started too.
+func aggregateInputState(states map[string][]client.InputState, id string) (started bool, state string) {
+	nodeIDs := make([]string, 0, len(states))
+	for nodeID := range states {
+		nodeIDs = append(nodeIDs, nodeID)
+	}
+	sort.Strings(nodeIDs)
+
+	present := false
+	allRunning := true
+	firstNonRunning := ""
+	for _, nodeID := range nodeIDs {
+		for _, s := range states[nodeID] {
+			if s.ID != id {
+				continue
+			}
+			present = true
+			if s.State != "RUNNING" {
+				allRunning = false
+				if firstNonRunning == "" {
+					firstNonRunning = s.State
+				}
+			}
+		}
+	}
+
+	if !present {
+		return false, "STOPPED"
+	}
+	if allRunning {
+		return true, "RUNNING"
+	}
+	return true, firstNonRunning
 }
