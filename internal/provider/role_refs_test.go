@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
@@ -97,4 +99,83 @@ func TestLDAPModifyPlanWithoutClient(t *testing.T) {
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
 	}
+}
+
+// TestLDAPPlanDefaultRoleIDs covers planDefaultRoleIDs with a client:
+// default_role_ids is planned as default_roles resolved to IDs, unknown
+// while any of default_roles is, and an unknown role fails the plan.
+func TestLDAPPlanDefaultRoleIDs(t *testing.T) {
+	ctx := context.Background()
+	r := &ldapAuthenticationBackendResource{}
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+
+	run := func(t *testing.T, c *client.GraylogClient, defaultRoles types.Set) *resource.ModifyPlanResponse {
+		t.Helper()
+		plan := tfsdk.Plan{Schema: schemaResp.Schema, Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), nil)}
+		if diags := plan.SetAttribute(ctx, path.Root("default_roles"), defaultRoles); diags.HasError() {
+			t.Fatalf("building the plan: %v", diags)
+		}
+		req := resource.ModifyPlanRequest{Plan: plan, Config: tfsdk.Config(plan), State: tfsdk.State{Schema: plan.Schema, Raw: tftypes.NewValue(plan.Raw.Type(), nil)}}
+		resp := &resource.ModifyPlanResponse{Plan: plan}
+		(&ldapAuthenticationBackendResource{client: c}).planDefaultRoleIDs(ctx, req, resp)
+		return resp
+	}
+	plannedIDs := func(t *testing.T, resp *resource.ModifyPlanResponse) types.Set {
+		t.Helper()
+		var ids types.Set
+		if diags := resp.Plan.GetAttribute(ctx, path.Root("default_role_ids"), &ids); diags.HasError() {
+			t.Fatalf("reading default_role_ids: %v", diags)
+		}
+		return ids
+	}
+	set := func(values ...attr.Value) types.Set { return types.SetValueMust(types.StringType, values) }
+
+	t.Run("names and IDs planned as IDs", func(t *testing.T) {
+		_, c := newFakeGraylog(t, rolesRoute(t))
+		resp := run(t, c, set(types.StringValue("Reader"), types.StringValue("id-admin")))
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected diags: %v", resp.Diagnostics)
+		}
+		if got, want := sortedStrings(t, plannedIDs(t, resp)), []string{"id-admin", "id-reader"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("default_role_ids = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("no default roles: empty, no API call", func(t *testing.T) {
+		f, c := newFakeGraylog(t, nil)
+		resp := run(t, c, set())
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected diags: %v", resp.Diagnostics)
+		}
+		if ids := plannedIDs(t, resp); ids.IsNull() || ids.IsUnknown() || len(ids.Elements()) != 0 {
+			t.Errorf("default_role_ids = %v, want an empty set", ids)
+		}
+		if got := f.recorded(); len(got) != 0 {
+			t.Errorf("requests = %v, want none", got)
+		}
+	})
+
+	t.Run("an unknown element: unknown, no API call", func(t *testing.T) {
+		// e.g. default_roles = [graylog_role.new.id] before the role exists.
+		f, c := newFakeGraylog(t, nil)
+		resp := run(t, c, set(types.StringValue("Reader"), types.StringUnknown()))
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected diags: %v", resp.Diagnostics)
+		}
+		if ids := plannedIDs(t, resp); !ids.IsUnknown() {
+			t.Errorf("default_role_ids = %v, want unknown", ids)
+		}
+		if got := f.recorded(); len(got) != 0 {
+			t.Errorf("requests = %v, want none", got)
+		}
+	})
+
+	t.Run("unknown role fails the plan", func(t *testing.T) {
+		_, c := newFakeGraylog(t, rolesRoute(t))
+		resp := run(t, c, set(types.StringValue("Nope")))
+		if errorSummary(resp.Diagnostics) != "Invalid default_roles" {
+			t.Fatalf("diags = %v, want an \"Invalid default_roles\" error", resp.Diagnostics)
+		}
+	})
 }
