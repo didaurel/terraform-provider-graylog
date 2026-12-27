@@ -22,10 +22,15 @@ import (
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
+// inputStatesLister reads the run state of every input on every node.
+type inputStatesLister interface {
+	ListClusterInputStates(ctx context.Context) (map[string][]client.InputState, error)
+}
+
 // inputRunStateClient is the part of the client settleInputRunState
 // needs (an interface so tests can script the states).
 type inputRunStateClient interface {
-	ListClusterInputStates(ctx context.Context) (map[string][]client.InputState, error)
+	inputStatesLister
 	StartInputCluster(ctx context.Context, id string) error
 	StopInputCluster(ctx context.Context, id string) error
 }
@@ -65,7 +70,20 @@ var transientInputStates = map[string]bool{
 // the desired state after runStateMaxActions attempts, the last snapshot
 // is returned without error: state shows the truth, and the next Read
 // reports started as it really is.
-func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, wantStarted bool) (map[string][]client.InputState, error) {
+//
+// awaitPresence (Create) first waits for id to appear in the cluster
+// states (waitForInputPresence): Graylog starts every new input on its
+// own, but it can be absent for a moment first, and absent reads as
+// STOPPED. Without that wait, an input created with started = false
+// could look settled and stopped, get no stop request, then start
+// (seen in CI, 2026-12-27). Update doesn't wait: an existing input
+// absent everywhere is really stopped.
+func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, wantStarted, awaitPresence bool) (map[string][]client.InputState, error) {
+	if awaitPresence {
+		if _, err := waitForInputPresence(ctx, c, id); err != nil {
+			return nil, err
+		}
+	}
 	var states map[string][]client.InputState
 	for action := 0; ; action++ {
 		var err error
@@ -144,12 +162,12 @@ func waitForSettledInputState(ctx context.Context, c inputRunStateClient, id str
 // and treat "still absent" as a real stop, exactly as before this fix —
 // this only buys a brief, cheap grace period, it doesn't change behavior
 // for an input that's genuinely, persistently stopped.
-const (
-	maxPresenceCheckAttempts = 5
-	presenceCheckDelay       = 200 * time.Millisecond
-)
+const maxPresenceCheckAttempts = 5
 
-func waitForInputPresence(ctx context.Context, c *client.GraylogClient, id string) (map[string][]client.InputState, error) {
+// presenceCheckDelay is a variable so unit tests can shrink it.
+var presenceCheckDelay = 200 * time.Millisecond
+
+func waitForInputPresence(ctx context.Context, c inputStatesLister, id string) (map[string][]client.InputState, error) {
 	var states map[string][]client.InputState
 	for attempt := 0; attempt < maxPresenceCheckAttempts; attempt++ {
 		var err error

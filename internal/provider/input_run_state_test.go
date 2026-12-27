@@ -54,9 +54,11 @@ func (f *fakeRunStateClient) StopInputCluster(context.Context, string) error {
 
 func fastRunStatePolling(t *testing.T) {
 	t.Helper()
-	interval, timeout := runStatePollInterval, runStateSettleTimeout
-	runStatePollInterval, runStateSettleTimeout = time.Millisecond, time.Second
-	t.Cleanup(func() { runStatePollInterval, runStateSettleTimeout = interval, timeout })
+	interval, timeout, presence := runStatePollInterval, runStateSettleTimeout, presenceCheckDelay
+	runStatePollInterval, runStateSettleTimeout, presenceCheckDelay = time.Millisecond, time.Second, time.Millisecond
+	t.Cleanup(func() {
+		runStatePollInterval, runStateSettleTimeout, presenceCheckDelay = interval, timeout, presence
+	})
 }
 
 func TestSettleInputRunState(t *testing.T) {
@@ -109,7 +111,7 @@ func TestSettleInputRunState(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := &fakeRunStateClient{queue: tt.queue, lostStarts: tt.lostStarts}
-			states, err := settleInputRunState(context.Background(), c, "in", tt.wantStarted)
+			states, err := settleInputRunState(context.Background(), c, "in", tt.wantStarted, false)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -308,6 +310,61 @@ func TestAggregateInputState(t *testing.T) {
 				if gotState != tt.wantState {
 					t.Fatalf("iteration %d: state = %q, want %q", i, gotState, tt.wantState)
 				}
+			}
+		})
+	}
+}
+
+// TestSettleInputRunStateCreatedLate reproduces the race behind a rare
+// TestAccInputResourceGELFHTTPTLSPadding failure: Graylog starts every
+// new input on its own, but the input can take a moment to appear in the
+// cluster states. Absent reads the same as STOPPED, so three absent reads
+// used to count as "settled and stopped": no stop was sent, the input
+// started right after, and the next plan wanted to stop it.
+func TestSettleInputRunStateCreatedLate(t *testing.T) {
+	fastRunStatePolling(t)
+	c := &fakeRunStateClient{queue: []string{"", "", "", "", "STARTING", "RUNNING"}}
+	states, err := settleInputRunState(context.Background(), c, "in", false, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if c.stops != 1 {
+		t.Errorf("stops = %d, want 1: the input started after creation and must be stopped", c.stops)
+	}
+	if _, state := aggregateInputState(states, "in"); state != "STOPPED" {
+		t.Errorf("state = %q, want STOPPED", state)
+	}
+}
+
+// TestSettleInputRunStatePresenceWait checks the presence wait's bounds:
+// on Create it gives up after maxPresenceCheckAttempts (an input that
+// never appears is then settled as before: really stopped), and Update
+// doesn't wait at all, since an existing input absent everywhere is
+// really stopped.
+func TestSettleInputRunStatePresenceWait(t *testing.T) {
+	fastRunStatePolling(t)
+	for _, tc := range []struct {
+		name          string
+		awaitPresence bool
+		wantListCalls int
+	}{
+		{name: "create, never appears", awaitPresence: true, wantListCalls: maxPresenceCheckAttempts + runStateStableReads},
+		{name: "update, absent", awaitPresence: false, wantListCalls: runStateStableReads},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &fakeRunStateClient{queue: []string{""}}
+			states, err := settleInputRunState(context.Background(), c, "in", false, tc.awaitPresence)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if c.listCalls != tc.wantListCalls {
+				t.Errorf("listCalls = %d, want %d", c.listCalls, tc.wantListCalls)
+			}
+			if c.starts != 0 || c.stops != 0 {
+				t.Errorf("starts/stops = %d/%d, want 0/0", c.starts, c.stops)
+			}
+			if _, state := aggregateInputState(states, "in"); state != "STOPPED" {
+				t.Errorf("state = %q, want STOPPED", state)
 			}
 		})
 	}

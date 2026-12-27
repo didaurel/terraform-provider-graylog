@@ -297,7 +297,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 	// is: settleInputRunState waits for those restart cycles to finish,
 	// then (re)sends start/stop only if the settled state is wrong, which
 	// also recovers from TERMINATED (see input_run_state.go).
-	states, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool())
+	states, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool(), true)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
@@ -439,7 +439,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// TERMINATED even when the desired started value never changed.
 	// The PUT above also restarts a running input asynchronously: a start
 	// sent during that restart can be lost (see input_run_state.go).
-	states, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool())
+	states, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool(), false)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",

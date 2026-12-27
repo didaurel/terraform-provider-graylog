@@ -9,6 +9,7 @@ ENHANCEMENTS:
 
 BUG FIXES:
 
+* `graylog_input`: an input created with `started = false` could rarely end up running, with the next plan wanting to stop it. Graylog starts every new input on its own, and when the input took a moment to show up in the cluster's run states, the provider read it as already stopped and sent no stop. Create now waits up to about a second for the input to show up before bringing it to the desired state.
 * `graylog_role`: a permission that isn't known until apply, such as `"streams:read:${graylog_stream.app.id}"` for a stream created in the same run, was rejected at plan time with "Empty permission". It is now accepted; a permission that is really empty is still rejected.
 * A JSON attribute set to `null` (for example `configuration = jsonencode(var.cfg)` with `var.cfg` null) is now rejected at apply with a clear error. Before, `configuration` crashed the provider on `graylog_event_definition` and `graylog_event_notification`, and on `graylog_input`, `graylog_output` and `graylog_lookup_data_adapter` when `secret_configuration` was also set; elsewhere `null` was sent to Graylog as is. This covers `configuration` on every resource that has one, `notification_parameters` on `graylog_event_definition`, and `converters` on `graylog_extractor` (omit it or use `[]` for no converters).
 
