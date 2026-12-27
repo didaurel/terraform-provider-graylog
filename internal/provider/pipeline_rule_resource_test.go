@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -129,4 +130,20 @@ resource "graylog_pipeline_rule" "test" {
   source = "rule \"%s\"\nwhen\n  true\nthen\nend"
 }
 `, name)
+}
+
+func TestStringPtrOrNil(t *testing.T) {
+	if got := stringPtrOrNil(types.StringNull()); got != nil {
+		t.Errorf("null: got %q, want nil", *got)
+	}
+	if got := stringPtrOrNil(types.StringUnknown()); got != nil {
+		t.Errorf("unknown: got %q, want nil", *got)
+	}
+	// An explicit "" is a value, not an absence: it is sent as is.
+	for _, v := range []string{"", "Drops debug messages"} {
+		got := stringPtrOrNil(types.StringValue(v))
+		if got == nil || *got != v {
+			t.Errorf("value %q: got %v, want a pointer to it", v, got)
+		}
+	}
 }

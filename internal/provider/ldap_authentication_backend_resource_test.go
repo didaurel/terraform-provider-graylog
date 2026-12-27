@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -283,4 +285,68 @@ resource "graylog_ldap_authentication_backend" "test" {
   user_full_name_attribute = "cn"
 }
 `, title, userSearchBase)
+}
+
+func TestLdapPasswordIsSet(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  interface{}
+		want bool
+	}{
+		{name: "is_set true", raw: map[string]interface{}{"is_set": true}, want: true},
+		{name: "is_set false", raw: map[string]interface{}{"is_set": false}, want: false},
+		{name: "is_set missing", raw: map[string]interface{}{}, want: false},
+		{name: "is_set not a bool", raw: map[string]interface{}{"is_set": "true"}, want: false},
+		{name: "nil", raw: nil, want: false},
+		// Graylog never echoes the password itself, but a plain string
+		// must not be read as "set" either.
+		{name: "plain string", raw: "secret", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ldapPasswordIsSet(tt.raw); got != tt.want {
+				t.Errorf("ldapPasswordIsSet(%#v) = %v, want %v", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSetFullyKnown(t *testing.T) {
+	tests := []struct {
+		name string
+		set  types.Set
+		want bool
+	}{
+		{name: "unknown set", set: types.SetUnknown(types.StringType), want: false},
+		{
+			// Null is known: default_roles not set resolves to no IDs.
+			name: "null set",
+			set:  types.SetNull(types.StringType),
+			want: true,
+		},
+		{name: "empty set", set: types.SetValueMust(types.StringType, []attr.Value{}), want: true},
+		{
+			name: "all elements known",
+			set:  types.SetValueMust(types.StringType, []attr.Value{types.StringValue("Reader")}),
+			want: true,
+		},
+		{
+			// e.g. default_roles = [graylog_role.new.id] with the role
+			// not created yet.
+			name: "one unknown element",
+			set: types.SetValueMust(types.StringType, []attr.Value{
+				types.StringValue("Reader"), types.StringUnknown(),
+			}),
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := setFullyKnown(tt.set); got != tt.want {
+				t.Errorf("setFullyKnown() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }

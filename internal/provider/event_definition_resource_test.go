@@ -3,12 +3,17 @@ package provider
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
 func TestAccEventDefinitionResource(t *testing.T) {
@@ -428,4 +433,68 @@ resource "graylog_event_definition" "nested" {
   notifications = []
 }
 `, title)
+}
+
+func TestNotificationHandlersToClient(t *testing.T) {
+	models := []eventDefinitionNotificationHandlerModel{
+		{NotificationID: types.StringValue("n1"), NotificationParameters: jsontypes.NewNormalizedNull()},
+		{NotificationID: types.StringValue("n2"), NotificationParameters: jsontypes.NewNormalizedValue("")},
+		{NotificationID: types.StringValue("n3"), NotificationParameters: jsontypes.NewNormalizedValue(`{"severity":"high","count":2}`)},
+	}
+	got, err := notificationHandlersToClient(models)
+	if err != nil {
+		t.Fatalf("unexpected error: %s", err)
+	}
+	// Null and "" both mean "no parameters": omitted from the request.
+	want := []client.EventDefinitionNotificationHandler{
+		{NotificationID: "n1"},
+		{NotificationID: "n2"},
+		{NotificationID: "n3", NotificationParameters: map[string]interface{}{"severity": "high", "count": float64(2)}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("notificationHandlersToClient() = %#v, want %#v", got, want)
+	}
+
+	t.Run("no handlers", func(t *testing.T) {
+		// Sent as [] rather than null.
+		got, err := notificationHandlersToClient(nil)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Errorf("got %#v, %v; want an empty non-nil slice", got, err)
+		}
+	})
+
+	t.Run("invalid parameters", func(t *testing.T) {
+		_, err := notificationHandlersToClient([]eventDefinitionNotificationHandlerModel{
+			{NotificationID: types.StringValue("n1"), NotificationParameters: jsontypes.NewNormalizedValue(`["not","an","object"]`)},
+		})
+		if err == nil {
+			t.Fatal("expected an error for a JSON array")
+		}
+	})
+}
+
+func TestNotificationHandlersToModel(t *testing.T) {
+	got, diags := notificationHandlersToModel([]client.EventDefinitionNotificationHandler{
+		{NotificationID: "n1"},
+		{NotificationID: "n2", NotificationParameters: map[string]interface{}{"severity": "high"}},
+	})
+	if diags.HasError() {
+		t.Fatalf("unexpected diags: %v", diags)
+	}
+	want := []eventDefinitionNotificationHandlerModel{
+		{NotificationID: types.StringValue("n1"), NotificationParameters: jsontypes.NewNormalizedNull()},
+		{NotificationID: types.StringValue("n2"), NotificationParameters: jsontypes.NewNormalizedValue(`{"severity":"high"}`)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("notificationHandlersToModel() = %#v, want %#v", got, want)
+	}
+
+	t.Run("unencodable parameters", func(t *testing.T) {
+		_, diags := notificationHandlersToModel([]client.EventDefinitionNotificationHandler{
+			{NotificationID: "n1", NotificationParameters: map[string]interface{}{"bad": make(chan int)}},
+		})
+		if !diags.HasError() {
+			t.Fatal("expected an error diagnostic")
+		}
+	})
 }
