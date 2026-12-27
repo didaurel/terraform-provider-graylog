@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -90,4 +94,63 @@ resource "graylog_role" "test" {
   permissions = [%s]
 }
 `, name, description, perms)
+}
+
+func TestDescriptionValue(t *testing.T) {
+	tests := []struct {
+		name string
+		d    types.String
+		want string
+	}{
+		{name: "null", d: types.StringNull(), want: ""},
+		{name: "unknown", d: types.StringUnknown(), want: ""},
+		{name: "empty", d: types.StringValue(""), want: ""},
+		{name: "value", d: types.StringValue("Read-only access"), want: "Read-only access"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := descriptionValue(tt.d); got != tt.want {
+				t.Errorf("descriptionValue() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPermissionsValidator(t *testing.T) {
+	strs := func(values ...string) types.Set {
+		elems := make([]attr.Value, len(values))
+		for i, v := range values {
+			elems[i] = types.StringValue(v)
+		}
+		return types.SetValueMust(types.StringType, elems)
+	}
+
+	tests := []struct {
+		name      string
+		value     types.Set
+		wantError bool
+	}{
+		{name: "null", value: types.SetNull(types.StringType)},
+		{name: "unknown", value: types.SetUnknown(types.StringType)},
+		{name: "empty set", value: strs()},
+		{name: "valid permissions", value: strs("streams:read", "dashboards:read")},
+		{name: "one empty permission", value: strs("streams:read", ""), wantError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := validator.SetRequest{Path: path.Root("permissions"), ConfigValue: tt.value}
+			resp := &validator.SetResponse{}
+			permissionsValidator{}.ValidateSet(context.Background(), req, resp)
+			if resp.Diagnostics.HasError() != tt.wantError {
+				t.Fatalf("ValidateSet() diags = %v, want error = %v", resp.Diagnostics, tt.wantError)
+			}
+			if tt.wantError {
+				if got, want := resp.Diagnostics[0].Summary(), "Empty permission"; got != want {
+					t.Errorf("summary = %q, want %q", got, want)
+				}
+			}
+		})
+	}
 }
