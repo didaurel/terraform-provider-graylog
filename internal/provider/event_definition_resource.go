@@ -396,6 +396,24 @@ func (r *eventDefinitionResource) ImportState(ctx context.Context, req resource.
 // Read after `terraform import`, it's null (ImportStatePassthroughID
 // only ever sets "id"), which is exactly the case filterToReference's
 // fallback exists for.
+// eventDefinitionEnabled converts Graylog's state ("ENABLED" or
+// "DISABLED") to enabled. Any other value is reported as not enabled, with
+// a warning: a state this provider doesn't know would otherwise silently
+// read as disabled, and the next apply would try to "enable" it.
+func eventDefinitionEnabled(definition *client.EventDefinition) (types.Bool, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	switch definition.State {
+	case "ENABLED":
+		return types.BoolValue(true), diags
+	case "DISABLED":
+	default:
+		diags.AddWarning("Unknown Event Definition State",
+			fmt.Sprintf("Graylog reports state %q for event definition %s (%q); this provider only knows ENABLED and DISABLED, so it reads it as enabled = false. Please report this with your Graylog version.",
+				definition.State, definition.ID, definition.Title))
+	}
+	return types.BoolValue(false), diags
+}
+
 func mapEventDefinitionToState(definition *client.EventDefinition, model *eventDefinitionResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 	reference := model.Configuration
@@ -405,7 +423,9 @@ func mapEventDefinitionToState(definition *client.EventDefinition, model *eventD
 	model.Description = types.StringValue(definition.Description)
 	model.Priority = types.Int64Value(definition.Priority)
 	model.Alert = types.BoolValue(definition.Alert)
-	model.Enabled = types.BoolValue(definition.State == "ENABLED")
+	enabled, stateDiags := eventDefinitionEnabled(definition)
+	diags.Append(stateDiags...)
+	model.Enabled = enabled
 	model.NotificationGracePeriodMs = types.Int64Value(definition.NotificationSettings.GracePeriodMs)
 	model.NotificationBacklogSize = types.Int64Value(definition.NotificationSettings.BacklogSize)
 
