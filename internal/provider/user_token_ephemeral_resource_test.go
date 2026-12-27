@@ -3,10 +3,12 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/echoprovider"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -28,7 +30,8 @@ func TestAccUserTokenEphemeralResource(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck: func() { testAccPreCheck(t) },
 		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
-			tfversion.SkipBelow(tfversion.Version1_10_0),
+			tfversion.SkipBelow(tfversion.Version1_11_0),
+			skipOpenTofuBelow1_12{},
 		},
 		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){
 			"graylog": testAccProtoV6ProviderFactories["graylog"],
@@ -71,6 +74,20 @@ func TestAccUserTokenEphemeralResource(t *testing.T) {
 			},
 		},
 	})
+}
+
+// skipOpenTofuBelow1_12 skips the test on OpenTofu 1.11: it stores
+// ephemeral resources in the plan, so the plan the framework checks after
+// each apply is never empty, although the readable plan says "No changes".
+// OpenTofu 1.12 no longer does (opentofu/opentofu#3897). The test's checks
+// themselves (the token works, is revoked, stays out of state) pass on
+// 1.11.14: they run before that plan. Terraform 1.11 is not affected.
+type skipOpenTofuBelow1_12 struct{}
+
+func (skipOpenTofuBelow1_12) CheckTerraformVersion(_ context.Context, req tfversion.CheckTerraformVersionRequest, resp *tfversion.CheckTerraformVersionResponse) {
+	if os.Getenv("TF_ACC_PROVIDER_HOST") == "registry.opentofu.org" && req.TerraformVersion.LessThan(version.Must(version.NewVersion("1.12.0"))) {
+		resp.Skip = "OpenTofu 1.11 stores ephemeral resources in the plan, so the post-apply plan is never empty (fixed in 1.12)"
+	}
 }
 
 // testAccCheckNoTokenNamed fails if userID still has a token called name:
@@ -141,4 +158,28 @@ provider "echo" {
 
 resource "echo" %[3]q {}
 `, name, extra, echoName)
+}
+
+func TestSkipOpenTofuBelow1_12(t *testing.T) {
+	tests := []struct {
+		host, version string
+		skip          bool
+	}{
+		{"registry.opentofu.org", "1.11.14", true},
+		{"registry.opentofu.org", "1.12.0", false},
+		{"registry.opentofu.org", "1.13.13", false},
+		{"", "1.11.0", false}, // Terraform
+		{"", "1.17.3", false}, // Terraform
+	}
+	for _, tt := range tests {
+		t.Run(tt.host+" "+tt.version, func(t *testing.T) {
+			t.Setenv("TF_ACC_PROVIDER_HOST", tt.host)
+			var resp tfversion.CheckTerraformVersionResponse
+			skipOpenTofuBelow1_12{}.CheckTerraformVersion(context.Background(),
+				tfversion.CheckTerraformVersionRequest{TerraformVersion: version.Must(version.NewVersion(tt.version))}, &resp)
+			if got := resp.Skip != ""; got != tt.skip {
+				t.Errorf("skip = %v (%q), want %v", got, resp.Skip, tt.skip)
+			}
+		})
+	}
 }

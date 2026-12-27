@@ -141,11 +141,13 @@ jobs:
   #
   # Matrix: the two supported Graylog minors (7.2 from
   # testacc/docker-compose.yml, 7.1 from the testacc/graylog-7.1 override)
-  # times both CLIs. OpenTofu resolves a bare "graylog" provider on
-  # registry.opentofu.org, so setup-opentofu's provider_acceptance_tests
-  # points terraform-plugin-testing at that host and at the tofu binary.
+  # times both CLIs at their latest version, plus both CLIs at their oldest
+  # supported version on Graylog 7.2. OpenTofu resolves a bare "graylog"
+  # provider on registry.opentofu.org, so setup-opentofu's
+  # provider_acceptance_tests points terraform-plugin-testing at that host
+  # and at the tofu binary.
   acceptance-matrix:
-    name: acceptance (Graylog ${{ matrix.graylog }}, ${{ matrix.cli }})
+    name: acceptance (Graylog ${{ matrix.graylog }}, ${{ matrix.cli }} ${{ matrix.cli_version }})
     runs-on: ubuntu-latest
     # go test's own -timeout 30m only bounds the test run itself — it
     # doesn't help if `docker compose up`/the readiness wait hangs instead,
@@ -156,6 +158,16 @@ jobs:
       matrix:
         graylog: ["7.2", "7.1"]
         cli: [terraform, opentofu]
+        cli_version: [latest]
+        # The oldest supported CLI versions (the documented minimum, needed
+        # by write-only arguments), on the current Graylog only.
+        include:
+          - graylog: "7.2"
+            cli: terraform
+            cli_version: "~1.11.0"
+          - graylog: "7.2"
+            cli: opentofu
+            cli_version: "~1.11.0"
     env:
       COMPOSE_FILE: ${{ matrix.graylog == '7.1' && 'docker-compose.yml:graylog-7.1/docker-compose.yml' || 'docker-compose.yml' }}
     steps:
@@ -168,10 +180,12 @@ jobs:
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+          terraform_version: ${{ matrix.cli_version }}
       - if: matrix.cli == 'opentofu'
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
           tofu_wrapper: false
+          tofu_version: ${{ matrix.cli_version }}
           provider_acceptance_tests: true
       - name: Start Graylog stack
         working-directory: testacc
