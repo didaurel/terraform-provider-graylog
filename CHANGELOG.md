@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (December 26, 2026)
+## 0.3.0 (December 27, 2026)
 
 FEATURES:
 
