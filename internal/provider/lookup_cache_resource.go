@@ -225,9 +225,9 @@ func (r *lookupCacheResource) ImportState(ctx context.Context, req resource.Impo
 
 // buildCache converts the plan into the API struct.
 func (r *lookupCacheResource) buildCache(plan *lookupCacheResourceModel) (*client.Cache, error) {
-	var config map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &config); err != nil {
-		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
+	config, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
+	if err != nil {
+		return nil, err
 	}
 
 	return &client.Cache{

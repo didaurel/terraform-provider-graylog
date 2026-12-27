@@ -324,6 +324,13 @@ func (v permissionsValidator) ValidateSet(ctx context.Context, req validator.Set
 	}
 
 	for _, p := range perms {
+		// An element unknown at plan time (e.g.
+		// "streams:read:${graylog_stream.x.id}" before the stream exists)
+		// reads as "" through ValueString: it must not be mistaken for an
+		// empty permission. Validation runs again once it is known.
+		if p.IsUnknown() {
+			continue
+		}
 		if p.ValueString() == "" {
 			resp.Diagnostics.AddAttributeError(
 				req.Path,

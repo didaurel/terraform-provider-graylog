@@ -338,8 +338,8 @@ func outputRequestConfiguration(ctx context.Context, plan outputResourceModel, c
 	var diags diag.Diagnostics
 	noKeys := types.SetNull(types.StringType)
 
-	var configuration map[string]interface{}
-	if err := json.Unmarshal([]byte(plan.Configuration.ValueString()), &configuration); err != nil {
+	configuration, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
+	if err != nil {
 		diags.AddError("Invalid configuration", err.Error())
 		return nil, noKeys, diags
 	}

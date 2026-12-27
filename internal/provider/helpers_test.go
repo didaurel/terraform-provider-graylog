@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -327,6 +328,50 @@ func TestNormalizeTimestamp(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := normalizeTimestamp(tt.raw); got != tt.want {
 				t.Errorf("normalizeTimestamp(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeJSONObject(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    map[string]interface{}
+		wantErr string
+	}{
+		{name: "object", raw: `{"port":5044,"bind_address":"0.0.0.0"}`, want: map[string]interface{}{"port": float64(5044), "bind_address": "0.0.0.0"}},
+		{name: "empty object", raw: `{}`, want: map[string]interface{}{}},
+		{
+			// json.Unmarshal accepts null into a map without error and
+			// leaves it nil: callers would then write into a nil map.
+			name:    "null",
+			raw:     `null`,
+			wantErr: "configuration must be a JSON object, not null",
+		},
+		{name: "array", raw: `[1]`, wantErr: "configuration must be a valid JSON object: "},
+		{name: "string", raw: `"x"`, wantErr: "configuration must be a valid JSON object: "},
+		{name: "invalid JSON", raw: `{`, wantErr: "configuration must be a valid JSON object: "},
+		{name: "empty string", raw: ``, wantErr: "configuration must be a valid JSON object: "},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := decodeJSONObject("configuration", tt.raw)
+			if tt.wantErr != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tt.wantErr) {
+					t.Fatalf("decodeJSONObject(%q) error = %v, want prefix %q", tt.raw, err, tt.wantErr)
+				}
+				if got != nil {
+					t.Errorf("decodeJSONObject(%q) = %#v, want nil on error", tt.raw, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("decodeJSONObject(%q) unexpected error: %s", tt.raw, err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("decodeJSONObject(%q) = %#v, want %#v", tt.raw, got, tt.want)
 			}
 		})
 	}

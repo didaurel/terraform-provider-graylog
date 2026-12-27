@@ -38,7 +38,7 @@ func TestSecretConfigKeysSet(t *testing.T) {
 			wantCount: 2,
 		},
 		{
-			// decodeDataAdapterConfig's own error path — Create/Update
+			// secretConfigKeysSet's own error path — Create/Update
 			// already validate secret_configuration independently, so this just
 			// has to fail safe (empty set) rather than panic.
 			name:      "invalid JSON",

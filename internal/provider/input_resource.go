@@ -243,7 +243,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	configuration, err := decodeInputConfiguration(plan.Configuration.ValueString())
+	configuration, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
@@ -389,7 +389,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	configuration, err := decodeInputConfiguration(plan.Configuration.ValueString())
+	configuration, err := decodeJSONObject("configuration", plan.Configuration.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid configuration", err.Error())
 		return
@@ -534,7 +534,7 @@ func (r *inputResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 		return
 	}
 
-	public, err := decodeInputConfiguration(config.Configuration.ValueString())
+	public, err := decodeJSONObject("configuration", config.Configuration.ValueString())
 	if err != nil {
 		// Create/Update will already surface this error themselves.
 		return
@@ -663,14 +663,4 @@ func (r *inputResource) encryptedFieldNames(ctx context.Context, inputType strin
 		return map[string]bool{}, diags
 	}
 	return def.EncryptedFieldNames(), diags
-}
-
-// decodeInputConfiguration parses the "configuration" attribute's JSON
-// string into the map the Graylog API expects.
-func decodeInputConfiguration(raw string) (map[string]interface{}, error) {
-	var configuration map[string]interface{}
-	if err := json.Unmarshal([]byte(raw), &configuration); err != nil {
-		return nil, fmt.Errorf("configuration must be a valid JSON object: %w", err)
-	}
-	return configuration, nil
 }
