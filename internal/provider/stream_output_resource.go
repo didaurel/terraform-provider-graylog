@@ -151,7 +151,7 @@ func (r *streamOutputResource) Read(ctx context.Context, req resource.ReadReques
 
 	// nil means the stream doesn't exist
 	if !slices.Contains(outputIDs, outputID) {
-		resp.State.RemoveResource(ctx)
+		streamOutputIdentity.remove(ctx, resp, streamID, outputID)
 		return
 	}
 

@@ -214,7 +214,7 @@ func (r *extractorResource) Read(ctx context.Context, req resource.ReadRequest, 
 	}
 
 	if extractor == nil {
-		resp.State.RemoveResource(ctx)
+		extractorIdentity.remove(ctx, resp, state.InputID.ValueString(), state.ID.ValueString())
 		return
 	}
 

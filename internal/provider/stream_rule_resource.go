@@ -176,7 +176,7 @@ func (r *streamRuleResource) Read(ctx context.Context, req resource.ReadRequest,
 	}
 
 	if rule == nil {
-		resp.State.RemoveResource(ctx)
+		streamRuleIdentity.remove(ctx, resp, state.StreamID.ValueString(), state.ID.ValueString())
 		return
 	}
 

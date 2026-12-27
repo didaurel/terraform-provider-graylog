@@ -6,12 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	tfresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 )
@@ -72,6 +76,36 @@ func TestCompositeIdentityImportIDs(t *testing.T) {
 				t.Fatalf("got (%q, %q), want (%q, %q)", parent, child, tt.parent, tt.child)
 			}
 		})
+	}
+}
+
+// TestCompositeIdentityRemove covers a Read that finds the object gone
+// while no identity was stored (Terraform/OpenTofu below 1.12, or state
+// from an older provider version): the framework rejects a null identity
+// after Read, even when the resource is removed.
+func TestCompositeIdentityRemove(t *testing.T) {
+	ctx := context.Background()
+	var schemaResp resource.SchemaResponse
+	(&streamRuleResource{}).Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+	idSchema := streamRuleIdentity.schema()
+
+	resp := resource.ReadResponse{
+		State:    tfsdk.State{Schema: schemaResp.Schema, Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), nil)},
+		Identity: &tfsdk.ResourceIdentity{Schema: idSchema, Raw: tftypes.NewValue(idSchema.Type().TerraformType(ctx), nil)},
+	}
+	streamRuleIdentity.remove(ctx, &resp, "s1", "r1")
+
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected error: %v", resp.Diagnostics)
+	}
+	if !resp.State.Raw.IsNull() {
+		t.Errorf("state not removed: %v", resp.State.Raw)
+	}
+	var streamID, ruleID types.String
+	resp.Identity.GetAttribute(ctx, path.Root("stream_id"), &streamID)
+	resp.Identity.GetAttribute(ctx, path.Root("rule_id"), &ruleID)
+	if streamID.ValueString() != "s1" || ruleID.ValueString() != "r1" {
+		t.Errorf("identity = (%q, %q), want (s1, r1)", streamID.ValueString(), ruleID.ValueString())
 	}
 }
 
@@ -145,5 +179,51 @@ func TestAccStreamOutputResourceIdentity(t *testing.T) {
 			"graylog_stream_output.test",
 			map[string]string{"stream_id": "stream_id", "output_id": "output_id"},
 		),
+	})
+}
+
+// TestAccStreamRuleIdentityFromOldStateObjectDeleted: a rule created with
+// 0.3.0 (no identity stored) and then deleted outside Terraform must be
+// planned for re-creation by this version, not fail the refresh; the
+// re-created rule then gets its identity.
+func TestAccStreamRuleIdentityFromOldStateObjectDeleted(t *testing.T) {
+	base := acctest.RandomWithPrefix("tf-acc-stream-rule-identity-old")
+	resourceName := "graylog_stream_rule.test"
+	config := testAccProviderConfig() + testAccStreamRuleResourceConfig(base, "facility", 1, "audit", false, "Created by an acceptance test")
+	var streamID, ruleID string
+
+	tfresource.Test(t, tfresource.TestCase{
+		PreCheck:               func() { testAccPreCheck(t) },
+		TerraformVersionChecks: testAccIdentityVersionChecks,
+		CheckDestroy:           testAccCheckStreamRuleDestroy,
+		Steps: []tfresource.TestStep{
+			{
+				ExternalProviders: map[string]tfresource.ExternalProvider{
+					"graylog": {Source: "didaurel/graylog", VersionConstraint: "0.3.0"},
+				},
+				Config: config,
+				Check: func(s *terraform.State) error {
+					attrs := s.RootModule().Resources[resourceName].Primary.Attributes
+					streamID, ruleID = attrs["stream_id"], attrs["id"]
+					return nil
+				},
+			},
+			{
+				PreConfig: func() {
+					if err := testAccClient().DeleteStreamRule(context.Background(), streamID, ruleID); err != nil {
+						t.Fatalf("deleting the rule outside Terraform: %v", err)
+					}
+				},
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Config:                   config,
+				ConfigPlanChecks: tfresource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate)},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectIdentityValueMatchesStateAtPath(resourceName, tfjsonpath.New("stream_id"), tfjsonpath.New("stream_id")),
+					statecheck.ExpectIdentityValueMatchesStateAtPath(resourceName, tfjsonpath.New("rule_id"), tfjsonpath.New("id")),
+				},
+			},
+		},
 	})
 }

@@ -56,6 +56,16 @@ func (c compositeIdentity) set(ctx context.Context, identity *tfsdk.ResourceIden
 	return diags
 }
 
+// remove drops a resource that no longer exists from state, in Read. The
+// framework requires a non-null identity after every Read, even one that
+// removes the resource, and the identity is null when none was stored yet:
+// with Terraform/OpenTofu below 1.12, or for state written before this
+// provider version. So set it first, from the IDs still in state.
+func (c compositeIdentity) remove(ctx context.Context, resp *resource.ReadResponse, parent, child string) {
+	resp.Diagnostics.Append(c.set(ctx, resp.Identity, parent, child)...)
+	resp.State.RemoveResource(ctx)
+}
+
 // importIDs returns the parent and child IDs of an import, given either as
 // the "<parent>/<child>" import ID or as an identity.
 func (c compositeIdentity) importIDs(ctx context.Context, req resource.ImportStateRequest) (string, string, diag.Diagnostics) {
