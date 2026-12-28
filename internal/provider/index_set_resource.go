@@ -10,6 +10,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -213,6 +214,22 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
+	readable, err := waitForIndexSet(ctx, r.client, created.ID)
+	if err != nil {
+		// Store the ID anyway: the index set exists, and losing track of
+		// it would leave an orphan Terraform no longer knows about.
+		r.mapIndexSetToState(created, &plan)
+		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+		resp.Diagnostics.AddError(
+			"Error reading created index set",
+			fmt.Sprintf("Index set %s was created but could not be read back: %s", created.ID, err),
+		)
+		return
+	}
+	if readable != nil {
+		created = readable
+	}
+
 	r.mapIndexSetToState(created, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -323,6 +340,45 @@ func (r *indexSetResource) mapIndexSetToState(indexSet *client.IndexSet, model *
 	model.Writable = types.BoolValue(indexSet.Writable)
 	model.CanBeDefault = types.BoolValue(indexSet.CanBeDefault)
 	model.CreatedAt = types.StringValue(normalizeTimestamp(indexSet.CreationDate))
+}
+
+// indexSetGetter is the part of the client waitForIndexSet needs, so unit
+// tests can fake it.
+type indexSetGetter interface {
+	GetIndexSet(ctx context.Context, id string) (*client.IndexSet, error)
+}
+
+// indexSetReadAttempts × indexSetReadDelay bounds how long Create waits
+// for a new index set to become readable (5s). A variable so unit tests
+// can shrink the delay.
+const indexSetReadAttempts = 25
+
+var indexSetReadDelay = 200 * time.Millisecond
+
+// waitForIndexSet polls GET /system/indices/index_sets/{id} until the new
+// index set is found. Graylog answers that GET from its IndexSetRegistry
+// and 404s when the ID isn't there yet (IndexSetsResource.get, 7.x); the
+// registry catches up with a creation asynchronously. Without this wait
+// the refresh right after an apply could read the brand-new index set as
+// deleted and plan to create it again (seen in CI, 2026-12-28). Waiting
+// here also means resources that reference the index set (streams) are
+// only created once Graylog can resolve it.
+//
+// Returns the index set as GET returns it, or nil if it is still not
+// readable once the attempts run out: the caller then keeps the create
+// response, as before this wait existed.
+func waitForIndexSet(ctx context.Context, c indexSetGetter, id string) (*client.IndexSet, error) {
+	for attempt := 1; ; attempt++ {
+		indexSet, err := c.GetIndexSet(ctx, id)
+		if err != nil || indexSet != nil || attempt == indexSetReadAttempts {
+			return indexSet, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil
+		case <-time.After(indexSetReadDelay):
+		}
+	}
 }
 
 // UpgradeState migrates a 0.1.x (version 0) state: see state_upgrade.go.
