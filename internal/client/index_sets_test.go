@@ -54,8 +54,40 @@ func TestCreateIndexSetStrategyBodies(t *testing.T) {
 				t.Fatal(err)
 			}
 			expectRequests(t, s, `POST /system/indices/index_sets {"title":"t","index_prefix":"p","shards":1,"replicas":0,"index_analyzer":"standard",`+
-				`"field_type_refresh_interval":5000,"index_optimization_max_num_segments":1,"index_optimization_disabled":false,"writable":true,`+tt.want+`}`)
+				`"field_type_refresh_interval":5000,"index_optimization_max_num_segments":1,"index_optimization_disabled":false,"writable":true,`+tt.want+`,"use_legacy_rotation":true}`)
 		})
+	}
+}
+
+// TestUpdateIndexSetDataTieringBody checks a data tiering index set is
+// sent with use_legacy_rotation = false, its data_tiering config and no
+// strategies, even when it had some before (SetDataTiering drops them).
+func TestUpdateIndexSetDataTieringBody(t *testing.T) {
+	s, c := newRouteServer(t, map[string]route{
+		"PUT /system/indices/index_sets/is1": {http.StatusOK, `{"id":"is1"}`},
+	})
+	is := NewIndexSet("t", "", "p", 1, 0, "standard")
+	is.ID = "is1"
+	if err := is.SetRotation(RotationCount, IndexSetRotationStrategy{MaxDocsPerIndex: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if err := is.SetRetention(RetentionDelete, 3); err != nil {
+		t.Fatal(err)
+	}
+	is.SetDataTiering(DataTieringHotOnly, "P30D", "P40D")
+	if _, err := c.UpdateIndexSet(context.Background(), "is1", is); err != nil {
+		t.Fatal(err)
+	}
+	expectRequests(t, s, `PUT /system/indices/index_sets/is1 {"id":"is1","title":"t","index_prefix":"p","shards":1,"replicas":0,"index_analyzer":"standard",`+
+		`"field_type_refresh_interval":5000,"index_optimization_max_num_segments":1,"index_optimization_disabled":false,"writable":true,`+
+		`"use_legacy_rotation":false,"data_tiering":{"type":"hot_only","index_lifetime_min":"P30D","index_lifetime_max":"P40D"}}`)
+
+	// And back: setting a strategy turns data tiering off again.
+	if err := is.SetRotation(RotationCount, IndexSetRotationStrategy{MaxDocsPerIndex: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if is.UsesDataTiering() || is.UseLegacyRotation == nil || !*is.UseLegacyRotation {
+		t.Errorf("after SetRotation: data_tiering %+v, use_legacy_rotation %v", is.DataTiering, is.UseLegacyRotation)
 	}
 }
 

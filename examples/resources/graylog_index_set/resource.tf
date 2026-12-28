@@ -37,3 +37,21 @@ resource "graylog_index_set" "firewall" {
   retention_strategy    = "delete"
   max_number_of_indices = 90
 }
+
+# Data tiering instead of rotation and retention strategies: Graylog
+# rotates indices and deletes them once they reach index_lifetime_max.
+# Leave every rotation_*, retention_strategy and max_number_of_indices
+# attribute unset. Only "hot_only" is supported (the default type);
+# "hot_warm" needs Graylog Enterprise.
+resource "graylog_index_set" "app" {
+  title          = "App"
+  index_prefix   = "app"
+  shards         = 1
+  replicas       = 0
+  index_analyzer = "standard"
+
+  data_tiering = {
+    index_lifetime_min = "P30D"
+    index_lifetime_max = "P40D"
+  }
+}

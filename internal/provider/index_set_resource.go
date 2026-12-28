@@ -188,7 +188,7 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	indexSet, err := indexSetFromPlan(plan)
+	indexSet, err := indexSetFromPlan(ctx, plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid index set configuration", err.Error())
 		return
@@ -224,7 +224,7 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 }
 
 // indexSetFromPlan builds the API request body from a plan.
-func indexSetFromPlan(plan indexSetResourceModel) (*client.IndexSet, error) {
+func indexSetFromPlan(ctx context.Context, plan indexSetResourceModel) (*client.IndexSet, error) {
 	indexSet := client.NewIndexSet(
 		plan.Title.ValueString(),
 		descriptionValue(plan.Description),
@@ -233,7 +233,7 @@ func indexSetFromPlan(plan indexSetResourceModel) (*client.IndexSet, error) {
 		plan.Replicas.ValueInt64(),
 		plan.IndexAnalyzer.ValueString(),
 	)
-	if err := plan.applyTo(indexSet); err != nil {
+	if err := plan.applyTo(ctx, indexSet); err != nil {
 		return nil, err
 	}
 	return indexSet, nil
@@ -279,7 +279,7 @@ func (r *indexSetResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	indexSet, err := indexSetFromPlan(plan)
+	indexSet, err := indexSetFromPlan(ctx, plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid index set configuration", err.Error())
 		return
