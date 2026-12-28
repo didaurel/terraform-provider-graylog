@@ -17,7 +17,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -143,21 +142,7 @@ func (c *GraylogClient) GetInputByTitle(ctx context.Context, title string) (*Inp
 		return nil, err
 	}
 
-	var matches []Input
-	for i := range inputs {
-		if inputs[i].Title == title {
-			matches = append(matches, inputs[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d inputs match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(inputs, title, "inputs", "title", func(i *Input) string { return i.Title })
 }
 
 // CreateInput creates a new global input and returns the full object (the

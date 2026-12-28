@@ -37,7 +37,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -77,21 +76,7 @@ func (c *GraylogClient) GetDataAdapterByTitle(ctx context.Context, title string)
 		return nil, err
 	}
 
-	var matches []DataAdapter
-	for i := range adapters {
-		if adapters[i].Title == title {
-			matches = append(matches, adapters[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d data adapters match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(adapters, title, "data adapters", "title", func(d *DataAdapter) string { return d.Title })
 }
 
 // CreateDataAdapter creates a new data adapter.

@@ -226,21 +226,7 @@ func (c *GraylogClient) GetEventDefinitionByTitle(ctx context.Context, title str
 		return nil, err
 	}
 
-	var matches []EventDefinition
-	for i := range definitions {
-		if definitions[i].Title == title {
-			matches = append(matches, definitions[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d event definitions match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(definitions, title, "event definitions", "title", func(e *EventDefinition) string { return e.Title })
 }
 
 // UpdateEventDefinition updates an existing event definition. def.ID is

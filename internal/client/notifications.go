@@ -20,7 +20,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -178,21 +177,7 @@ func (c *GraylogClient) GetEventNotificationByTitle(ctx context.Context, title s
 		return nil, err
 	}
 
-	var matches []EventNotification
-	for i := range notifications {
-		if notifications[i].Title == title {
-			matches = append(matches, notifications[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d event notifications match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(notifications, title, "event notifications", "title", func(e *EventNotification) string { return e.Title })
 }
 
 // UpdateEventNotification updates an existing event notification.

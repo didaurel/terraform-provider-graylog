@@ -15,7 +15,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -61,21 +60,7 @@ func (c *GraylogClient) GetOutputByTitle(ctx context.Context, title string) (*Ou
 		return nil, err
 	}
 
-	var matches []Output
-	for i := range outputs {
-		if outputs[i].Title == title {
-			matches = append(matches, outputs[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d outputs match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(outputs, title, "outputs", "title", func(o *Output) string { return o.Title })
 }
 
 // CreateOutput creates a new output.

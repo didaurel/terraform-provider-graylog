@@ -15,7 +15,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -65,21 +64,7 @@ func (c *GraylogClient) GetPipelineByTitle(ctx context.Context, title string) (*
 		return nil, err
 	}
 
-	var matches []Pipeline
-	for i := range pipelines {
-		if pipelines[i].Title == title {
-			matches = append(matches, pipelines[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d pipelines match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(pipelines, title, "pipelines", "title", func(p *Pipeline) string { return p.Title })
 }
 
 // CreatePipeline creates a new pipeline.

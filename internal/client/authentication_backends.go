@@ -35,7 +35,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -111,21 +110,7 @@ func (c *GraylogClient) GetAuthenticationBackendByTitle(ctx context.Context, tit
 		return nil, err
 	}
 
-	var matches []AuthenticationBackend
-	for i := range backends {
-		if backends[i].Title == title {
-			matches = append(matches, backends[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d authentication backends match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(backends, title, "authentication backends", "title", func(a *AuthenticationBackend) string { return a.Title })
 }
 
 // CreateAuthenticationBackend creates a new authentication backend.

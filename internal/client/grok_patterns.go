@@ -9,7 +9,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -59,21 +58,7 @@ func (c *GraylogClient) GetGrokPatternByName(ctx context.Context, name string) (
 		return nil, err
 	}
 
-	var matches []GrokPattern
-	for i := range patterns {
-		if patterns[i].Name == name {
-			matches = append(matches, patterns[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d grok patterns match name %q, use id instead", len(matches), name)
-	}
+	return uniqueMatch(patterns, name, "grok patterns", "name", func(g *GrokPattern) string { return g.Name })
 }
 
 // CreateGrokPattern creates a new grok pattern.

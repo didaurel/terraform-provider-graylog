@@ -87,21 +87,7 @@ func (c *GraylogClient) GetExtractorByTitle(ctx context.Context, inputID, title 
 		return nil, err
 	}
 
-	var matches []Extractor
-	for i := range extractors {
-		if extractors[i].Title == title {
-			matches = append(matches, extractors[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d extractors on input %s match title %q, use id instead", len(matches), inputID, title)
-	}
+	return uniqueMatch(extractors, title, "extractors on input "+inputID, "title", func(e *Extractor) string { return e.Title })
 }
 
 // GetExtractor retrieves a single extractor on an input.

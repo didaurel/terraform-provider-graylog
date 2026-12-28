@@ -20,7 +20,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -74,21 +73,7 @@ func (c *GraylogClient) GetLookupTableByTitle(ctx context.Context, title string)
 		return nil, err
 	}
 
-	var matches []LookupTable
-	for i := range tables {
-		if tables[i].Title == title {
-			matches = append(matches, tables[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d lookup tables match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(tables, title, "lookup tables", "title", func(l *LookupTable) string { return l.Title })
 }
 
 // CreateLookupTable creates a new lookup table.
