@@ -198,7 +198,7 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error creating index set",
-			fmt.Sprintf("Could not create index set %s: %s", plan.Title.ValueString(), err),
+			fmt.Sprintf("Could not create index set %s: %s%s", plan.Title.ValueString(), err, indexSetErrorHint(err, plan.RetentionStrategy.ValueString())),
 		)
 		return
 	}
@@ -293,7 +293,7 @@ func (r *indexSetResource) Update(ctx context.Context, req resource.UpdateReques
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error updating index set",
-			fmt.Sprintf("Could not update index set %s: %s", state.ID.ValueString(), err),
+			fmt.Sprintf("Could not update index set %s: %s%s", state.ID.ValueString(), err, indexSetErrorHint(err, plan.RetentionStrategy.ValueString())),
 		)
 		return
 	}

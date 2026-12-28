@@ -4,7 +4,7 @@
 
 ENHANCEMENTS:
 
-* `graylog_index_set`: every rotation and retention strategy Graylog offers can now be chosen. `rotation_strategy` is `time-size-optimizing` (the default, as before), `count` (`rotation_max_docs`), `size` (`rotation_max_size`) or `time` (`rotation_period`, `rotation_max_period`, `rotate_empty_index_set`). `retention_strategy` is `delete` (the default, as before), `close` or `none`. `rotation_min_lifetime` and `rotation_max_lifetime` are now optional, since only `time-size-optimizing` uses them. Existing configurations keep working unchanged. Setting an attribute that doesn't belong to the chosen strategy, or leaving out one it requires, is reported at plan time.
+* `graylog_index_set`: every rotation and retention strategy Graylog offers can now be chosen. `rotation_strategy` is `time-size-optimizing` (the default, as before), `count` (`rotation_max_docs`), `size` (`rotation_max_size`) or `time` (`rotation_period`, `rotation_max_period`, `rotate_empty_index_set`). `retention_strategy` is `delete` (the default, as before), `close` or `none`; the graylog.conf Graylog ships disables the last two (`disabled_retention_strategies`), and Graylog's error for that only says `retentionStrategyConfig`, so the provider adds an explanation. `rotation_min_lifetime` and `rotation_max_lifetime` are now optional, since only `time-size-optimizing` uses them. Existing configurations keep working unchanged. Setting an attribute that doesn't belong to the chosen strategy, or leaving out one it requires, is reported at plan time.
 * `graylog_index_set` (data source): exposes the same strategy attributes. For an index set that doesn't use `time-size-optimizing`, `rotation_min_lifetime` and `rotation_max_lifetime` are now null instead of `""`.
 
 BUG FIXES:

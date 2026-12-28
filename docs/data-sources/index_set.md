@@ -38,7 +38,7 @@ output "default_index_prefix" {
 - `index_prefix` (String) Prefix for the underlying Elasticsearch/OpenSearch indices
 - `max_number_of_indices` (Number) Number of indices to keep before the retention strategy acts on the oldest one. Graylog requires it with every retention strategy, `none` included, which ignores it.
 - `replicas` (Number) Number of replicas per index
-- `retention_strategy` (String) What to do with the oldest index once there are more than `max_number_of_indices`: one of `close`, `delete`, `none`.
+- `retention_strategy` (String) What to do with the oldest index once there are more than `max_number_of_indices`: one of `close`, `delete`, `none`. The graylog.conf Graylog ships disables `none` and `close` (`disabled_retention_strategies`); Graylog then rejects them.
 - `rotate_empty_index_set` (Boolean) `time` rotation: whether to rotate an index that received no messages.
 - `rotation_max_docs` (Number) `count` rotation: maximum number of messages per index.
 - `rotation_max_lifetime` (String) `time-size-optimizing` rotation: maximum index lifetime before rotation is forced, as an ISO 8601 duration (e.g. 'P40D').

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -108,6 +109,17 @@ func TestValidateIndexSetStrategies(t *testing.T) {
 				t.Errorf("errors:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
 			}
 		})
+	}
+}
+
+func TestIndexSetErrorHint(t *testing.T) {
+	disabled := errors.New(`API error 400: {"type":"ApiError","message":"retentionStrategyConfig"}`)
+	if got := indexSetErrorHint(disabled, "close"); !strings.Contains(got, `retention_strategy "close" is most likely listed in disabled_retention_strategies`) {
+		t.Errorf("hint = %q", got)
+	}
+	other := errors.New(`API error 400: {"type":"ApiError","message":"Index prefix 'x' would conflict with an existing index set!"}`)
+	if got := indexSetErrorHint(other, "close"); got != "" {
+		t.Errorf("hint for an unrelated error = %q, want none", got)
 	}
 }
 

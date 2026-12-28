@@ -54,9 +54,13 @@ func TestAccIndexSetResource(t *testing.T) {
 	})
 }
 
-// TestAccIndexSetResourceStrategies goes through every rotation and
-// retention strategy in place, then back to the defaults, checking each
-// strategy's attributes read back and the others stay null.
+// TestAccIndexSetResourceStrategies goes through every rotation strategy
+// in place, then back to the defaults, checking each strategy's
+// attributes read back and the others stay null. Retention stays
+// "delete": the graylog.conf Graylog ships (used by CI) sets
+// disabled_retention_strategies = none,close — see
+// TestAccIndexSetResourceDisabledRetention. The request bodies for close
+// and none are covered by internal/client's TestCreateIndexSetStrategyBodies.
 func TestAccIndexSetResourceStrategies(t *testing.T) {
 	resourceName := "graylog_index_set.test"
 	dataSourceName := "data.graylog_index_set.test"
@@ -75,7 +79,7 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
 				Config: config(`
   rotation_strategy  = "count"
   rotation_max_docs  = 1000000
-  retention_strategy = "close"
+  retention_strategy = "delete"
   max_number_of_indices = 5
 `),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -84,12 +88,12 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
 					resource.TestCheckNoResourceAttr(resourceName, "rotation_min_lifetime"),
 					resource.TestCheckNoResourceAttr(resourceName, "rotation_max_lifetime"),
 					resource.TestCheckResourceAttr(resourceName, "rotate_empty_index_set", "false"),
-					resource.TestCheckResourceAttr(resourceName, "retention_strategy", "close"),
+					resource.TestCheckResourceAttr(resourceName, "retention_strategy", "delete"),
 					resource.TestCheckResourceAttr(resourceName, "max_number_of_indices", "5"),
 					resource.TestCheckResourceAttr(dataSourceName, "rotation_strategy", "count"),
 					resource.TestCheckResourceAttr(dataSourceName, "rotation_max_docs", "1000000"),
 					resource.TestCheckNoResourceAttr(dataSourceName, "rotation_min_lifetime"),
-					resource.TestCheckResourceAttr(dataSourceName, "retention_strategy", "close"),
+					resource.TestCheckResourceAttr(dataSourceName, "retention_strategy", "delete"),
 				),
 			},
 			{
@@ -104,7 +108,7 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
   rotation_period        = "P1D"
   rotation_max_period    = "P2D"
   rotate_empty_index_set = true
-  retention_strategy     = "none"
+  retention_strategy     = "delete"
   max_number_of_indices  = 5
 `),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -113,7 +117,7 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "rotation_max_period", "P2D"),
 					resource.TestCheckResourceAttr(resourceName, "rotate_empty_index_set", "true"),
 					resource.TestCheckNoResourceAttr(resourceName, "rotation_max_docs"),
-					resource.TestCheckResourceAttr(resourceName, "retention_strategy", "none"),
+					resource.TestCheckResourceAttr(resourceName, "retention_strategy", "delete"),
 				),
 			},
 			{
@@ -154,6 +158,30 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "retention_strategy", "delete"),
 					resource.TestCheckResourceAttr(resourceName, "max_number_of_indices", "20"),
 				),
+			},
+		},
+	})
+}
+
+// TestAccIndexSetResourceDisabledRetention checks a retention strategy
+// disabled in graylog.conf gets an error that says so: Graylog's own 400
+// only says "retentionStrategyConfig". Relies on the graylog.conf Graylog
+// ships, which disables "close" (see TestAccIndexSetResourceStrategies).
+func TestAccIndexSetResourceDisabledRetention(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckIndexSetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + testAccIndexSetStrategiesConfig(
+					acctest.RandomWithPrefix("tf-acc-index-set-close"), acctest.RandomWithPrefix("tf-acc-close"), `
+  rotation_min_lifetime = "P30D"
+  rotation_max_lifetime = "P40D"
+  retention_strategy    = "close"
+  max_number_of_indices = 5
+`),
+				ExpectError: wrappedError(`retention_strategy "close" is most likely listed in disabled_retention_strategies`),
 			},
 		},
 	})

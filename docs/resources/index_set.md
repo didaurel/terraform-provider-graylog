@@ -31,11 +31,14 @@ resource "graylog_index_set" "audit_logs" {
   delete_indices_on_destroy = true
 }
 
-# Rotate daily, keep 90 indices, then close the oldest instead of deleting
-# it. rotation_strategy can be "time-size-optimizing" (the default, above),
-# "count" (rotation_max_docs), "size" (rotation_max_size, in bytes) or
-# "time" (rotation_period, plus the optional rotation_max_period and
-# rotate_empty_index_set).
+# Rotate daily and keep 90 indices. rotation_strategy can be
+# "time-size-optimizing" (the default, above), "count" (rotation_max_docs),
+# "size" (rotation_max_size, in bytes) or "time" (rotation_period, plus the
+# optional rotation_max_period and rotate_empty_index_set).
+#
+# retention_strategy = "close" closes the oldest index instead of deleting
+# it, but the graylog.conf Graylog ships disables it, along with "none"
+# (disabled_retention_strategies = none,close).
 resource "graylog_index_set" "firewall" {
   title          = "Firewall"
   index_prefix   = "firewall"
@@ -46,7 +49,7 @@ resource "graylog_index_set" "firewall" {
   rotation_strategy = "time"
   rotation_period   = "P1D"
 
-  retention_strategy    = "close"
+  retention_strategy    = "delete"
   max_number_of_indices = 90
 }
 ```
@@ -67,7 +70,7 @@ resource "graylog_index_set" "firewall" {
 
 - `delete_indices_on_destroy` (Boolean) Whether destroying this resource also deletes the underlying Elasticsearch/OpenSearch indices, not just the index set configuration. Defaults to false.
 - `description` (String) Description of the index set. Defaults to "".
-- `retention_strategy` (String) What to do with the oldest index once there are more than `max_number_of_indices`: one of `close`, `delete`, `none`. Defaults to `delete`.
+- `retention_strategy` (String) What to do with the oldest index once there are more than `max_number_of_indices`: one of `close`, `delete`, `none`. The graylog.conf Graylog ships disables `none` and `close` (`disabled_retention_strategies`); Graylog then rejects them. Defaults to `delete`.
 - `rotate_empty_index_set` (Boolean) `time` rotation: whether to rotate an index that received no messages. Defaults to false.
 - `rotation_max_docs` (Number) `count` rotation: maximum number of messages per index.
 - `rotation_max_lifetime` (String) `time-size-optimizing` rotation: maximum index lifetime before rotation is forced, as an ISO 8601 duration (e.g. 'P40D').

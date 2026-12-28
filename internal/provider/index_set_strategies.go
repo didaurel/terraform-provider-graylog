@@ -65,7 +65,7 @@ var indexSetStrategyDescriptions = map[string]string{
 	"rotation_period":        "`time` rotation: how long an index is written to before rotation, as an ISO 8601 duration (e.g. 'P1D', 'PT6H').",
 	"rotation_max_period":    "`time` rotation: optional upper bound on how long an index is written to, as an ISO 8601 duration.",
 	"rotate_empty_index_set": "`time` rotation: whether to rotate an index that received no messages.",
-	"retention_strategy":     "What to do with the oldest index once there are more than `max_number_of_indices`: one of " + quotedList(client.RetentionStrategyNames()) + ".",
+	"retention_strategy":     "What to do with the oldest index once there are more than `max_number_of_indices`: one of " + quotedList(client.RetentionStrategyNames()) + ". The graylog.conf Graylog ships disables `none` and `close` (`disabled_retention_strategies`); Graylog then rejects them.",
 	"max_number_of_indices":  "Number of indices to keep before the retention strategy acts on the oldest one. Graylog requires it with every retention strategy, `none` included, which ignores it.",
 }
 
@@ -247,6 +247,18 @@ func indexSetStrategyFromAPI(is *client.IndexSet) indexSetStrategyModel {
 		RetentionStrategy:   types.StringValue(is.RetentionName()),
 		MaxNumberOfIndices:  types.Int64Value(is.RetentionStrategy.MaxNumberOfIndices),
 	}
+}
+
+// indexSetErrorHint explains a create/update error Graylog leaves cryptic.
+// A retention strategy disabled in graylog.conf (disabled_retention_strategies,
+// which Graylog's shipped config sets to "none,close") gets a 400 whose
+// message is just the validation field name, "retentionStrategyConfig"
+// (RetentionStrategyConfig.FIELD_NAME, 7.x). Returns "" for other errors.
+func indexSetErrorHint(err error, retentionStrategy string) string {
+	if !strings.Contains(err.Error(), `"message":"retentionStrategyConfig"`) {
+		return ""
+	}
+	return fmt.Sprintf("\n\nGraylog rejected the retention strategy without saying why: retention_strategy %q is most likely listed in disabled_retention_strategies in graylog.conf. The graylog.conf Graylog ships disables \"none\" and \"close\".", retentionStrategy)
 }
 
 func stringOrNull(v string) types.String {
