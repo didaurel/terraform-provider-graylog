@@ -36,9 +36,16 @@ output "default_index_prefix" {
 - `description` (String) Description of the index set
 - `index_analyzer` (String) Analyzer used for the indices
 - `index_prefix` (String) Prefix for the underlying Elasticsearch/OpenSearch indices
-- `max_number_of_indices` (Number) Number of rotated indices kept before the oldest is deleted
+- `max_number_of_indices` (Number) Number of indices to keep before the retention strategy acts on the oldest one. Graylog requires it with every retention strategy, `none` included, which ignores it.
 - `replicas` (Number) Number of replicas per index
-- `rotation_max_lifetime` (String) Maximum index lifetime before rotation is forced (ISO 8601 duration)
-- `rotation_min_lifetime` (String) Minimum index lifetime before rotation is considered (ISO 8601 duration)
+- `retention_strategy` (String) What to do with the oldest index once there are more than `max_number_of_indices`: one of `close`, `delete`, `none`. The graylog.conf Graylog ships disables `none` and `close` (`disabled_retention_strategies`); Graylog then rejects them.
+- `rotate_empty_index_set` (Boolean) `time` rotation: whether to rotate an index that received no messages.
+- `rotation_max_docs` (Number) `count` rotation: maximum number of messages per index.
+- `rotation_max_lifetime` (String) `time-size-optimizing` rotation: maximum index lifetime before rotation is forced, as an ISO 8601 duration (e.g. 'P40D').
+- `rotation_max_period` (String) `time` rotation: optional upper bound on how long an index is written to, as an ISO 8601 duration.
+- `rotation_max_size` (Number) `size` rotation: maximum index size on disk, in bytes.
+- `rotation_min_lifetime` (String) `time-size-optimizing` rotation: minimum index lifetime before rotation is considered, as an ISO 8601 duration (e.g. 'P30D').
+- `rotation_period` (String) `time` rotation: how long an index is written to before rotation, as an ISO 8601 duration (e.g. 'P1D', 'PT6H').
+- `rotation_strategy` (String) When to start a new index: one of `count`, `size`, `time`, `time-size-optimizing`. Each strategy has its own attributes, whose descriptions start with the strategy name; setting another strategy's attribute is an error.
 - `shards` (Number) Number of shards per index
 - `writable` (Boolean) Whether the index set accepts writes

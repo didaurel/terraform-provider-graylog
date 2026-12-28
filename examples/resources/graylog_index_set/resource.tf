@@ -15,3 +15,25 @@ resource "graylog_index_set" "audit_logs" {
   # `terraform destroy` or a forced replacement. Defaults to false.
   delete_indices_on_destroy = true
 }
+
+# Rotate daily and keep 90 indices. rotation_strategy can be
+# "time-size-optimizing" (the default, above), "count" (rotation_max_docs),
+# "size" (rotation_max_size, in bytes) or "time" (rotation_period, plus the
+# optional rotation_max_period and rotate_empty_index_set).
+#
+# retention_strategy = "close" closes the oldest index instead of deleting
+# it, but the graylog.conf Graylog ships disables it, along with "none"
+# (disabled_retention_strategies = none,close).
+resource "graylog_index_set" "firewall" {
+  title          = "Firewall"
+  index_prefix   = "firewall"
+  shards         = 2
+  replicas       = 1
+  index_analyzer = "standard"
+
+  rotation_strategy = "time"
+  rotation_period   = "P1D"
+
+  retention_strategy    = "delete"
+  max_number_of_indices = 90
+}
