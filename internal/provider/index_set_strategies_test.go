@@ -1,0 +1,240 @@
+package provider
+
+import (
+	"context"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
+)
+
+// wrappedError matches phrase in an error Terraform may have line-wrapped:
+// any run of spaces in phrase matches any run of whitespace.
+func wrappedError(phrase string) *regexp.Regexp {
+	words := strings.Fields(phrase)
+	for i, w := range words {
+		words[i] = regexp.QuoteMeta(w)
+	}
+	return regexp.MustCompile(strings.Join(words, `\s+`))
+}
+
+// nullStrategies is an indexSetStrategyModel with every attribute null.
+func nullStrategies() indexSetStrategyModel {
+	return indexSetStrategyModel{
+		RotationStrategy:    types.StringNull(),
+		RotationMinLifetime: types.StringNull(),
+		RotationMaxLifetime: types.StringNull(),
+		RotationMaxDocs:     types.Int64Null(),
+		RotationMaxSize:     types.Int64Null(),
+		RotationPeriod:      types.StringNull(),
+		RotationMaxPeriod:   types.StringNull(),
+		RotateEmptyIndexSet: types.BoolNull(),
+		RetentionStrategy:   types.StringNull(),
+		MaxNumberOfIndices:  types.Int64Value(5),
+	}
+}
+
+func TestValidateIndexSetStrategies(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(m *indexSetStrategyModel)
+		want []string // error summaries+details, in order; none = valid
+	}{
+		{"default strategy with lifetimes", func(m *indexSetStrategyModel) {
+			m.RotationMinLifetime = types.StringValue("P30D")
+			m.RotationMaxLifetime = types.StringValue("P40D")
+		}, nil},
+		{"default strategy without lifetimes", func(m *indexSetStrategyModel) {}, []string{
+			`rotation_max_lifetime is required when rotation_strategy is "time-size-optimizing".`,
+			`rotation_min_lifetime is required when rotation_strategy is "time-size-optimizing".`,
+		}},
+		{"unknown lifetimes count as set", func(m *indexSetStrategyModel) {
+			m.RotationMinLifetime = types.StringUnknown()
+			m.RotationMaxLifetime = types.StringUnknown()
+		}, nil},
+		{"count", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("count")
+			m.RotationMaxDocs = types.Int64Value(1000)
+		}, nil},
+		{"size with another strategy's attribute", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("size")
+			m.RotationMaxSize = types.Int64Value(1024)
+			m.RotationPeriod = types.StringValue("P1D")
+		}, []string{`rotation_period only applies to rotation_strategy "time", not "size". Remove it.`}},
+		{"time needs only rotation_period", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("time")
+			m.RotationPeriod = types.StringValue("P1D")
+		}, nil},
+		{"time with every option", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("time")
+			m.RotationPeriod = types.StringValue("P1D")
+			m.RotationMaxPeriod = types.StringValue("P2D")
+			m.RotateEmptyIndexSet = types.BoolValue(true)
+		}, nil},
+		{"rotate_empty_index_set = true outside time", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("count")
+			m.RotationMaxDocs = types.Int64Value(1000)
+			m.RotateEmptyIndexSet = types.BoolValue(true)
+		}, []string{`rotate_empty_index_set only applies to rotation_strategy "time", not "count". Remove it.`}},
+		{"rotate_empty_index_set = false is accepted anywhere", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("count")
+			m.RotationMaxDocs = types.Int64Value(1000)
+			m.RotateEmptyIndexSet = types.BoolValue(false)
+		}, nil},
+		{"unknown strategy skips the check", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringUnknown()
+			m.RotationMaxDocs = types.Int64Value(1000)
+		}, nil},
+		{"invalid strategy left to OneOf", func(m *indexSetStrategyModel) {
+			m.RotationStrategy = types.StringValue("weekly")
+		}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := nullStrategies()
+			tt.edit(&m)
+			diags := validateIndexSetStrategies(m)
+			var got []string
+			for _, d := range diags.Errors() {
+				got = append(got, d.Detail())
+			}
+			if strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
+				t.Errorf("errors:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestIndexSetStrategyFromAPI(t *testing.T) {
+	is := &client.IndexSet{}
+	if err := is.SetRotation(client.RotationTime, client.IndexSetRotationStrategy{RotationPeriod: "P1D", RotateEmptyIndexSet: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := is.SetRetention(client.RetentionClose, 7); err != nil {
+		t.Fatal(err)
+	}
+	got := indexSetStrategyFromAPI(is)
+	want := nullStrategies()
+	want.RotationStrategy = types.StringValue("time")
+	want.RotationPeriod = types.StringValue("P1D")
+	want.RotateEmptyIndexSet = types.BoolValue(true)
+	want.RetentionStrategy = types.StringValue("close")
+	want.MaxNumberOfIndices = types.Int64Value(7)
+	if got != want {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+
+	// A strategy class the provider doesn't know shows up as is.
+	is.RotationStrategyClass = "com.example.PluginRotationStrategy"
+	if got := indexSetStrategyFromAPI(is).RotationStrategy.ValueString(); got != is.RotationStrategyClass {
+		t.Errorf("rotation_strategy = %q, want the raw class name", got)
+	}
+}
+
+// TestIndexSetFromPlan checks a plan for each strategy becomes the
+// request the client sends, through applyTo.
+func TestIndexSetFromPlan(t *testing.T) {
+	plan := indexSetResourceModel{
+		Title:                 types.StringValue("t"),
+		Description:           types.StringValue(""),
+		IndexPrefix:           types.StringValue("p"),
+		Shards:                types.Int64Value(1),
+		Replicas:              types.Int64Value(0),
+		IndexAnalyzer:         types.StringValue("standard"),
+		indexSetStrategyModel: nullStrategies(),
+	}
+	plan.RotationStrategy = types.StringValue("count")
+	plan.RotationMaxDocs = types.Int64Value(1000)
+	plan.RotateEmptyIndexSet = types.BoolValue(false)
+	plan.RetentionStrategy = types.StringValue("none")
+
+	is, err := indexSetFromPlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRotation := client.IndexSetRotationStrategy{
+		Type:            "org.graylog2.indexer.rotation.strategies.MessageCountRotationStrategyConfig",
+		MaxDocsPerIndex: 1000,
+	}
+	if is.RotationStrategyClass != "org.graylog2.indexer.rotation.strategies.MessageCountRotationStrategy" || is.RotationStrategy != wantRotation {
+		t.Errorf("rotation = %s %+v", is.RotationStrategyClass, is.RotationStrategy)
+	}
+	if is.RetentionStrategyClass != "org.graylog2.indexer.retention.strategies.NoopRetentionStrategy" ||
+		is.RetentionStrategy.Type != "org.graylog2.indexer.retention.strategies.NoopRetentionStrategyConfig" ||
+		is.RetentionStrategy.MaxNumberOfIndices != 5 {
+		t.Errorf("retention = %s %+v", is.RetentionStrategyClass, is.RetentionStrategy)
+	}
+
+	plan.RotationStrategy = types.StringValue("weekly")
+	if _, err := indexSetFromPlan(plan); err == nil {
+		t.Error("unknown rotation strategy: no error")
+	}
+}
+
+// TestIndexSetSchemaEmbedsStrategies round-trips the resource and data
+// source models, which embed indexSetStrategyModel, through their
+// schemas: every strategy attribute must exist on both, under the same
+// name as its tfsdk tag.
+func TestIndexSetSchemaEmbedsStrategies(t *testing.T) {
+	ctx := context.Background()
+
+	var rs resource.SchemaResponse
+	NewIndexSetResource().Schema(ctx, resource.SchemaRequest{}, &rs)
+	if rs.Diagnostics.HasError() {
+		t.Fatal(rs.Diagnostics)
+	}
+	state := tfsdk.State{Schema: rs.Schema}
+	in := indexSetResourceModel{
+		ID: types.StringValue("is1"), Title: types.StringValue("t"), Description: types.StringValue(""),
+		IndexPrefix: types.StringValue("p"), Shards: types.Int64Value(1), Replicas: types.Int64Value(0),
+		IndexAnalyzer: types.StringValue("standard"), DeleteIndicesOnDestroy: types.BoolNull(),
+		Default: types.BoolValue(false), Writable: types.BoolValue(true), CanBeDefault: types.BoolValue(true),
+		CreatedAt: types.StringValue("2026-12-28T00:00:00Z"), indexSetStrategyModel: nullStrategies(),
+	}
+	in.RotationStrategy = types.StringValue("size")
+	in.RotationMaxSize = types.Int64Value(1024)
+	if diags := state.Set(ctx, in); diags.HasError() {
+		t.Fatal(diags)
+	}
+	var out indexSetResourceModel
+	if diags := state.Get(ctx, &out); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if out != in {
+		t.Errorf("resource round-trip:\n got %+v\nwant %+v", out, in)
+	}
+	for name := range indexSetStrategyDescriptions {
+		if _, ok := rs.Schema.Attributes[name]; !ok {
+			t.Errorf("resource schema has no %s", name)
+		}
+	}
+
+	var ds datasource.SchemaResponse
+	NewIndexSetDataSource().Schema(ctx, datasource.SchemaRequest{}, &ds)
+	if ds.Diagnostics.HasError() {
+		t.Fatal(ds.Diagnostics)
+	}
+	dsState := tfsdk.State{Schema: ds.Schema}
+	dsIn := indexSetDataSourceModel{
+		ID: types.StringValue("is1"), Title: types.StringValue("t"), Description: types.StringValue(""),
+		IndexPrefix: types.StringValue("p"), Shards: types.Int64Value(1), Replicas: types.Int64Value(0),
+		IndexAnalyzer: types.StringValue("standard"), Default: types.BoolValue(false), Writable: types.BoolValue(true),
+		indexSetStrategyModel: in.indexSetStrategyModel,
+	}
+	if diags := dsState.Set(ctx, dsIn); diags.HasError() {
+		t.Fatal(diags)
+	}
+	var dsOut indexSetDataSourceModel
+	if diags := dsState.Get(ctx, &dsOut); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if dsOut != dsIn {
+		t.Errorf("data source round-trip:\n got %+v\nwant %+v", dsOut, dsIn)
+	}
+}

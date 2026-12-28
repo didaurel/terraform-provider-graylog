@@ -46,18 +46,16 @@ type indexSetDataSource struct {
 // ConfigValidators): either one on its own is enough to find the index
 // set, and whichever wasn't given is filled in from the result.
 type indexSetDataSourceModel struct {
-	ID                  types.String `tfsdk:"id"`
-	Title               types.String `tfsdk:"title"`
-	Description         types.String `tfsdk:"description"`
-	IndexPrefix         types.String `tfsdk:"index_prefix"`
-	Shards              types.Int64  `tfsdk:"shards"`
-	Replicas            types.Int64  `tfsdk:"replicas"`
-	IndexAnalyzer       types.String `tfsdk:"index_analyzer"`
-	RotationMinLifetime types.String `tfsdk:"rotation_min_lifetime"`
-	RotationMaxLifetime types.String `tfsdk:"rotation_max_lifetime"`
-	MaxNumberOfIndices  types.Int64  `tfsdk:"max_number_of_indices"`
-	Default             types.Bool   `tfsdk:"default"`
-	Writable            types.Bool   `tfsdk:"writable"`
+	ID            types.String `tfsdk:"id"`
+	Title         types.String `tfsdk:"title"`
+	Description   types.String `tfsdk:"description"`
+	IndexPrefix   types.String `tfsdk:"index_prefix"`
+	Shards        types.Int64  `tfsdk:"shards"`
+	Replicas      types.Int64  `tfsdk:"replicas"`
+	IndexAnalyzer types.String `tfsdk:"index_analyzer"`
+	Default       types.Bool   `tfsdk:"default"`
+	Writable      types.Bool   `tfsdk:"writable"`
+	indexSetStrategyModel
 }
 
 func NewIndexSetDataSource() datasource.DataSource {
@@ -117,18 +115,6 @@ func (d *indexSetDataSource) Schema(ctx context.Context, req datasource.SchemaRe
 				Description: "Analyzer used for the indices",
 				Computed:    true,
 			},
-			"rotation_min_lifetime": schema.StringAttribute{
-				Description: "Minimum index lifetime before rotation is considered (ISO 8601 duration)",
-				Computed:    true,
-			},
-			"rotation_max_lifetime": schema.StringAttribute{
-				Description: "Maximum index lifetime before rotation is forced (ISO 8601 duration)",
-				Computed:    true,
-			},
-			"max_number_of_indices": schema.Int64Attribute{
-				Description: "Number of rotated indices kept before the oldest is deleted",
-				Computed:    true,
-			},
 			"default": schema.BoolAttribute{
 				Description: "Whether this is the cluster's default index set",
 				Computed:    true,
@@ -138,6 +124,9 @@ func (d *indexSetDataSource) Schema(ctx context.Context, req datasource.SchemaRe
 				Computed:    true,
 			},
 		},
+	}
+	for name, a := range indexSetStrategyDataSourceAttributes() {
+		resp.Schema.Attributes[name] = a
 	}
 }
 
@@ -192,9 +181,7 @@ func (d *indexSetDataSource) Read(ctx context.Context, req datasource.ReadReques
 	config.Shards = types.Int64Value(indexSet.Shards)
 	config.Replicas = types.Int64Value(indexSet.Replicas)
 	config.IndexAnalyzer = types.StringValue(indexSet.IndexAnalyzer)
-	config.RotationMinLifetime = types.StringValue(indexSet.RotationStrategy.IndexLifetimeMin)
-	config.RotationMaxLifetime = types.StringValue(indexSet.RotationStrategy.IndexLifetimeMax)
-	config.MaxNumberOfIndices = types.Int64Value(indexSet.RetentionStrategy.MaxNumberOfIndices)
+	config.indexSetStrategyModel = indexSetStrategyFromAPI(indexSet)
 	config.Default = types.BoolValue(indexSet.Default)
 	config.Writable = types.BoolValue(indexSet.Writable)
 

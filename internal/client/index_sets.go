@@ -1,12 +1,15 @@
 // index_sets.go - CRUD methods for Graylog index sets
 //
-// Graylog supports several rotation/retention strategy implementations
-// (time-based, size-based, time-size-optimizing, ...), each with its own
-// nested config shape and a pair of Java class name strings. Supporting all
-// of them is a lot of surface for a v1 — this provider only manages the
-// combination actually used across this Graylog instance's index sets
-// (confirmed via a real GET /system/indices/index_sets): rotation via
-// TimeBasedSizeOptimizingStrategy, retention via DeletionRetentionStrategy.
+// An index set picks one rotation strategy (when to start a new index) and
+// one retention strategy (what to do with the oldest index once there are
+// too many). Each is sent as a Java class name plus a nested config whose
+// "type" is that class name + "Config", and whose fields depend on the
+// strategy (RotationStrategyConfig/RetentionStrategyConfig implementations
+// in org.graylog2.indexer.{rotation,retention}.strategies, 7.x).
+//
+// Data tiering (use_legacy_rotation = false) isn't supported yet: the
+// provider never sends use_legacy_rotation, so Graylog keeps its default,
+// true, and applies the strategies below.
 package client
 
 import (
@@ -14,28 +17,94 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 )
 
-// Rotation/retention strategy class names. These are fixed Java class
-// names Graylog's REST API expects verbatim — not configurable per index
-// set by this provider (see package doc comment above).
+// Rotation strategy names, as Graylog's own server configuration
+// (rotation_strategy, enabled_index_rotation_strategies) spells them.
 const (
-	RotationStrategyClass  = "org.graylog2.indexer.rotation.strategies.TimeBasedSizeOptimizingStrategy"
-	rotationStrategyType   = "org.graylog2.indexer.rotation.strategies.TimeBasedSizeOptimizingStrategyConfig"
-	RetentionStrategyClass = "org.graylog2.indexer.retention.strategies.DeletionRetentionStrategy"
-	retentionStrategyType  = "org.graylog2.indexer.retention.strategies.DeletionRetentionStrategyConfig"
+	RotationTimeSizeOptimizing = "time-size-optimizing"
+	RotationCount              = "count"
+	RotationSize               = "size"
+	RotationTime               = "time"
 )
 
-// indexSetRotationStrategy is the nested rotation config Graylog expects.
-// index_lifetime_min/max are ISO 8601 durations (e.g. "P30D").
-type indexSetRotationStrategy struct {
-	Type             string `json:"type"`
-	IndexLifetimeMin string `json:"index_lifetime_min"`
-	IndexLifetimeMax string `json:"index_lifetime_max"`
+// Retention strategy names, as Graylog's own server configuration
+// (retention_strategy, disabled_retention_strategies) spells them.
+const (
+	RetentionDelete = "delete"
+	RetentionClose  = "close"
+	RetentionNone   = "none"
+)
+
+const (
+	rotationPackage  = "org.graylog2.indexer.rotation.strategies."
+	retentionPackage = "org.graylog2.indexer.retention.strategies."
+)
+
+var rotationClasses = map[string]string{
+	RotationTimeSizeOptimizing: rotationPackage + "TimeBasedSizeOptimizingStrategy",
+	RotationCount:              rotationPackage + "MessageCountRotationStrategy",
+	RotationSize:               rotationPackage + "SizeBasedRotationStrategy",
+	RotationTime:               rotationPackage + "TimeBasedRotationStrategy",
 }
 
-// indexSetRetentionStrategy is the nested retention config Graylog expects.
-type indexSetRetentionStrategy struct {
+var retentionClasses = map[string]string{
+	RetentionDelete: retentionPackage + "DeletionRetentionStrategy",
+	RetentionClose:  retentionPackage + "ClosingRetentionStrategy",
+	RetentionNone:   retentionPackage + "NoopRetentionStrategy",
+}
+
+// RotationStrategyNames lists the supported rotation strategy names, sorted.
+func RotationStrategyNames() []string { return sortedKeys(rotationClasses) }
+
+// RetentionStrategyNames lists the supported retention strategy names, sorted.
+func RetentionStrategyNames() []string { return sortedKeys(retentionClasses) }
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// strategyName maps a class name back to its strategy name. A class this
+// provider doesn't know (a plugin's strategy, say) is returned as is, so
+// state shows it rather than a made-up name.
+func strategyName(classes map[string]string, class string) string {
+	for name, c := range classes {
+		if c == class {
+			return name
+		}
+	}
+	return class
+}
+
+// IndexSetRotationStrategy is the nested rotation config. Only the fields
+// of the strategy in use are set; Graylog omits the others on read, and
+// omitempty keeps them out of requests.
+//
+//   - time-size-optimizing: index_lifetime_min/max (ISO 8601 periods)
+//   - count: max_docs_per_index
+//   - size: max_size (bytes)
+//   - time: rotation_period, max_rotation_period (ISO 8601 periods),
+//     rotate_empty_index_set
+type IndexSetRotationStrategy struct {
+	Type                string `json:"type"`
+	IndexLifetimeMin    string `json:"index_lifetime_min,omitempty"`
+	IndexLifetimeMax    string `json:"index_lifetime_max,omitempty"`
+	MaxDocsPerIndex     int64  `json:"max_docs_per_index,omitempty"`
+	MaxSize             int64  `json:"max_size,omitempty"`
+	RotationPeriod      string `json:"rotation_period,omitempty"`
+	MaxRotationPeriod   string `json:"max_rotation_period,omitempty"`
+	RotateEmptyIndexSet bool   `json:"rotate_empty_index_set,omitempty"`
+}
+
+// IndexSetRetentionStrategy is the nested retention config; all three
+// strategies take only max_number_of_indices.
+type IndexSetRetentionStrategy struct {
 	Type               string `json:"type"`
 	MaxNumberOfIndices int64  `json:"max_number_of_indices"`
 }
@@ -61,9 +130,9 @@ type IndexSet struct {
 	Writable                        bool   `json:"writable"`
 
 	RotationStrategyClass  string                    `json:"rotation_strategy_class"`
-	RotationStrategy       indexSetRotationStrategy  `json:"rotation_strategy"`
+	RotationStrategy       IndexSetRotationStrategy  `json:"rotation_strategy"`
 	RetentionStrategyClass string                    `json:"retention_strategy_class"`
-	RetentionStrategy      indexSetRetentionStrategy `json:"retention_strategy"`
+	RetentionStrategy      IndexSetRetentionStrategy `json:"retention_strategy"`
 
 	// Read-only, set by Graylog
 	CreationDate string `json:"creation_date,omitempty"`
@@ -71,10 +140,10 @@ type IndexSet struct {
 	Default      bool   `json:"default,omitempty"`
 }
 
-// NewIndexSet builds an IndexSet with the fixed strategy classes and
-// server-matching defaults for the fields Graylog requires but this
-// provider doesn't expose (see IndexSet doc comment).
-func NewIndexSet(title, description, indexPrefix string, shards, replicas int64, indexAnalyzer, rotationMin, rotationMax string, maxNumberOfIndices int64) *IndexSet {
+// NewIndexSet builds an IndexSet with server-matching defaults for the
+// fields Graylog requires but this provider doesn't expose (see IndexSet
+// doc comment). Set the strategies with SetRotation and SetRetention.
+func NewIndexSet(title, description, indexPrefix string, shards, replicas int64, indexAnalyzer string) *IndexSet {
 	return &IndexSet{
 		Title:                           title,
 		Description:                     description,
@@ -86,18 +155,43 @@ func NewIndexSet(title, description, indexPrefix string, shards, replicas int64,
 		IndexOptimizationMaxNumSegments: 1,
 		IndexOptimizationDisabled:       false,
 		Writable:                        true,
-		RotationStrategyClass:           RotationStrategyClass,
-		RotationStrategy: indexSetRotationStrategy{
-			Type:             rotationStrategyType,
-			IndexLifetimeMin: rotationMin,
-			IndexLifetimeMax: rotationMax,
-		},
-		RetentionStrategyClass: RetentionStrategyClass,
-		RetentionStrategy: indexSetRetentionStrategy{
-			Type:               retentionStrategyType,
-			MaxNumberOfIndices: maxNumberOfIndices,
-		},
 	}
+}
+
+// SetRotation sets the rotation strategy by name (RotationCount, ...)
+// with config's strategy fields; config.Type is filled in.
+func (s *IndexSet) SetRotation(name string, config IndexSetRotationStrategy) error {
+	class, ok := rotationClasses[name]
+	if !ok {
+		return fmt.Errorf("unknown rotation strategy %q", name)
+	}
+	config.Type = class + "Config"
+	s.RotationStrategyClass = class
+	s.RotationStrategy = config
+	return nil
+}
+
+// SetRetention sets the retention strategy by name (RetentionDelete, ...).
+func (s *IndexSet) SetRetention(name string, maxNumberOfIndices int64) error {
+	class, ok := retentionClasses[name]
+	if !ok {
+		return fmt.Errorf("unknown retention strategy %q", name)
+	}
+	s.RetentionStrategyClass = class
+	s.RetentionStrategy = IndexSetRetentionStrategy{Type: class + "Config", MaxNumberOfIndices: maxNumberOfIndices}
+	return nil
+}
+
+// RotationName returns the rotation strategy name, or the class name if
+// it isn't one this provider knows.
+func (s *IndexSet) RotationName() string {
+	return strategyName(rotationClasses, s.RotationStrategyClass)
+}
+
+// RetentionName returns the retention strategy name, or the class name if
+// it isn't one this provider knows.
+func (s *IndexSet) RetentionName() string {
+	return strategyName(retentionClasses, s.RetentionStrategyClass)
 }
 
 // indexSetsResponse is the envelope returned by the list endpoint

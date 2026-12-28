@@ -28,10 +28,11 @@ import (
 
 // Compile-time interface checks
 var (
-	_ resource.Resource                 = &indexSetResource{}
-	_ resource.ResourceWithConfigure    = &indexSetResource{}
-	_ resource.ResourceWithImportState  = &indexSetResource{}
-	_ resource.ResourceWithUpgradeState = &indexSetResource{}
+	_ resource.Resource                   = &indexSetResource{}
+	_ resource.ResourceWithConfigure      = &indexSetResource{}
+	_ resource.ResourceWithImportState    = &indexSetResource{}
+	_ resource.ResourceWithUpgradeState   = &indexSetResource{}
+	_ resource.ResourceWithValidateConfig = &indexSetResource{}
 )
 
 // indexSetResource implements the graylog_index_set resource
@@ -48,14 +49,12 @@ type indexSetResourceModel struct {
 	Shards                 types.Int64  `tfsdk:"shards"`
 	Replicas               types.Int64  `tfsdk:"replicas"`
 	IndexAnalyzer          types.String `tfsdk:"index_analyzer"`
-	RotationMinLifetime    types.String `tfsdk:"rotation_min_lifetime"`
-	RotationMaxLifetime    types.String `tfsdk:"rotation_max_lifetime"`
-	MaxNumberOfIndices     types.Int64  `tfsdk:"max_number_of_indices"`
 	DeleteIndicesOnDestroy types.Bool   `tfsdk:"delete_indices_on_destroy"`
 	Default                types.Bool   `tfsdk:"default"`
 	Writable               types.Bool   `tfsdk:"writable"`
 	CanBeDefault           types.Bool   `tfsdk:"can_be_default"`
 	CreatedAt              types.String `tfsdk:"created_at"`
+	indexSetStrategyModel
 }
 
 // NewIndexSetResource is the constructor called by the provider
@@ -68,13 +67,8 @@ func (r *indexSetResource) Metadata(ctx context.Context, req resource.MetadataRe
 	resp.TypeName = req.ProviderTypeName + "_index_set"
 }
 
-// Schema defines the attributes available in the .tf file.
-//
-// This provider only manages the rotation/retention strategy combination
-// actually used across this Graylog instance (TimeBasedSizeOptimizingStrategy
-// + DeletionRetentionStrategy, see internal/client/index_sets.go) — the
-// strategy class itself isn't configurable, only its two lifetime/count
-// parameters are.
+// Schema defines the attributes available in the .tf file. The rotation
+// and retention attributes come from index_set_strategies.go.
 func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// Version 1 (0.2.0): attribute renames, see UpgradeState.
@@ -126,18 +120,6 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 				Description: "Analyzer used for the indices (e.g. 'standard')",
 				Required:    true,
 			},
-			"rotation_min_lifetime": schema.StringAttribute{
-				Description: "Minimum index lifetime before rotation is considered, as an ISO 8601 duration (e.g. 'P30D')",
-				Required:    true,
-			},
-			"rotation_max_lifetime": schema.StringAttribute{
-				Description: "Maximum index lifetime before rotation is forced, as an ISO 8601 duration (e.g. 'P40D')",
-				Required:    true,
-			},
-			"max_number_of_indices": schema.Int64Attribute{
-				Description: "Number of rotated indices to keep before the oldest is deleted",
-				Required:    true,
-			},
 			// Defaults to false (an unset Optional bool reads back as
 			// false): deleting an index set also happens on a
 			// RequiresReplace (e.g. changing index_prefix), and silently
@@ -174,6 +156,19 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 		},
 	}
+	for name, a := range indexSetStrategyResourceAttributes() {
+		resp.Schema.Attributes[name] = a
+	}
+}
+
+// ValidateConfig checks the rotation attributes match rotation_strategy.
+func (r *indexSetResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config indexSetResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(validateIndexSetStrategies(config.indexSetStrategyModel)...)
 }
 
 // Configure receives the API client from the provider
@@ -193,17 +188,11 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	indexSet := client.NewIndexSet(
-		plan.Title.ValueString(),
-		descriptionValue(plan.Description),
-		plan.IndexPrefix.ValueString(),
-		plan.Shards.ValueInt64(),
-		plan.Replicas.ValueInt64(),
-		plan.IndexAnalyzer.ValueString(),
-		plan.RotationMinLifetime.ValueString(),
-		plan.RotationMaxLifetime.ValueString(),
-		plan.MaxNumberOfIndices.ValueInt64(),
-	)
+	indexSet, err := indexSetFromPlan(plan)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid index set configuration", err.Error())
+		return
+	}
 
 	created, err := r.client.CreateIndexSet(ctx, indexSet)
 	if err != nil {
@@ -232,6 +221,22 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 
 	r.mapIndexSetToState(created, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// indexSetFromPlan builds the API request body from a plan.
+func indexSetFromPlan(plan indexSetResourceModel) (*client.IndexSet, error) {
+	indexSet := client.NewIndexSet(
+		plan.Title.ValueString(),
+		descriptionValue(plan.Description),
+		plan.IndexPrefix.ValueString(),
+		plan.Shards.ValueInt64(),
+		plan.Replicas.ValueInt64(),
+		plan.IndexAnalyzer.ValueString(),
+	)
+	if err := plan.applyTo(indexSet); err != nil {
+		return nil, err
+	}
+	return indexSet, nil
 }
 
 // Read fetches the current index set from Graylog and updates the Terraform state
@@ -274,17 +279,11 @@ func (r *indexSetResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	indexSet := client.NewIndexSet(
-		plan.Title.ValueString(),
-		descriptionValue(plan.Description),
-		plan.IndexPrefix.ValueString(),
-		plan.Shards.ValueInt64(),
-		plan.Replicas.ValueInt64(),
-		plan.IndexAnalyzer.ValueString(),
-		plan.RotationMinLifetime.ValueString(),
-		plan.RotationMaxLifetime.ValueString(),
-		plan.MaxNumberOfIndices.ValueInt64(),
-	)
+	indexSet, err := indexSetFromPlan(plan)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid index set configuration", err.Error())
+		return
+	}
 	// Graylog's update endpoint requires "id" in the request body too, not
 	// just the URL path (confirmed via a real 400 "Missing required
 	// properties: id" error).
@@ -333,9 +332,7 @@ func (r *indexSetResource) mapIndexSetToState(indexSet *client.IndexSet, model *
 	model.Shards = types.Int64Value(indexSet.Shards)
 	model.Replicas = types.Int64Value(indexSet.Replicas)
 	model.IndexAnalyzer = types.StringValue(indexSet.IndexAnalyzer)
-	model.RotationMinLifetime = types.StringValue(indexSet.RotationStrategy.IndexLifetimeMin)
-	model.RotationMaxLifetime = types.StringValue(indexSet.RotationStrategy.IndexLifetimeMax)
-	model.MaxNumberOfIndices = types.Int64Value(indexSet.RetentionStrategy.MaxNumberOfIndices)
+	model.indexSetStrategyModel = indexSetStrategyFromAPI(indexSet)
 	model.Default = types.BoolValue(indexSet.Default)
 	model.Writable = types.BoolValue(indexSet.Writable)
 	model.CanBeDefault = types.BoolValue(indexSet.CanBeDefault)
