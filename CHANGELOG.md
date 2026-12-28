@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (Unreleased)
+
+BUG FIXES:
+
+* `graylog_index_set`: the refresh right after creating an index set could rarely find it missing, and plan to create it again. Graylog answers reads from a cache that only catches up with a new index set after a short delay. Create now waits up to 5 seconds for the index set to be readable, so the refresh, and the resources that reference it such as streams, only run once Graylog can find it.
+
 ## 0.4.0 (December 27, 2026)
 
 ENHANCEMENTS:
