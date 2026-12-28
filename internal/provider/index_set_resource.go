@@ -233,7 +233,7 @@ func indexSetFromPlan(ctx context.Context, plan indexSetResourceModel) (*client.
 		plan.Replicas.ValueInt64(),
 		plan.IndexAnalyzer.ValueString(),
 	)
-	if err := plan.applyTo(ctx, indexSet); err != nil {
+	if err := plan.applyTo(ctx, &indexSet.IndexSetStrategies); err != nil {
 		return nil, err
 	}
 	return indexSet, nil
@@ -332,7 +332,7 @@ func (r *indexSetResource) mapIndexSetToState(indexSet *client.IndexSet, model *
 	model.Shards = types.Int64Value(indexSet.Shards)
 	model.Replicas = types.Int64Value(indexSet.Replicas)
 	model.IndexAnalyzer = types.StringValue(indexSet.IndexAnalyzer)
-	model.indexSetStrategyModel = indexSetStrategyFromAPI(indexSet)
+	model.indexSetStrategyModel = indexSetStrategyFromAPI(&indexSet.IndexSetStrategies)
 	model.Default = types.BoolValue(indexSet.Default)
 	model.Writable = types.BoolValue(indexSet.Writable)
 	model.CanBeDefault = types.BoolValue(indexSet.CanBeDefault)

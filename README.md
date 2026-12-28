@@ -51,6 +51,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | `graylog_extractor` | `<input_id>/<extractor_id>` | `5f3759df1234567890abcdef/ecfba250-f46e-11f1-a8bb-3e7603b75dc4` |
 | `graylog_grok_pattern` | ID | `6b1fff91afdc76f8059bbfcc` |
 | `graylog_index_set` | ID (not the title) | `5f3759df1234567890abcdef` |
+| `graylog_index_set_template` | ID | `5f3759df1234567890abcdef` |
 | `graylog_input` | ID | `5f3759df1234567890abcdef` |
 | `graylog_ldap_authentication_backend` | ID | `6b205632afdc76f8059bf2d9` |
 | `graylog_lookup_cache` | ID | `6b203674afdc76f8059bde4a` |

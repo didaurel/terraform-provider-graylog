@@ -181,7 +181,7 @@ func (d *indexSetDataSource) Read(ctx context.Context, req datasource.ReadReques
 	config.Shards = types.Int64Value(indexSet.Shards)
 	config.Replicas = types.Int64Value(indexSet.Replicas)
 	config.IndexAnalyzer = types.StringValue(indexSet.IndexAnalyzer)
-	config.indexSetStrategyModel = indexSetStrategyFromAPI(indexSet)
+	config.indexSetStrategyModel = indexSetStrategyFromAPI(&indexSet.IndexSetStrategies)
 	config.Default = types.BoolValue(indexSet.Default)
 	config.Writable = types.BoolValue(indexSet.Writable)
 

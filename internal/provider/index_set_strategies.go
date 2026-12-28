@@ -363,7 +363,7 @@ func ownerOf(field string) string {
 // only the chosen strategy's attributes are non-null; null ones become
 // zero values, which IndexSetRotationStrategy's omitempty keeps out of
 // the request.
-func (m indexSetStrategyModel) applyTo(ctx context.Context, is *client.IndexSet) error {
+func (m indexSetStrategyModel) applyTo(ctx context.Context, is *client.IndexSetStrategies) error {
 	if !m.DataTiering.IsNull() {
 		var tiering dataTieringModel
 		if diags := m.DataTiering.As(ctx, &tiering, basetypes.ObjectAsOptions{}); diags.HasError() {
@@ -392,7 +392,7 @@ func (m indexSetStrategyModel) applyTo(ctx context.Context, is *client.IndexSet)
 // ones), since Graylog ignores them. Graylog only returns the fields of
 // the strategy in use, so an empty field maps to null, matching an unset
 // attribute.
-func indexSetStrategyFromAPI(is *client.IndexSet) indexSetStrategyModel {
+func indexSetStrategyFromAPI(is *client.IndexSetStrategies) indexSetStrategyModel {
 	m := indexSetStrategyModel{
 		RotationStrategy:    types.StringNull(),
 		RotationMinLifetime: types.StringNull(),

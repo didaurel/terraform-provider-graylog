@@ -124,6 +124,24 @@ type IndexSetDataTiering struct {
 	IndexLifetimeMax string `json:"index_lifetime_max"`
 }
 
+// IndexSetStrategies holds the rotation/retention strategies or data
+// tiering of an index set, or of an index set template's config; both
+// embed it, so its fields sit at the top level of their JSON.
+type IndexSetStrategies struct {
+	// Nil (and omitted) with data tiering set by SetDataTiering; Graylog
+	// may still return them for an index set it made.
+	RotationStrategyClass  string                     `json:"rotation_strategy_class,omitempty"`
+	RotationStrategy       *IndexSetRotationStrategy  `json:"rotation_strategy,omitempty"`
+	RetentionStrategyClass string                     `json:"retention_strategy_class,omitempty"`
+	RetentionStrategy      *IndexSetRetentionStrategy `json:"retention_strategy,omitempty"`
+
+	// UseLegacyRotation is false with DataTiering set, true without.
+	// Always sent by the setters: an index set update that leaves it out
+	// turns data tiering off, and a template defaults it to false.
+	UseLegacyRotation *bool                `json:"use_legacy_rotation,omitempty"`
+	DataTiering       *IndexSetDataTiering `json:"data_tiering,omitempty"`
+}
+
 // IndexSet represents a Graylog index set.
 //
 // field_type_refresh_interval and writable are required by the create API
@@ -144,18 +162,7 @@ type IndexSet struct {
 	IndexOptimizationDisabled       bool   `json:"index_optimization_disabled"`
 	Writable                        bool   `json:"writable"`
 
-	// Nil (and omitted) for a data tiering index set built by
-	// SetDataTiering; Graylog may still return them for one it made.
-	RotationStrategyClass  string                     `json:"rotation_strategy_class,omitempty"`
-	RotationStrategy       *IndexSetRotationStrategy  `json:"rotation_strategy,omitempty"`
-	RetentionStrategyClass string                     `json:"retention_strategy_class,omitempty"`
-	RetentionStrategy      *IndexSetRetentionStrategy `json:"retention_strategy,omitempty"`
-
-	// UseLegacyRotation is false with DataTiering set, true without.
-	// Always sent by the setters: an update that leaves it out turns a
-	// data tiering index set back into a legacy one.
-	UseLegacyRotation *bool                `json:"use_legacy_rotation,omitempty"`
-	DataTiering       *IndexSetDataTiering `json:"data_tiering,omitempty"`
+	IndexSetStrategies
 
 	// Read-only, set by Graylog
 	CreationDate string `json:"creation_date,omitempty"`
@@ -184,7 +191,7 @@ func NewIndexSet(title, description, indexPrefix string, shards, replicas int64,
 // SetRotation sets the rotation strategy by name (RotationCount, ...)
 // with config's strategy fields; config.Type is filled in. Like
 // SetRetention, it makes the index set a legacy one (no data tiering).
-func (s *IndexSet) SetRotation(name string, config IndexSetRotationStrategy) error {
+func (s *IndexSetStrategies) SetRotation(name string, config IndexSetRotationStrategy) error {
 	class, ok := rotationClasses[name]
 	if !ok {
 		return fmt.Errorf("unknown rotation strategy %q", name)
@@ -197,7 +204,7 @@ func (s *IndexSet) SetRotation(name string, config IndexSetRotationStrategy) err
 }
 
 // SetRetention sets the retention strategy by name (RetentionDelete, ...).
-func (s *IndexSet) SetRetention(name string, maxNumberOfIndices int64) error {
+func (s *IndexSetStrategies) SetRetention(name string, maxNumberOfIndices int64) error {
 	class, ok := retentionClasses[name]
 	if !ok {
 		return fmt.Errorf("unknown retention strategy %q", name)
@@ -208,7 +215,7 @@ func (s *IndexSet) SetRetention(name string, maxNumberOfIndices int64) error {
 	return nil
 }
 
-func (s *IndexSet) useLegacyRotation() {
+func (s *IndexSetStrategies) useLegacyRotation() {
 	legacy := true
 	s.UseLegacyRotation = &legacy
 	s.DataTiering = nil
@@ -216,7 +223,7 @@ func (s *IndexSet) useLegacyRotation() {
 
 // SetDataTiering makes the index set use data tiering of the given type
 // (DataTieringHotOnly) and drops any rotation/retention strategy.
-func (s *IndexSet) SetDataTiering(tieringType, indexLifetimeMin, indexLifetimeMax string) {
+func (s *IndexSetStrategies) SetDataTiering(tieringType, indexLifetimeMin, indexLifetimeMax string) {
 	legacy := false
 	s.UseLegacyRotation = &legacy
 	s.DataTiering = &IndexSetDataTiering{Type: tieringType, IndexLifetimeMin: indexLifetimeMin, IndexLifetimeMax: indexLifetimeMax}
@@ -227,19 +234,19 @@ func (s *IndexSet) SetDataTiering(tieringType, indexLifetimeMin, indexLifetimeMa
 // UsesDataTiering reports whether Graylog applies data tiering to the
 // index set rather than its rotation/retention strategies. Graylog
 // returns use_legacy_rotation = (data_tiering == null), so either says it.
-func (s *IndexSet) UsesDataTiering() bool {
+func (s *IndexSetStrategies) UsesDataTiering() bool {
 	return s.DataTiering != nil
 }
 
 // RotationName returns the rotation strategy name, or the class name if
 // it isn't one this provider knows.
-func (s *IndexSet) RotationName() string {
+func (s *IndexSetStrategies) RotationName() string {
 	return strategyName(rotationClasses, s.RotationStrategyClass)
 }
 
 // RetentionName returns the retention strategy name, or the class name if
 // it isn't one this provider knows.
-func (s *IndexSet) RetentionName() string {
+func (s *IndexSetStrategies) RetentionName() string {
 	return strategyName(retentionClasses, s.RetentionStrategyClass)
 }
 
