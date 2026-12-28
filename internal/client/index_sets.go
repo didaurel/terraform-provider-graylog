@@ -129,21 +129,7 @@ func (c *GraylogClient) GetIndexSetByTitle(ctx context.Context, title string) (*
 		return nil, err
 	}
 
-	var matches []IndexSet
-	for i := range indexSets {
-		if indexSets[i].Title == title {
-			matches = append(matches, indexSets[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d index sets match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(indexSets, title, "index sets", "title", func(i *IndexSet) string { return i.Title })
 }
 
 // GetIndexSet retrieves an index set by ID

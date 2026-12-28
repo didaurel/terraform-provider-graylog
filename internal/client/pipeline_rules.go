@@ -25,7 +25,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -78,21 +77,7 @@ func (c *GraylogClient) GetPipelineRuleByTitle(ctx context.Context, title string
 		return nil, err
 	}
 
-	var matches []PipelineRule
-	for i := range rules {
-		if rules[i].Title == title {
-			matches = append(matches, rules[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d pipeline rules match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(rules, title, "pipeline rules", "title", func(p *PipelineRule) string { return p.Title })
 }
 
 // CreatePipelineRule creates a new pipeline rule.

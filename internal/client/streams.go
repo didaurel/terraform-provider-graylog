@@ -17,7 +17,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -82,21 +81,7 @@ func (c *GraylogClient) GetStreamByTitle(ctx context.Context, title string) (*St
 		return nil, err
 	}
 
-	var matches []Stream
-	for i := range streams {
-		if streams[i].Title == title {
-			matches = append(matches, streams[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d streams match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(streams, title, "streams", "title", func(s *Stream) string { return s.Title })
 }
 
 // CreateStream creates a new stream and returns it (always paused at this

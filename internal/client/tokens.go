@@ -11,7 +11,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -85,21 +84,7 @@ func (c *GraylogClient) GetTokenByName(ctx context.Context, userID, name string)
 		return nil, err
 	}
 
-	var matches []Token
-	for i := range tokens {
-		if tokens[i].Name == name {
-			matches = append(matches, tokens[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d tokens for user %s match name %q, use id instead", len(matches), userID, name)
-	}
+	return uniqueMatch(tokens, name, "tokens for user "+userID, "name", func(t *Token) string { return t.Name })
 }
 
 // GenerateToken creates a new API token for a user. ttl is an optional

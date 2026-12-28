@@ -6,7 +6,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -43,21 +42,7 @@ func (c *GraylogClient) GetCacheByTitle(ctx context.Context, title string) (*Cac
 		return nil, err
 	}
 
-	var matches []Cache
-	for i := range caches {
-		if caches[i].Title == title {
-			matches = append(matches, caches[i])
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &matches[0], nil
-	default:
-		return nil, fmt.Errorf("%d caches match title %q, use id instead", len(matches), title)
-	}
+	return uniqueMatch(caches, title, "caches", "title", func(cache *Cache) string { return cache.Title })
 }
 
 // CreateCache creates a new cache.
