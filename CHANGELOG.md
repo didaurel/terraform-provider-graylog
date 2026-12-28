@@ -5,12 +5,13 @@
 ENHANCEMENTS:
 
 * `graylog_index_set`: every rotation and retention strategy Graylog offers can now be chosen. `rotation_strategy` is `time-size-optimizing` (the default, as before), `count` (`rotation_max_docs`), `size` (`rotation_max_size`) or `time` (`rotation_period`, `rotation_max_period`, `rotate_empty_index_set`). `retention_strategy` is `delete` (the default, as before), `close` or `none`; the graylog.conf Graylog ships disables the last two (`disabled_retention_strategies`), and Graylog's error for that only says `retentionStrategyConfig`, so the provider adds an explanation. `rotation_min_lifetime` and `rotation_max_lifetime` are now optional, since only `time-size-optimizing` uses them. Existing configurations keep working unchanged. Setting an attribute that doesn't belong to the chosen strategy, or leaving out one it requires, is reported at plan time.
-* `graylog_index_set` (data source): exposes the same strategy attributes. For an index set that doesn't use `time-size-optimizing`, `rotation_min_lifetime` and `rotation_max_lifetime` are now null instead of `""`.
+* `graylog_index_set`: new `data_tiering` attribute (`type = "hot_only"`, `index_lifetime_min`, `index_lifetime_max`) to use Graylog's data tiering instead of rotation and retention strategies; `hot_warm` needs Graylog Enterprise and isn't supported. With `data_tiering` set, the `rotation_*`, `retention_strategy` and `max_number_of_indices` attributes must be left unset and read back null. `max_number_of_indices` is therefore now optional, and still required without `data_tiering`.
+* `graylog_index_set` (data source): exposes the same strategy attributes, and `data_tiering`. For an index set that doesn't use `time-size-optimizing`, `rotation_min_lifetime` and `rotation_max_lifetime` are now null instead of `""`.
 
 BUG FIXES:
 
+* `graylog_index_set`: an index set using data tiering, such as one created from Graylog's web interface and then imported, was silently switched back to rotation and retention strategies at the next apply that changed it: the provider never sent `use_legacy_rotation`, and Graylog reads a missing value as "no data tiering". The provider now always sends it, and reads `data_tiering` into state, so a plan that would turn data tiering off shows it.
 * `graylog_index_set`: an index set using another strategy than `time-size-optimizing` with `delete`, imported or changed outside Terraform, was silently switched to those two at the next apply that changed it, and the plan didn't show it. The strategies are now part of the state, so the plan shows the difference.
-
 * `graylog_index_set`: the refresh right after creating an index set could rarely find it missing, and plan to create it again. Graylog answers reads from a cache that only catches up with a new index set after a short delay. Create now waits up to 5 seconds for the index set to be readable, so the refresh, and the resources that reference it such as streams, only run once Graylog can find it.
 
 ## 0.4.0 (December 27, 2026)

@@ -94,6 +94,8 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
 					resource.TestCheckResourceAttr(dataSourceName, "rotation_max_docs", "1000000"),
 					resource.TestCheckNoResourceAttr(dataSourceName, "rotation_min_lifetime"),
 					resource.TestCheckResourceAttr(dataSourceName, "retention_strategy", "delete"),
+					resource.TestCheckNoResourceAttr(resourceName, "data_tiering.type"),
+					resource.TestCheckNoResourceAttr(dataSourceName, "data_tiering.type"),
 				),
 			},
 			{
@@ -163,6 +165,102 @@ func TestAccIndexSetResourceStrategies(t *testing.T) {
 	})
 }
 
+// TestAccIndexSetResourceDataTiering creates a data tiering index set,
+// switches it to legacy rotation and back, checking use_legacy_rotation
+// round-trips both ways through Graylog and the strategy attributes are
+// null whenever data tiering is on.
+func TestAccIndexSetResourceDataTiering(t *testing.T) {
+	resourceName := "graylog_index_set.test"
+	dataSourceName := "data.graylog_index_set.test"
+	title := acctest.RandomWithPrefix("tf-acc-index-set-tiering")
+	prefix := acctest.RandomWithPrefix("tf-acc-tiering")
+	config := func(strategies string) string {
+		return testAccProviderConfig() + testAccIndexSetStrategiesConfig(title, prefix, strategies)
+	}
+	tieringChecks := func(min, max string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(resourceName, "data_tiering.type", "hot_only"),
+			resource.TestCheckResourceAttr(resourceName, "data_tiering.index_lifetime_min", min),
+			resource.TestCheckResourceAttr(resourceName, "data_tiering.index_lifetime_max", max),
+			resource.TestCheckNoResourceAttr(resourceName, "rotation_strategy"),
+			resource.TestCheckNoResourceAttr(resourceName, "rotation_min_lifetime"),
+			resource.TestCheckNoResourceAttr(resourceName, "rotate_empty_index_set"),
+			resource.TestCheckNoResourceAttr(resourceName, "retention_strategy"),
+			resource.TestCheckNoResourceAttr(resourceName, "max_number_of_indices"),
+			resource.TestCheckResourceAttr(dataSourceName, "data_tiering.type", "hot_only"),
+			resource.TestCheckResourceAttr(dataSourceName, "data_tiering.index_lifetime_min", min),
+			resource.TestCheckNoResourceAttr(dataSourceName, "rotation_strategy"),
+			func(s *terraform.State) error {
+				is, err := testAccClient().GetIndexSet(context.Background(), s.RootModule().Resources[resourceName].Primary.ID)
+				switch {
+				case err != nil:
+					return err
+				case is == nil || !is.UsesDataTiering():
+					return fmt.Errorf("index set does not use data tiering in Graylog: %+v", is)
+				}
+				return nil
+			},
+		)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckIndexSetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: config(`
+  data_tiering = {
+    index_lifetime_min = "P30D"
+    index_lifetime_max = "P40D"
+  }
+`),
+				Check: tieringChecks("P30D", "P40D"),
+			},
+			{
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"delete_indices_on_destroy"},
+			},
+			{
+				Config: config(`
+  rotation_min_lifetime = "P30D"
+  rotation_max_lifetime = "P40D"
+  max_number_of_indices = 20
+`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(resourceName, "data_tiering.type"),
+					resource.TestCheckResourceAttr(resourceName, "rotation_strategy", "time-size-optimizing"),
+					resource.TestCheckResourceAttr(resourceName, "rotate_empty_index_set", "false"),
+					resource.TestCheckResourceAttr(resourceName, "retention_strategy", "delete"),
+					resource.TestCheckResourceAttr(resourceName, "max_number_of_indices", "20"),
+					func(s *terraform.State) error {
+						is, err := testAccClient().GetIndexSet(context.Background(), s.RootModule().Resources[resourceName].Primary.ID)
+						switch {
+						case err != nil:
+							return err
+						case is == nil || is.UsesDataTiering():
+							return fmt.Errorf("index set still uses data tiering in Graylog: %+v", is)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: config(`
+  data_tiering = {
+    type               = "hot_only"
+    index_lifetime_min = "P20D"
+    index_lifetime_max = "P30D"
+  }
+`),
+				Check: tieringChecks("P20D", "P30D"),
+			},
+		},
+	})
+}
+
 // TestAccIndexSetResourceDisabledRetention checks a retention strategy
 // disabled in graylog.conf gets an error that says so: Graylog's own 400
 // only says "retentionStrategyConfig". Relies on the graylog.conf Graylog
@@ -222,6 +320,25 @@ func TestAccIndexSetResourceStrategyValidation(t *testing.T) {
 `),
 				PlanOnly:    true,
 				ExpectError: wrappedError(`rotation_min_lifetime is required when rotation_strategy is "time-size-optimizing"`),
+			},
+			{
+				Config: config(`
+  rotation_min_lifetime = "P30D"
+  rotation_max_lifetime = "P40D"
+`),
+				PlanOnly:    true,
+				ExpectError: wrappedError(`max_number_of_indices is required unless data_tiering is set`),
+			},
+			{
+				Config: config(`
+  max_number_of_indices = 5
+  data_tiering = {
+    index_lifetime_min = "P30D"
+    index_lifetime_max = "P40D"
+  }
+`),
+				PlanOnly:    true,
+				ExpectError: wrappedError(`max_number_of_indices cannot be set together with data_tiering`),
 			},
 		},
 	})
