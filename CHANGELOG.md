@@ -2,6 +2,10 @@
 
 ## 0.5.0 (Unreleased)
 
+FEATURES:
+
+* New resource `graylog_index_set_template`: the index set templates the web interface offers when creating an index set. It takes `shards`, `replicas`, `index_analyzer`, and the same rotation, retention and `data_tiering` attributes as `graylog_index_set`. Which template is the cluster's default isn't managed. Graylog refuses to delete the default template; the error then says how to proceed.
+
 ENHANCEMENTS:
 
 * `graylog_index_set`: every rotation and retention strategy Graylog offers can now be chosen. `rotation_strategy` is `time-size-optimizing` (the default, as before), `count` (`rotation_max_docs`), `size` (`rotation_max_size`) or `time` (`rotation_period`, `rotation_max_period`, `rotate_empty_index_set`). `retention_strategy` is `delete` (the default, as before), `close` or `none`; the graylog.conf Graylog ships disables the last two (`disabled_retention_strategies`), and Graylog's error for that only says `retentionStrategyConfig`, so the provider adds an explanation. `rotation_min_lifetime` and `rotation_max_lifetime` are now optional, since only `time-size-optimizing` uses them. Existing configurations keep working unchanged. Setting an attribute that doesn't belong to the chosen strategy, or leaving out one it requires, is reported at plan time.

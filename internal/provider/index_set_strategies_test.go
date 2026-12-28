@@ -171,7 +171,7 @@ func TestIndexSetErrorHint(t *testing.T) {
 }
 
 func TestIndexSetStrategyFromAPI(t *testing.T) {
-	is := &client.IndexSet{}
+	is := &client.IndexSetStrategies{}
 	if err := is.SetRotation(client.RotationTime, client.IndexSetRotationStrategy{RotationPeriod: "P1D", RotateEmptyIndexSet: true}); err != nil {
 		t.Fatal(err)
 	}
