@@ -7,7 +7,11 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 )
@@ -89,6 +93,50 @@ func (c *GraylogClient) UpdateIndexSetTemplate(ctx context.Context, id string, t
 		return nil, err
 	}
 	return c.GetIndexSetTemplate(ctx, id)
+}
+
+// defaultTemplateConfigPath reads the cluster config entry holding the
+// default template's ID (IndexSetDefaultTemplate, 7.x): Graylog has no
+// dedicated GET for it.
+const defaultTemplateConfigPath = "/system/cluster_config/org.graylog2.indexer.indexset.template.IndexSetDefaultTemplate"
+
+type indexSetDefaultTemplate struct {
+	ID string `json:"id"`
+}
+
+// GetDefaultIndexSetTemplateID returns the ID of the cluster's default
+// index set template, or "" if none is recorded (Graylog then answers
+// 204 with no body).
+// Endpoint: GET /system/cluster_config/org.graylog2.indexer.indexset.template.IndexSetDefaultTemplate
+func (c *GraylogClient) GetDefaultIndexSetTemplateID(ctx context.Context) (string, error) {
+	resp, err := c.send(ctx, http.MethodGet, defaultTemplateConfigPath, nil, []requestOption{accept(http.StatusOK, http.StatusNoContent)})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent {
+		return "", nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	if len(bytes.TrimSpace(body)) == 0 || string(bytes.TrimSpace(body)) == "null" {
+		return "", nil
+	}
+	var config indexSetDefaultTemplate
+	if err := json.Unmarshal(body, &config); err != nil {
+		return "", fmt.Errorf("error decoding JSON: %w", err)
+	}
+	return config.ID, nil
+}
+
+// SetDefaultIndexSetTemplate makes template id the cluster's default.
+// Graylog answers 404 for an unknown template and 400 for a built-in one
+// ("Built-in templates cannot be set as default!").
+// Endpoint: PUT /system/indices/index_set_defaults
+func (c *GraylogClient) SetDefaultIndexSetTemplate(ctx context.Context, id string) error {
+	return c.doNoContent(ctx, http.MethodPut, "/system/indices/index_set_defaults", indexSetDefaultTemplate{ID: id}, accept(http.StatusOK, http.StatusNoContent))
 }
 
 // DeleteIndexSetTemplate deletes a template; a 404 means it's already

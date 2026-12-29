@@ -3,12 +3,12 @@
 page_title: "graylog_index_set_template Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog index set template: settings the web interface pre-fills when creating an index set. Index sets created through the API, including by graylog_index_set, don't use templates. Which template is the default isn't managed by this resource; Graylog refuses to delete the default one.
+  Manages a Graylog index set template: settings the web interface pre-fills when creating an index set. Index sets created through the API, including by graylog_index_set, don't use templates. Graylog refuses to delete the default template: use graylog_index_set_default_template to choose it, which puts the previous default back on destroy.
 ---
 
 # graylog_index_set_template (Resource)
 
-Manages a Graylog index set template: settings the web interface pre-fills when creating an index set. Index sets created through the API, including by graylog_index_set, don't use templates. Which template is the default isn't managed by this resource; Graylog refuses to delete the default one.
+Manages a Graylog index set template: settings the web interface pre-fills when creating an index set. Index sets created through the API, including by graylog_index_set, don't use templates. Graylog refuses to delete the default template: use graylog_index_set_default_template to choose it, which puts the previous default back on destroy.
 
 ## Example Usage
 

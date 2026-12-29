@@ -4,7 +4,8 @@
 
 FEATURES:
 
-* New resource `graylog_index_set_template`: the index set templates the web interface offers when creating an index set. It takes `shards`, `replicas`, `index_analyzer`, and the same rotation, retention and `data_tiering` attributes as `graylog_index_set`. Which template is the cluster's default isn't managed. Graylog refuses to delete the default template; the error then says how to proceed.
+* New resource `graylog_index_set_template`: the index set templates the web interface offers when creating an index set. It takes `shards`, `replicas`, `index_analyzer`, and the same rotation, retention and `data_tiering` attributes as `graylog_index_set`. Graylog refuses to delete the default template; the error then says how to proceed.
+* New resource `graylog_index_set_default_template`: chooses the cluster's default index set template (`template_id`), one per cluster, imported with the ID `default`. Built-in templates can't be the default. Graylog can't be left without a default, so destroying the resource makes the template that was the default before it was created (`previous_template_id`) the default again, if it still exists. That lets a configuration managing both the default and its template be destroyed.
 
 ENHANCEMENTS:
 
