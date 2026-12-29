@@ -58,6 +58,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | `graylog_lookup_cache` | ID | `6b203674afdc76f8059bde4a` |
 | `graylog_lookup_data_adapter` | ID | `6b203639afdc76f8059bde25` |
 | `graylog_lookup_table` | ID | `6b2036a6afdc76f8059bde68` |
+| `graylog_message_processors` | `default` | `default` |
 | `graylog_output` | ID | `6b205632afdc76f8059bf2d9` |
 | `graylog_pipeline` | ID | `6b2010cdafdc76f8059bc8ca` |
 | `graylog_pipeline_connection` | the **stream's** ID | `6b202b92afdc76f8059bd862` |
