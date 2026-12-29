@@ -6,6 +6,8 @@ FEATURES:
 
 * New resource `graylog_index_set_template`: the index set templates the web interface offers when creating an index set. It takes `shards`, `replicas`, `index_analyzer`, and the same rotation, retention and `data_tiering` attributes as `graylog_index_set`. Graylog refuses to delete the default template; the error then says how to proceed.
 * New resource `graylog_index_set_default_template`: chooses the cluster's default index set template (`template_id`), one per cluster, imported with the ID `default`. Built-in templates can't be the default. Graylog can't be left without a default, so destroying the resource makes the template that was the default before it was created (`previous_template_id`) the default again, if it still exists. That lets a configuration managing both the default and its template be destroyed.
+* New resource `graylog_sidecar_collector`, for custom sidecar collectors: `name`, `node_operating_system`, `service_type` (`exec`, or `svc` on Windows), `executable_path`, `execute_parameters`, `validation_parameters`, `default_template`.
+* New data source `graylog_sidecar_collector`: finds a collector by `name` and `node_operating_system`, or by `id`, including the ones Graylog ships (filebeat, winlogbeat, nxlog...).
 
 ENHANCEMENTS:
 

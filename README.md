@@ -63,6 +63,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | `graylog_pipeline_connection` | the **stream's** ID | `6b202b92afdc76f8059bd862` |
 | `graylog_pipeline_rule` | ID | `6b200303afdc76f8059bc1b0` |
 | `graylog_role` | name | `developers` |
+| `graylog_sidecar_collector` | ID | `5f3759df1234567890abcdef` |
 | `graylog_stream` | ID | `5f3759df1234567890abcdef` |
 | `graylog_stream_output` | `<stream_id>/<output_id>` | `5f3759df1234567890abcdef/5f3759df1234567890abcde0` |
 | `graylog_stream_rule` | `<stream_id>/<rule_id>` | `5f3759df1234567890abcdef/5f3759df1234567890abcde0` |

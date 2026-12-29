@@ -271,8 +271,10 @@ func (c *GraylogClient) do(ctx context.Context, method, path string, body io.Rea
 		// instead, with the Location header, tells anyone whose endpoint
 		// used to be silently redirected (e.g. http:// to https://,
 		// working in 0.1.3 and earlier) exactly what changed and what to
-		// do about it.
-		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// do about it. 304 Not Modified isn't a redirect: Graylog's
+		// sidecar endpoints answer it to a DELETE that had nothing to
+		// delete, and the caller's status check decides.
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 			location := resp.Header.Get("Location")
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
