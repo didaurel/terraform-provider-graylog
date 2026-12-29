@@ -4,8 +4,8 @@
 // A template carries an index set's settings, minus title and index
 // prefix, for the web interface to pre-fill index set creation. The
 // rotation/retention and data tiering attributes are graylog_index_set's
-// own (index_set_strategies.go). Which template is the cluster's default
-// isn't managed here.
+// own (index_set_strategies.go). Which template is the cluster's default is
+// graylog_index_set_default_template's job.
 package provider
 
 import (
@@ -58,7 +58,7 @@ func (r *indexSetTemplateResource) Metadata(ctx context.Context, req resource.Me
 
 func (r *indexSetTemplateResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a Graylog index set template: settings the web interface pre-fills when creating an index set. Index sets created through the API, including by graylog_index_set, don't use templates. Which template is the default isn't managed by this resource; Graylog refuses to delete the default one.",
+		Description: "Manages a Graylog index set template: settings the web interface pre-fills when creating an index set. Index sets created through the API, including by graylog_index_set, don't use templates. Graylog refuses to delete the default template: use graylog_index_set_default_template to choose it, which puts the previous default back on destroy.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Server-assigned template ID (used for import)",
@@ -220,7 +220,7 @@ func indexSetTemplateDeleteHint(err error) string {
 	if !strings.Contains(err.Error(), "is set as default and cannot be deleted") {
 		return ""
 	}
-	return "\n\nThis template is the cluster's default index set template. Make another template the default (System > Indices > Index Set Templates in the web interface), then destroy this one again."
+	return "\n\nThis template is the cluster's default index set template. Make another template the default (with graylog_index_set_default_template, or in the web interface under System > Indices > Index Set Templates), then destroy this one again."
 }
 
 func (r *indexSetTemplateResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

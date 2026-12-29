@@ -392,6 +392,7 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewUserResource,
 		NewIndexSetResource,
 		NewIndexSetTemplateResource,
+		NewIndexSetDefaultTemplateResource,
 		NewStreamResource,
 		NewStreamRuleResource,
 		NewInputResource,

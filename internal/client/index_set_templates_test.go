@@ -74,3 +74,30 @@ func TestIndexSetTemplateNotFound(t *testing.T) {
 		t.Error("PUT 404: no error")
 	}
 }
+
+func TestDefaultIndexSetTemplateID(t *testing.T) {
+	const configRoute = "GET /system/cluster_config/org.graylog2.indexer.indexset.template.IndexSetDefaultTemplate"
+	for _, tt := range []struct {
+		name string
+		resp route
+		want string
+	}{
+		{"recorded", route{http.StatusOK, `{"id":"t1"}`}, "t1"},
+		{"none: 204", route{http.StatusNoContent, ``}, ""},
+		{"none: null", route{http.StatusOK, `null`}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, c := newRouteServer(t, map[string]route{configRoute: tt.resp})
+			got, err := c.GetDefaultIndexSetTemplateID(context.Background())
+			if err != nil || got != tt.want {
+				t.Errorf("= (%q, %v), want %q", got, err, tt.want)
+			}
+		})
+	}
+
+	s, c := newRouteServer(t, map[string]route{"PUT /system/indices/index_set_defaults": {http.StatusOK, ``}})
+	if err := c.SetDefaultIndexSetTemplate(context.Background(), "t2"); err != nil {
+		t.Fatal(err)
+	}
+	expectRequests(t, s, `PUT /system/indices/index_set_defaults {"id":"t2"}`)
+}
