@@ -83,7 +83,7 @@ func (c *GraylogClient) UpdateSidecarCollector(ctx context.Context, id string, c
 // Endpoint: DELETE /sidecar/collectors/{id}
 func (c *GraylogClient) DeleteSidecarCollector(ctx context.Context, id string) error {
 	return c.doNoContent(ctx, http.MethodDelete, sidecarCollectorsPath+"/"+url.PathEscape(id), nil,
-		accept(http.StatusAccepted, http.StatusNoContent, http.StatusOK, http.StatusNotModified), notFoundIsOK())
+		deleteSidecarObjectStatuses, notFoundIsOK())
 }
 
 // request is the body for create/update: the same fields without id.
