@@ -402,6 +402,7 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewEventNotificationResource,
 		NewEventDefinitionResource,
 		NewGrokPatternResource,
+		NewMessageProcessorsResource,
 		NewSidecarCollectorResource,
 		NewSidecarConfigurationResource,
 		NewSidecarConfigurationVariableResource,
