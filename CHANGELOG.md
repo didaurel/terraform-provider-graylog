@@ -8,6 +8,8 @@ FEATURES:
 * New resource `graylog_index_set_default_template`: chooses the cluster's default index set template (`template_id`), one per cluster, imported with the ID `default`. Built-in templates can't be the default. Graylog can't be left without a default, so destroying the resource makes the template that was the default before it was created (`previous_template_id`) the default again, if it still exists. That lets a configuration managing both the default and its template be destroyed.
 * New resource `graylog_sidecar_collector`, for custom sidecar collectors: `name`, `node_operating_system`, `service_type` (`exec`, or `svc` on Windows), `executable_path`, `execute_parameters`, `validation_parameters`, `default_template`.
 * New data source `graylog_sidecar_collector`: finds a collector by `name` and `node_operating_system`, or by `id`, including the ones Graylog ships (filebeat, winlogbeat, nxlog...).
+* New resource `graylog_sidecar_configuration`: a collector configuration (`name`, `collector_id`, `color`, `template`), assigned to the sidecars whose tags match `tags`. Assigning configurations to individual sidecars isn't managed. Graylog refuses to delete a configuration still assigned to a sidecar; the error then says how to proceed.
+* New resource `graylog_sidecar_configuration_variable`: a variable (`name`, `description`, `content`) for configuration templates. Its `reference` attribute (`${user.<name>}`) is meant to be used in templates, so that Terraform orders creation and deletion correctly. Graylog rewrites the templates that use a variable when it is renamed.
 
 ENHANCEMENTS:
 
