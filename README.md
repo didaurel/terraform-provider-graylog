@@ -46,6 +46,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | Resource | Import ID | Example |
 |---|---|---|
 | `graylog_cluster_config` | the class name | `org.graylog.plugins.sidecar.system.SidecarConfiguration` |
+| `graylog_dashboard` | ID | `5f3759df1234567890abcdef` |
 | `graylog_entity_share` | the entity's GRN | `grn::::stream:6b205632afdc76f8059bf2d9` |
 | `graylog_event_definition` | ID | `5f3759df1234567890abcdef` |
 | `graylog_event_notification` | ID | `5f3759df1234567890abcdef` |
