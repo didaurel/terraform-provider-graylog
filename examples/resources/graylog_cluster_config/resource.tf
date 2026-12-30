@@ -9,9 +9,12 @@ resource "graylog_cluster_config" "sidecar" {
   })
 }
 
-# Limit the time range searches can cover to 30 days.
+# Limit the time range searches can cover to 30 days. Destroying this
+# resource deletes the entry: Graylog goes back to its defaults for every
+# search setting.
 resource "graylog_cluster_config" "searches" {
-  class = "org.graylog2.indexer.searches.SearchesClusterConfig"
+  class            = "org.graylog2.indexer.searches.SearchesClusterConfig"
+  reset_on_destroy = true
   config = jsonencode({
     query_time_range_limit = "P30D"
   })

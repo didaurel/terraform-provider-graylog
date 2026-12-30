@@ -183,3 +183,54 @@ func TestClusterConfigHelpers(t *testing.T) {
 		t.Errorf("404 hint = %q", hint)
 	}
 }
+
+// TestAccClusterConfigResetOnDestroy checks that reset_on_destroy deletes
+// the entry on destroy. The original entry is restored afterwards.
+func TestAccClusterConfigResetOnDestroy(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("acceptance tests skipped unless TF_ACC is set")
+	}
+	testAccPreCheck(t)
+	ctx := context.Background()
+	original, err := testAccClient().GetClusterConfig(ctx, sidecarConfigClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if original == nil {
+			return
+		}
+		if err := testAccClient().UpdateClusterConfig(ctx, sidecarConfigClass, original); err != nil {
+			t.Errorf("restoring cluster config %s: %v", sidecarConfigClass, err)
+		}
+	})
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			stored, err := testAccClient().GetClusterConfig(ctx, sidecarConfigClass)
+			if err != nil {
+				return err
+			}
+			if stored != nil {
+				return fmt.Errorf("cluster config %s still stored after destroy: %v", sidecarConfigClass, stored)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + fmt.Sprintf(`
+resource "graylog_cluster_config" "test" {
+  class            = %q
+  reset_on_destroy = true
+  config = jsonencode({
+    sidecar_expiration_threshold = "P14D"
+    sidecar_inactive_threshold   = "PT2M"
+  })
+}
+`, sidecarConfigClass),
+				Check: resource.TestCheckResourceAttr("graylog_cluster_config.test", "reset_on_destroy", "true"),
+			},
+		},
+	})
+}

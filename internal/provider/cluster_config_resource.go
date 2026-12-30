@@ -6,7 +6,8 @@
 // merges the configured top-level properties into the stored entry before
 // writing, and only reads back the properties it manages: the others stay
 // whatever Graylog or the web interface sets. Destroying the resource
-// leaves the entry as is.
+// leaves the entry as is, unless reset_on_destroy deletes it: Graylog then
+// goes back to the class's defaults.
 package provider
 
 import (
@@ -24,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -50,6 +52,8 @@ type clusterConfigResourceModel struct {
 	ID     types.String         `tfsdk:"id"`
 	Class  types.String         `tfsdk:"class"`
 	Config jsontypes.Normalized `tfsdk:"config"`
+
+	ResetOnDestroy types.Bool `tfsdk:"reset_on_destroy"`
 }
 
 func NewClusterConfigResource() resource.Resource {
@@ -65,8 +69,15 @@ func (r *clusterConfigResource) Schema(ctx context.Context, req resource.SchemaR
 		Description: "Manages properties of one of Graylog's cluster configuration entries (search limits, sidecar, events, password policy...), " +
 			"each stored as a JSON object under a Java class name. Only the top-level properties set in config are managed: " +
 			"they are merged into the stored entry, and the others keep their values. Declare one resource per class. " +
-			"Destroying the resource leaves the entry as is.",
+			"Destroying the resource leaves the entry as is, unless reset_on_destroy is set.",
 		Attributes: map[string]schema.Attribute{
+			"reset_on_destroy": schema.BoolAttribute{
+				Description: "Whether destroying the resource deletes the entry, so that Graylog goes back to the class's defaults. " +
+					"That resets every property of the entry, including the ones config doesn't set. Defaults to false: the entry is left as is.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
+			},
 			"id": schema.StringAttribute{
 				Description:   "The class name (also the import ID).",
 				Computed:      true,
@@ -236,12 +247,26 @@ func (r *clusterConfigResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	state.Class = types.StringValue(class)
+	if state.ResetOnDestroy.IsNull() {
+		// After an import: the default.
+		state.ResetOnDestroy = types.BoolValue(false)
+	}
 	state.Config = jsontypes.NewNormalizedValue(string(encoded))
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Delete only forgets the entry: Graylog keeps it.
+// Delete forgets the entry, which Graylog keeps, or with reset_on_destroy
+// deletes it.
 func (r *clusterConfigResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state clusterConfigResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !state.ResetOnDestroy.ValueBool() {
+		return
+	}
+	class := state.ID.ValueString()
+	if err := r.client.DeleteClusterConfig(ctx, class); err != nil {
+		resp.Diagnostics.AddError("Error deleting cluster config "+class, err.Error())
+	}
 }
 
 // ImportState takes the class name.
