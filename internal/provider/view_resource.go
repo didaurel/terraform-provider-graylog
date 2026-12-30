@@ -1,6 +1,7 @@
-// dashboard_resource.go - Terraform resource managing a Graylog dashboard
+// view_resource.go - Terraform resources managing Graylog views:
+// dashboards (graylog_dashboard) and saved searches (graylog_saved_search)
 //
-// A dashboard is a view (title, state: widgets, positions, titles and
+// Both are views, differing only by type. A view is (title, state: widgets, positions, titles and
 // widget_mapping per query) referencing a search (queries and the search
 // types the widgets compute), both taken as the JSON Graylog uses, so
 // anything the web interface can build can be managed. Searches can't be
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -35,17 +37,38 @@ import (
 )
 
 var (
-	_ resource.Resource                   = &dashboardResource{}
-	_ resource.ResourceWithConfigure      = &dashboardResource{}
-	_ resource.ResourceWithImportState    = &dashboardResource{}
-	_ resource.ResourceWithValidateConfig = &dashboardResource{}
+	_ resource.Resource                   = &viewResource{}
+	_ resource.ResourceWithConfigure      = &viewResource{}
+	_ resource.ResourceWithImportState    = &viewResource{}
+	_ resource.ResourceWithValidateConfig = &viewResource{}
 )
 
-type dashboardResource struct {
-	client *client.GraylogClient
+// viewKind is what differs between dashboards and saved searches.
+type viewKind struct {
+	typeName string // resource type name, without the provider prefix
+	viewType string // Graylog's view type
+	noun     string // in messages: "dashboard", "saved search"
+	grnType  string // for graylog_entity_share
 }
 
-type dashboardResourceModel struct {
+var (
+	dashboardKind   = viewKind{typeName: "dashboard", viewType: client.ViewTypeDashboard, noun: "dashboard", grnType: "dashboard"}
+	savedSearchKind = viewKind{typeName: "saved_search", viewType: client.ViewTypeSearch, noun: "saved search", grnType: "search"}
+)
+
+func (k viewKind) other() viewKind {
+	if k.viewType == client.ViewTypeDashboard {
+		return savedSearchKind
+	}
+	return dashboardKind
+}
+
+type viewResource struct {
+	client *client.GraylogClient
+	kind   viewKind
+}
+
+type viewResourceModel struct {
 	ID          types.String         `tfsdk:"id"`
 	Title       types.String         `tfsdk:"title"`
 	Summary     types.String         `tfsdk:"summary"`
@@ -56,21 +79,26 @@ type dashboardResourceModel struct {
 }
 
 func NewDashboardResource() resource.Resource {
-	return &dashboardResource{}
+	return &viewResource{kind: dashboardKind}
 }
 
-func (r *dashboardResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_dashboard"
+func NewSavedSearchResource() resource.Resource {
+	return &viewResource{kind: savedSearchKind}
 }
 
-func (r *dashboardResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *viewResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_" + r.kind.typeName
+}
+
+func (r *viewResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a Graylog dashboard. search and state take the JSON Graylog uses for the dashboard's search and view: " +
-			"build the dashboard in the web interface, import it, and copy them from the state. " +
-			"Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::dashboard:<id>).",
+		Description: fmt.Sprintf("Manages a Graylog %[1]s. search and state take the JSON Graylog uses for the %[1]s's search and view: "+
+			"build the %[1]s in the web interface, import it, and copy them from the state. "+
+			"Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::%[2]s:<id>).",
+			r.kind.noun, r.kind.grnType),
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				Description:   "The dashboard's ID.",
+				Description:   fmt.Sprintf("The %s's ID.", r.kind.noun),
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
@@ -104,7 +132,7 @@ func (r *dashboardResource) Schema(ctx context.Context, req resource.SchemaReque
 				CustomType: jsontypes.NormalizedType{},
 			},
 			"search_id": schema.StringAttribute{
-				Description:   "ID of the search the dashboard references; changes with search.",
+				Description:   fmt.Sprintf("ID of the search the %s references; changes with search.", r.kind.noun),
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{searchIDModifier{}},
 			},
@@ -112,7 +140,7 @@ func (r *dashboardResource) Schema(ctx context.Context, req resource.SchemaReque
 	}
 }
 
-func (r *dashboardResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *viewResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	c, diags := clientFromProviderData(req.ProviderData, "Resource")
 	resp.Diagnostics.Append(diags...)
 	if c != nil {
@@ -156,8 +184,8 @@ func sameJSON(a, b string) bool {
 	return reflect.DeepEqual(va, vb)
 }
 
-func (r *dashboardResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var config dashboardResourceModel
+func (r *viewResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config viewResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -165,26 +193,26 @@ func (r *dashboardResource) ValidateConfig(ctx context.Context, req resource.Val
 	var search, state map[string]any
 	if !config.Search.IsNull() && !config.Search.IsUnknown() {
 		if json.Unmarshal([]byte(config.Search.ValueString()), &search) != nil || search == nil {
-			resp.Diagnostics.AddAttributeError(path.Root("search"), "Invalid dashboard search", "search must be a JSON object (use jsonencode).")
+			resp.Diagnostics.AddAttributeError(path.Root("search"), "Invalid search", "search must be a JSON object (use jsonencode).")
 		}
 	}
 	if !config.State.IsNull() && !config.State.IsUnknown() {
 		if json.Unmarshal([]byte(config.State.ValueString()), &state) != nil || state == nil {
-			resp.Diagnostics.AddAttributeError(path.Root("state"), "Invalid dashboard state", "state must be a JSON object (use jsonencode).")
+			resp.Diagnostics.AddAttributeError(path.Root("state"), "Invalid state", "state must be a JSON object (use jsonencode).")
 		}
 	}
 	if search == nil || state == nil {
 		return
 	}
-	for _, problem := range checkDashboard(search, state) {
-		resp.Diagnostics.AddAttributeError(path.Root("state"), "Dashboard state doesn't match its search", problem)
+	for _, problem := range checkViewState(search, state) {
+		resp.Diagnostics.AddAttributeError(path.Root("state"), "State doesn't match search", problem)
 	}
 }
 
-// checkDashboard does Graylog's consistency checks between a dashboard's
+// checkViewState does Graylog's consistency checks between a view's
 // search and state (ViewsResource.validateSearchProperties), so they fail
 // at plan time with the attribute named.
-func checkDashboard(search, state map[string]any) []string {
+func checkViewState(search, state map[string]any) []string {
 	queryIDs := map[string]bool{}
 	searchTypeIDs := map[string]bool{}
 	queries, _ := search["queries"].([]any)
@@ -244,42 +272,42 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-// decodeDashboard decodes plan's search and state.
-func decodeDashboard(plan *dashboardResourceModel, diags *diag.Diagnostics) (search, state map[string]any) {
+// decodeView decodes plan's search and state.
+func decodeView(plan *viewResourceModel, diags *diag.Diagnostics) (search, state map[string]any) {
 	if err := json.Unmarshal([]byte(plan.Search.ValueString()), &search); err != nil {
-		diags.AddAttributeError(path.Root("search"), "Invalid dashboard search", err.Error())
+		diags.AddAttributeError(path.Root("search"), "Invalid search", err.Error())
 	}
 	if err := json.Unmarshal([]byte(plan.State.ValueString()), &state); err != nil {
-		diags.AddAttributeError(path.Root("state"), "Invalid dashboard state", err.Error())
+		diags.AddAttributeError(path.Root("state"), "Invalid state", err.Error())
 	}
 	return search, state
 }
 
-func (r *dashboardResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan dashboardResourceModel
+func (r *viewResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan viewResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	search, state := decodeDashboard(&plan, &resp.Diagnostics)
+	search, state := decodeView(&plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	searchID, err := r.client.CreateSearch(ctx, search)
 	if err != nil {
-		resp.Diagnostics.AddError("Error creating the dashboard's search", err.Error())
+		resp.Diagnostics.AddError("Error creating the "+r.kind.noun+"'s search", err.Error())
 		return
 	}
-	view := map[string]any{"type": client.ViewTypeDashboard}
-	setDashboardView(view, &plan, searchID, state)
+	view := map[string]any{"type": r.kind.viewType}
+	setView(view, &plan, searchID, state)
 	created, err := r.client.CreateView(ctx, view)
 	if err != nil {
-		resp.Diagnostics.AddError("Error creating dashboard", err.Error())
+		resp.Diagnostics.AddError("Error creating "+r.kind.noun, err.Error())
 		return
 	}
 	id, _ := created["id"].(string)
 	if id == "" {
-		resp.Diagnostics.AddError("Error creating dashboard", "Graylog returned no ID for the created dashboard.")
+		resp.Diagnostics.AddError("Error creating "+r.kind.noun, "Graylog returned no ID for the created "+r.kind.noun+".")
 		return
 	}
 	plan.ID = types.StringValue(id)
@@ -287,7 +315,7 @@ func (r *dashboardResource) Create(ctx context.Context, req resource.CreateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-func setDashboardView(view map[string]any, plan *dashboardResourceModel, searchID string, state map[string]any) {
+func setView(view map[string]any, plan *viewResourceModel, searchID string, state map[string]any) {
 	view["title"] = plan.Title.ValueString()
 	view["summary"] = plan.Summary.ValueString()
 	view["description"] = plan.Description.ValueString()
@@ -295,8 +323,8 @@ func setDashboardView(view map[string]any, plan *dashboardResourceModel, searchI
 	view["state"] = state
 }
 
-func (r *dashboardResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state dashboardResourceModel
+func (r *viewResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state viewResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -304,21 +332,23 @@ func (r *dashboardResource) Read(ctx context.Context, req resource.ReadRequest, 
 	id := state.ID.ValueString()
 	view, err := r.client.GetView(ctx, id)
 	if err != nil {
-		resp.Diagnostics.AddError("Error reading dashboard", fmt.Sprintf("Could not read dashboard %s: %s", id, err))
+		resp.Diagnostics.AddError("Error reading "+r.kind.noun, fmt.Sprintf("Could not read %s %s: %s", r.kind.noun, id, err))
 		return
 	}
 	if view == nil {
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	if view["type"] != client.ViewTypeDashboard {
-		resp.Diagnostics.AddError("Not a dashboard", fmt.Sprintf("View %s is of type %v, not %s: it's a saved search, not a dashboard.", id, view["type"], client.ViewTypeDashboard))
+	if view["type"] != r.kind.viewType {
+		other := r.kind.other()
+		resp.Diagnostics.AddError("Not a "+r.kind.noun, fmt.Sprintf("View %s is of type %v, not %s: it's a %s (graylog_%s), not a %s.",
+			id, view["type"], r.kind.viewType, other.noun, other.typeName, r.kind.noun))
 		return
 	}
 	searchID, _ := view["search_id"].(string)
 	search, err := r.client.GetSearch(ctx, searchID)
 	if err != nil || search == nil {
-		resp.Diagnostics.AddError("Error reading dashboard", fmt.Sprintf("Could not read search %s of dashboard %s: %v", searchID, id, err))
+		resp.Diagnostics.AddError("Error reading "+r.kind.noun, fmt.Sprintf("Could not read search %s of %s %s: %v", searchID, r.kind.noun, id, err))
 		return
 	}
 	delete(search, "id")
@@ -327,7 +357,7 @@ func (r *dashboardResource) Read(ctx context.Context, req resource.ReadRequest, 
 	encodedSearch, err1 := json.Marshal(filterToReference(search, state.Search, func() (map[string]bool, bool) { return nonNullKeys(search), true }))
 	encodedState, err2 := json.Marshal(filterToReference(viewState, state.State, func() (map[string]bool, bool) { return nonNullKeys(viewState), true }))
 	if err1 != nil || err2 != nil {
-		resp.Diagnostics.AddError("Error encoding dashboard", fmt.Sprint(err1, err2))
+		resp.Diagnostics.AddError("Error encoding "+r.kind.noun, fmt.Sprint(err1, err2))
 		return
 	}
 	state.Title = types.StringValue(stringField(view, "title"))
@@ -344,14 +374,14 @@ func stringField(m map[string]any, key string) string {
 	return s
 }
 
-func (r *dashboardResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, prior dashboardResourceModel
+func (r *viewResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, prior viewResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	search, state := decodeDashboard(&plan, &resp.Diagnostics)
+	search, state := decodeView(&plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -360,23 +390,23 @@ func (r *dashboardResource) Update(ctx context.Context, req resource.UpdateReque
 	// creation date and the properties this resource doesn't manage.
 	view, err := r.client.GetView(ctx, id)
 	if err != nil {
-		resp.Diagnostics.AddError("Error reading dashboard", fmt.Sprintf("Could not read dashboard %s: %s", id, err))
+		resp.Diagnostics.AddError("Error reading "+r.kind.noun, fmt.Sprintf("Could not read %s %s: %s", r.kind.noun, id, err))
 		return
 	}
 	if view == nil {
-		resp.Diagnostics.AddError("Dashboard not found", fmt.Sprintf("Dashboard %s was deleted outside Terraform; run terraform apply again to recreate it.", id))
+		resp.Diagnostics.AddError(strings.ToUpper(r.kind.noun[:1])+r.kind.noun[1:]+" not found", fmt.Sprintf("%s %s was deleted outside Terraform; run terraform apply again to recreate it.", r.kind.noun, id))
 		return
 	}
 	searchID := prior.SearchID.ValueString()
 	if !sameJSON(plan.Search.ValueString(), prior.Search.ValueString()) {
 		if searchID, err = r.client.CreateSearch(ctx, search); err != nil {
-			resp.Diagnostics.AddError("Error creating the dashboard's search", err.Error())
+			resp.Diagnostics.AddError("Error creating the "+r.kind.noun+"'s search", err.Error())
 			return
 		}
 	}
-	setDashboardView(view, &plan, searchID, state)
+	setView(view, &plan, searchID, state)
 	if _, err := r.client.UpdateView(ctx, id, view); err != nil {
-		resp.Diagnostics.AddError("Error updating dashboard", fmt.Sprintf("Could not update dashboard %s: %s", id, err))
+		resp.Diagnostics.AddError("Error updating "+r.kind.noun, fmt.Sprintf("Could not update %s %s: %s", r.kind.noun, id, err))
 		return
 	}
 	plan.ID = prior.ID
@@ -384,17 +414,17 @@ func (r *dashboardResource) Update(ctx context.Context, req resource.UpdateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-func (r *dashboardResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state dashboardResourceModel
+func (r *viewResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state viewResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	if err := r.client.DeleteView(ctx, state.ID.ValueString()); err != nil {
-		resp.Diagnostics.AddError("Error deleting dashboard", fmt.Sprintf("Could not delete dashboard %s: %s", state.ID.ValueString(), err))
+		resp.Diagnostics.AddError("Error deleting "+r.kind.noun, fmt.Sprintf("Could not delete %s %s: %s", r.kind.noun, state.ID.ValueString(), err))
 	}
 }
 
-func (r *dashboardResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *viewResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }

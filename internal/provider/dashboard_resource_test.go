@@ -15,6 +15,12 @@ import (
 // testAccDashboardConfig is a dashboard with one query and one message
 // table widget. timerange and width vary between steps.
 func testAccDashboardConfig(title string, rangeSeconds, width int) string {
+	return testAccViewConfig("graylog_dashboard", title, rangeSeconds, width)
+}
+
+// testAccViewConfig is testAccDashboardConfig for resourceType
+// (graylog_dashboard or graylog_saved_search).
+func testAccViewConfig(resourceType, title string, rangeSeconds, width int) string {
 	return testAccProviderConfig() + fmt.Sprintf(`
 locals {
   query_id       = "6c5a8e3e-4f8a-4b8e-9d55-0a1d4c1e7a01"
@@ -22,7 +28,7 @@ locals {
   search_type_id = "9e2d7a4c-1b3f-4e6a-8c5d-7f0a2b4e6c03"
 }
 
-resource "graylog_dashboard" "test" {
+resource %[4]q "test" {
   title   = %[1]q
   summary = "Created by an acceptance test"
 
@@ -59,7 +65,7 @@ resource "graylog_dashboard" "test" {
     }
   })
 }
-`, title, rangeSeconds, width)
+`, title, rangeSeconds, width, resourceType)
 }
 
 // TestAccDashboardResource creates a dashboard, imports it, renames it
@@ -145,7 +151,7 @@ func TestAccDashboardResource(t *testing.T) {
 
 func testAccCheckDashboardDestroy(s *terraform.State) error {
 	for _, rs := range s.RootModule().Resources {
-		if rs.Type != "graylog_dashboard" {
+		if rs.Type != "graylog_dashboard" && rs.Type != "graylog_saved_search" {
 			continue
 		}
 		view, err := testAccClient().GetView(context.Background(), rs.Primary.ID)
@@ -153,7 +159,7 @@ func testAccCheckDashboardDestroy(s *terraform.State) error {
 			return fmt.Errorf("error checking dashboard %s was destroyed: %w", rs.Primary.ID, err)
 		}
 		if view != nil {
-			return fmt.Errorf("dashboard %s still exists in Graylog", rs.Primary.ID)
+			return fmt.Errorf("%s %s still exists in Graylog", rs.Type, rs.Primary.ID)
 		}
 	}
 	return nil
@@ -206,7 +212,7 @@ func TestCheckDashboard(t *testing.T) {
 		"widget_mapping": map[string]any{"w1": []any{"st1"}},
 		"positions":      map[string]any{"w1": map[string]any{}},
 	}}
-	if problems := checkDashboard(search, ok); len(problems) != 0 {
+	if problems := checkViewState(search, ok); len(problems) != 0 {
 		t.Errorf("consistent dashboard: %v", problems)
 	}
 
@@ -217,7 +223,7 @@ func TestCheckDashboard(t *testing.T) {
 		},
 		"q2": "not an object",
 	}
-	got := strings.Join(checkDashboard(search, bad), "\n")
+	got := strings.Join(checkViewState(search, bad), "\n")
 	for _, want := range []string{
 		`widget_mapping maps widget "w1" to search type st2, which no query in search has.`,
 		`widget "w1" has no entry in positions.`,
@@ -237,4 +243,44 @@ func TestSameJSON(t *testing.T) {
 	if sameJSON(`{"a":1}`, `{"a":2}`) || sameJSON(`{`, `{`) {
 		t.Error("different or invalid JSON reported equal")
 	}
+}
+
+// TestAccSavedSearchResource creates a saved search, checks Graylog stored
+// it as one, imports it and changes its search.
+func TestAccSavedSearchResource(t *testing.T) {
+	name := "graylog_saved_search.test"
+	title := "tf-acc-saved-search-" + acctest.RandString(8)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDashboardDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccViewConfig("graylog_saved_search", title, 300, 12),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(name, "search_id"),
+					func(s *terraform.State) error {
+						view, err := testAccClient().GetView(context.Background(), s.RootModule().Resources[name].Primary.ID)
+						if err != nil {
+							return err
+						}
+						if view["type"] != "SEARCH" {
+							return fmt.Errorf("view type = %v, want SEARCH", view["type"])
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"search", "state"},
+			},
+			{
+				Config: testAccViewConfig("graylog_saved_search", title, 3600, 12),
+				Check:  resource.TestCheckResourceAttr(name, "title", title),
+			},
+		},
+	})
 }
