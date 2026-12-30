@@ -3,12 +3,12 @@
 page_title: "graylog_cluster_config Resource - graylog"
 subcategory: ""
 description: |-
-  Manages properties of one of Graylog's cluster configuration entries (search limits, sidecar, events, password policy...), each stored as a JSON object under a Java class name. Only the top-level properties set in config are managed: they are merged into the stored entry, and the others keep their values. Declare one resource per class. Destroying the resource leaves the entry as is.
+  Manages properties of one of Graylog's cluster configuration entries (search limits, sidecar, events, password policy...), each stored as a JSON object under a Java class name. Only the top-level properties set in config are managed: they are merged into the stored entry, and the others keep their values. Declare one resource per class. Destroying the resource leaves the entry as is, unless reset_on_destroy is set.
 ---
 
 # graylog_cluster_config (Resource)
 
-Manages properties of one of Graylog's cluster configuration entries (search limits, sidecar, events, password policy...), each stored as a JSON object under a Java class name. Only the top-level properties set in config are managed: they are merged into the stored entry, and the others keep their values. Declare one resource per class. Destroying the resource leaves the entry as is.
+Manages properties of one of Graylog's cluster configuration entries (search limits, sidecar, events, password policy...), each stored as a JSON object under a Java class name. Only the top-level properties set in config are managed: they are merged into the stored entry, and the others keep their values. Declare one resource per class. Destroying the resource leaves the entry as is, unless reset_on_destroy is set.
 
 ## Example Usage
 
@@ -24,9 +24,12 @@ resource "graylog_cluster_config" "sidecar" {
   })
 }
 
-# Limit the time range searches can cover to 30 days.
+# Limit the time range searches can cover to 30 days. Destroying this
+# resource deletes the entry: Graylog goes back to its defaults for every
+# search setting.
 resource "graylog_cluster_config" "searches" {
-  class = "org.graylog2.indexer.searches.SearchesClusterConfig"
+  class            = "org.graylog2.indexer.searches.SearchesClusterConfig"
+  reset_on_destroy = true
   config = jsonencode({
     query_time_range_limit = "P30D"
   })
@@ -40,6 +43,10 @@ resource "graylog_cluster_config" "searches" {
 
 - `class` (String) Fully qualified name of the entry's Java class, e.g. org.graylog2.indexer.searches.SearchesClusterConfig.
 - `config` (String) JSON object (use jsonencode) with the properties to manage. A nested object replaces the stored one whole. When nothing is stored for the class yet, Graylog may require every property it has no default for.
+
+### Optional
+
+- `reset_on_destroy` (Boolean) Whether destroying the resource deletes the entry, so that Graylog goes back to the class's defaults. That resets every property of the entry, including the ones config doesn't set. Defaults to false: the entry is left as is.
 
 ### Read-Only
 
