@@ -284,3 +284,24 @@ func TestAccSavedSearchResource(t *testing.T) {
 		},
 	})
 }
+
+func TestOnlyLeavesOut(t *testing.T) {
+	prior := `{"parameters":[],"queries":[{"id":"q1","filter":null,"query":{"type":"elasticsearch","query_string":"x"},"search_types":[{"id":"st1","limit":150}]}]}`
+	for _, tt := range []struct {
+		planned string
+		want    bool
+	}{
+		// Graylog's defaults left out, at any depth.
+		{`{"queries":[{"id":"q1","query":{"query_string":"x"},"search_types":[{"id":"st1"}]}]}`, true},
+		// A changed value.
+		{`{"queries":[{"id":"q1","query":{"query_string":"y"},"search_types":[{"id":"st1"}]}]}`, false},
+		// An added property.
+		{`{"queries":[{"id":"q1","search_types":[{"id":"st1","offset":0}]}]}`, false},
+		// A query fewer.
+		{`{"queries":[]}`, false},
+	} {
+		if got := onlyLeavesOut(tt.planned, prior); got != tt.want {
+			t.Errorf("onlyLeavesOut(%s) = %v, want %v", tt.planned, got, tt.want)
+		}
+	}
+}

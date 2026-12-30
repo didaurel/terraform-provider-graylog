@@ -3,12 +3,12 @@
 page_title: "graylog_dashboard Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog dashboard. search and state take the JSON Graylog uses for the dashboard's search and view: build the dashboard in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::dashboard:).
+  Manages a Graylog dashboard. search and state take the JSON Graylog uses for the dashboard's search and view: build the dashboard in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Graylog's searches can't be updated, so any change to search, even leaving out defaults the imported state has, creates a new search: after an import, copy search as is to keep the same search. Share it with graylog_entity_share (GRN grn::::dashboard:).
 ---
 
 # graylog_dashboard (Resource)
 
-Manages a Graylog dashboard. search and state take the JSON Graylog uses for the dashboard's search and view: build the dashboard in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::dashboard:<id>).
+Manages a Graylog dashboard. search and state take the JSON Graylog uses for the dashboard's search and view: build the dashboard in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Graylog's searches can't be updated, so any change to search, even leaving out defaults the imported state has, creates a new search: after an import, copy search as is to keep the same search. Share it with graylog_entity_share (GRN grn::::dashboard:<id>).
 
 ## Example Usage
 

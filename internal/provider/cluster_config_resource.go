@@ -68,7 +68,10 @@ func (r *clusterConfigResource) Schema(ctx context.Context, req resource.SchemaR
 	resp.Schema = schema.Schema{
 		Description: "Manages properties of one of Graylog's cluster configuration entries (search limits, sidecar, events, password policy...), " +
 			"each stored as a JSON object under a Java class name. Only the top-level properties set in config are managed: " +
-			"they are merged into the stored entry, and the others keep their values. Declare one resource per class. " +
+			"they are merged into the stored entry, and the others keep their values. " +
+			"A property removed from config is no longer managed: Graylog keeps its last value (reset_on_destroy goes back to the defaults). " +
+			"Declare one resource per class: two resources setting the same property of a class overwrite each other without any warning, " +
+			"and reset_on_destroy on one resets the other's properties too. " +
 			"Destroying the resource leaves the entry as is, unless reset_on_destroy is set.",
 		Attributes: map[string]schema.Attribute{
 			"reset_on_destroy": schema.BoolAttribute{

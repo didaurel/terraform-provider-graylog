@@ -94,7 +94,9 @@ func (r *viewResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 	resp.Schema = schema.Schema{
 		Description: fmt.Sprintf("Manages a Graylog %[1]s. search and state take the JSON Graylog uses for the %[1]s's search and view: "+
 			"build the %[1]s in the web interface, import it, and copy them from the state. "+
-			"Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::%[2]s:<id>).",
+			"Only the properties they set are compared with Graylog's, which adds defaults. "+
+			"Graylog's searches can't be updated, so any change to search, even leaving out defaults the imported state has, creates a new search: "+
+			"after an import, copy search as is to keep the same search. Share it with graylog_entity_share (GRN grn::::%[2]s:<id>).",
 			r.kind.noun, r.kind.grnType),
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -172,7 +174,24 @@ func (m searchIDModifier) PlanModifyString(ctx context.Context, req planmodifier
 	}
 	if sameJSON(planned.ValueString(), prior.ValueString()) {
 		resp.PlanValue = req.StateValue
+		return
 	}
+	if onlyLeavesOut(planned.ValueString(), prior.ValueString()) {
+		resp.Diagnostics.AddAttributeWarning(path.Root("search"), "A new search is created",
+			"search only leaves out properties the state has, typically Graylog's defaults after an import, but any change to search creates a new search: "+
+				"Graylog's searches can't be updated. That's harmless if the properties left out are Graylog's defaults, which it fills in again. "+
+				"A property removed on purpose is removed from the new search. To avoid the new search, copy search from the state as is.")
+	}
+}
+
+// onlyLeavesOut reports whether planned is prior with properties left out,
+// at any depth: prior filtered down to planned's properties is planned.
+func onlyLeavesOut(planned, prior string) bool {
+	var p, q any
+	if json.Unmarshal([]byte(planned), &p) != nil || json.Unmarshal([]byte(prior), &q) != nil {
+		return false
+	}
+	return reflect.DeepEqual(filterValueToReference(q, p), p)
 }
 
 // sameJSON reports whether a and b decode to the same value.
