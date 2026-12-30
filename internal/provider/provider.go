@@ -405,6 +405,7 @@ func (p *GraylogProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewClusterConfigResource,
 		NewDashboardResource,
 		NewMessageProcessorsResource,
+		NewSavedSearchResource,
 		NewSidecarCollectorResource,
 		NewSidecarConfigurationResource,
 		NewSidecarConfigurationVariableResource,

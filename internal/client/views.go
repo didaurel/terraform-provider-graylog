@@ -1,6 +1,8 @@
-// views.go - Graylog views (dashboards) and the searches they reference
+// views.go - Graylog views (dashboards and saved searches) and the
+// searches they reference
 //
-// A dashboard is a view of type DASHBOARD (ViewsResource, 7.x) whose
+// A view (ViewsResource, 7.x) is a dashboard (type DASHBOARD) or a saved
+// search (type SEARCH). Its
 // search_id references a search (SearchResource): the queries and the
 // search types its widgets compute. Searches can't be updated or deleted:
 // saving a dashboard with different queries creates a new search, and
@@ -23,6 +25,7 @@ const (
 	searchesPath = "/views/search"
 
 	ViewTypeDashboard = "DASHBOARD"
+	ViewTypeSearch    = "SEARCH"
 )
 
 // CreateSearch creates a search from body (any "id" is dropped) and
