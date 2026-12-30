@@ -3,12 +3,12 @@
 page_title: "graylog_saved_search Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog saved search. search and state take the JSON Graylog uses for the saved search's search and view: build the saved search in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::search:).
+  Manages a Graylog saved search. search and state take the JSON Graylog uses for the saved search's search and view: build the saved search in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Graylog's searches can't be updated, so any change to search, even leaving out defaults the imported state has, creates a new search: after an import, copy search as is to keep the same search. Share it with graylog_entity_share (GRN grn::::search:).
 ---
 
 # graylog_saved_search (Resource)
 
-Manages a Graylog saved search. search and state take the JSON Graylog uses for the saved search's search and view: build the saved search in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Share it with graylog_entity_share (GRN grn::::search:<id>).
+Manages a Graylog saved search. search and state take the JSON Graylog uses for the saved search's search and view: build the saved search in the web interface, import it, and copy them from the state. Only the properties they set are compared with Graylog's, which adds defaults. Graylog's searches can't be updated, so any change to search, even leaving out defaults the imported state has, creates a new search: after an import, copy search as is to keep the same search. Share it with graylog_entity_share (GRN grn::::search:<id>).
 
 ## Example Usage
 
