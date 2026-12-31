@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -440,4 +442,49 @@ resource "graylog_input" "test" {
   })
 }
 `, title, started, port)
+}
+
+// TestInputSettingsChanged: the PUT (which restarts a running input) is
+// skipped when only static_fields or started change, and a configuration
+// written differently but equal as JSON doesn't count as a change.
+func TestInputSettingsChanged(t *testing.T) {
+	base := inputResourceModel{
+		Title:                      types.StringValue("t"),
+		Type:                       types.StringValue("org.graylog2.inputs.gelf.http.GELFHttpInput"),
+		Configuration:              jsontypes.NewNormalizedValue(`{"port":12201,"bind_address":"0.0.0.0"}`),
+		SecretConfigurationVersion: types.StringNull(),
+		Started:                    types.BoolValue(true),
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*inputResourceModel)
+		want   bool
+	}{
+		{"nothing", func(*inputResourceModel) {}, false},
+		{"started and static fields only", func(m *inputResourceModel) {
+			m.Started = types.BoolValue(false)
+			m.StaticFields = types.MapNull(types.StringType)
+		}, false},
+		{"same configuration, other formatting", func(m *inputResourceModel) {
+			m.Configuration = jsontypes.NewNormalizedValue("{\n  \"bind_address\": \"0.0.0.0\",\n  \"port\": 12201\n}")
+		}, false},
+		{"title", func(m *inputResourceModel) { m.Title = types.StringValue("t2") }, true},
+		{"type", func(m *inputResourceModel) { m.Type = types.StringValue("other") }, true},
+		{"configuration", func(m *inputResourceModel) {
+			m.Configuration = jsontypes.NewNormalizedValue(`{"port":12202,"bind_address":"0.0.0.0"}`)
+		}, true},
+		{"secret version", func(m *inputResourceModel) { m.SecretConfigurationVersion = types.StringValue("2") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := base
+			tc.change(&plan)
+			got, diags := inputSettingsChanged(context.Background(), plan, base)
+			if diags.HasError() {
+				t.Fatal(diags)
+			}
+			if got != tc.want {
+				t.Errorf("inputSettingsChanged = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
