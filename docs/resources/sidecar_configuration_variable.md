@@ -50,7 +50,7 @@ resource "graylog_sidecar_configuration_variable" "es_password" {
 
 - `content` (String, Sensitive) Value the variable stands for in templates. Sensitive, but stored in the state: for a secret, use content_wo instead. Exactly one of content and content_wo must be set. Null after an import, until the next apply.
 - `content_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Value the variable stands for in templates. WriteOnly: never stored in plan or state (Terraform/OpenTofu >= 1.11). Change content_wo_version to apply a new value. Graylog itself still serves it in clear to sidecars and to users who can read sidecar configurations.
-- `content_wo_version` (String) Arbitrary value; change it to apply a new content_wo. A write-only value alone never produces a diff.
+- `content_wo_version` (String) Arbitrary value; change it to apply a new content_wo. A write-only value alone never produces a diff. After an import, set it to send content_wo: until then, the value already in Graylog is kept.
 - `description` (String) Description of the variable. Defaults to "".
 
 ### Read-Only
