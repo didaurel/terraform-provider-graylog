@@ -12,7 +12,7 @@ import (
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
-// TestDataSourceModelsMatchSchemas sets each new data source's model, as
+// TestDataSourceModelsMatchSchemas sets each data source's model, as
 // its Read fills it, into a state built from its schema: a model field
 // without an attribute, or an attribute without a field, fails here
 // instead of only against a Graylog instance.
@@ -29,6 +29,11 @@ func TestDataSourceModelsMatchSchemas(t *testing.T) {
 	var configuration sidecarConfigurationModel
 	mapSidecarConfigurationToState(&client.SidecarConfiguration{ID: "c1", Name: "n", Tags: []string{"a"}}, &configuration)
 
+	var sidecar sidecarDataSourceModel
+	sidecar.NodeID, sidecar.NodeName, sidecar.OperatingSystem = types.StringValue("n1"), types.StringValue("web-1"), types.StringValue("Linux")
+	sidecar.Tags = types.SetValueMust(types.StringType, nil)
+	sidecar.Active, sidecar.LastSeen, sidecar.SidecarVersion = types.BoolValue(true), types.StringValue(""), types.StringValue("1.5.0")
+
 	for _, tc := range []struct {
 		dataSource datasource.DataSource
 		model      any
@@ -37,6 +42,7 @@ func TestDataSourceModelsMatchSchemas(t *testing.T) {
 		{NewSavedSearchDataSource(), view},
 		{NewIndexSetTemplateDataSource(), template},
 		{NewSidecarConfigurationDataSource(), configuration},
+		{NewSidecarDataSource(), sidecar},
 	} {
 		var meta datasource.MetadataResponse
 		tc.dataSource.Metadata(ctx, datasource.MetadataRequest{ProviderTypeName: "graylog"}, &meta)

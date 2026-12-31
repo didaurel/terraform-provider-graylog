@@ -3,8 +3,8 @@
 //
 // A configuration is the template of one collector's configuration file.
 // Sidecars whose own tags (in their sidecar.yml) match one of its tags get
-// it assigned automatically; assigning configurations to individual
-// sidecars by hand isn't managed by this provider.
+// it assigned automatically; graylog_sidecar_configuration_assignment
+// assigns one to an individual sidecar.
 package provider
 
 import (
@@ -65,7 +65,7 @@ func (r *sidecarConfigurationResource) Metadata(ctx context.Context, req resourc
 
 func (r *sidecarConfigurationResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a Graylog sidecar configuration: the template of a collector's configuration file. Sidecars whose tags match one of its tags get it automatically; assigning it to individual sidecars by hand isn't managed.",
+		Description: "Manages a Graylog sidecar configuration: the template of a collector's configuration file. Sidecars whose tags match one of its tags get it automatically; graylog_sidecar_configuration_assignment assigns it to an individual sidecar.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Server-assigned configuration ID (used for import)",
@@ -225,7 +225,7 @@ func sidecarConfigurationDeleteHint(err error) string {
 	if !strings.Contains(err.Error(), "Configuration still in use") {
 		return ""
 	}
-	return "\n\nA sidecar still has this configuration assigned. Unassign it first: remove the matching tag from the sidecar's own configuration, or unassign it under System > Sidecars in the web interface."
+	return "\n\nA sidecar still has this configuration assigned. Unassign it first: remove the matching tag from the sidecar's own configuration, or unassign it under System > Sidecars in the web interface. For an assignment managed by graylog_sidecar_configuration_assignment, reference this configuration's id in it: Terraform then removes the assignment before the configuration."
 }
 
 func (r *sidecarConfigurationResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

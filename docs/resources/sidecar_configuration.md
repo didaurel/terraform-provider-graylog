@@ -3,12 +3,12 @@
 page_title: "graylog_sidecar_configuration Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog sidecar configuration: the template of a collector's configuration file. Sidecars whose tags match one of its tags get it automatically; assigning it to individual sidecars by hand isn't managed.
+  Manages a Graylog sidecar configuration: the template of a collector's configuration file. Sidecars whose tags match one of its tags get it automatically; graylog_sidecar_configuration_assignment assigns it to an individual sidecar.
 ---
 
 # graylog_sidecar_configuration (Resource)
 
-Manages a Graylog sidecar configuration: the template of a collector's configuration file. Sidecars whose tags match one of its tags get it automatically; assigning it to individual sidecars by hand isn't managed.
+Manages a Graylog sidecar configuration: the template of a collector's configuration file. Sidecars whose tags match one of its tags get it automatically; graylog_sidecar_configuration_assignment assigns it to an individual sidecar.
 
 ## Example Usage
 
