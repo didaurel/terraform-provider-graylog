@@ -13,12 +13,12 @@ import (
 func TestAccSidecarCollectorResource(t *testing.T) {
 	resourceName := "graylog_sidecar_collector.test"
 	name := acctest.RandomWithPrefix("tf-acc-collector")
-	config := func(os, extra string) string {
+	config := func(os, path, extra string) string {
 		return testAccProviderConfig() + fmt.Sprintf(`
 resource "graylog_sidecar_collector" "test" {
   name                  = %q
   node_operating_system = %q
-  executable_path       = "/usr/bin/vector"
+  executable_path       = %q
 %s}
 
 data "graylog_sidecar_collector" "by_id" {
@@ -29,7 +29,7 @@ data "graylog_sidecar_collector" "by_name" {
   name                  = graylog_sidecar_collector.test.name
   node_operating_system = graylog_sidecar_collector.test.node_operating_system
 }
-`, name, os, extra)
+`, name, os, path, extra)
 	}
 
 	resource.Test(t, resource.TestCase{
@@ -38,7 +38,7 @@ data "graylog_sidecar_collector" "by_name" {
 		CheckDestroy:             testAccCheckSidecarCollectorDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: config("linux", ""),
+				Config: config("linux", "/usr/bin/vector", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttr(resourceName, "service_type", "exec"),
@@ -54,7 +54,13 @@ data "graylog_sidecar_collector" "by_name" {
 				ImportStateVerify: true,
 			},
 			{
-				Config: config("windows", `
+				// Same name and OS: the update must not conflict with the
+				// collector itself.
+				Config: config("linux", "/usr/local/bin/vector", ""),
+				Check:  resource.TestCheckResourceAttr(resourceName, "executable_path", "/usr/local/bin/vector"),
+			},
+			{
+				Config: config("windows", "/usr/bin/vector", `
   service_type          = "svc"
   execute_parameters    = "-c %s"
   validation_parameters = "validate -c %s"
