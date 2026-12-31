@@ -95,7 +95,7 @@ resource "graylog_content_pack_installation" "test" {
 			{
 				// count has no default.
 				Config:      testAccProviderConfig() + pack(1, "[a-z]+") + install(`{}`, ""),
-				ExpectError: regexp.MustCompile("without a default must be set: count"),
+				ExpectError: regexp.MustCompile(`without a default must\s+be\s+set:\s+count`),
 			},
 			{
 				Config: testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3" }`, ""),
@@ -142,7 +142,7 @@ resource "graylog_content_pack_installation" "test" {
 			},
 			{
 				Config:      testAccProviderConfig() + pack(1, "[0-9]+") + install(`{ count = "3" }`, ""),
-				ExpectError: regexp.MustCompile("Content pack revision can't change"),
+				ExpectError: regexp.MustCompile(`Content\s+pack\s+revision\s+can't\s+change`),
 			},
 			{
 				// A new rev: uninstalled, the old revision deleted, the new
