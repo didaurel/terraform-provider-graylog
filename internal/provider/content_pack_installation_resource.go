@@ -1,0 +1,381 @@
+// content_pack_installation_resource.go - Terraform resource installing a
+// Graylog content pack revision
+//
+// Installing creates the revision's entities. Graylog can't change an
+// installation, so any change reinstalls (uninstall, then install).
+// Uninstalling deletes the entities the installation created, except the
+// ones it found already there or another installation uses; with
+// uninstall_on_destroy = false, destroying only forgets the installation.
+//
+// Graylog requires a value of the declared type for every parameter the
+// revision declares, and answers a bare 500 otherwise: the provider fills
+// in the declared defaults, converts the values, and reports missing or
+// unknown parameters itself.
+package provider
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/didaurel/terraform-provider-graylog/internal/client"
+)
+
+var (
+	_ resource.Resource                = &contentPackInstallationResource{}
+	_ resource.ResourceWithConfigure   = &contentPackInstallationResource{}
+	_ resource.ResourceWithImportState = &contentPackInstallationResource{}
+)
+
+type contentPackInstallationResource struct {
+	client *client.GraylogClient
+}
+
+type contentPackInstallationModel struct {
+	ID                 types.String `tfsdk:"id"`
+	PackID             types.String `tfsdk:"pack_id"`
+	Rev                types.Int64  `tfsdk:"rev"`
+	Parameters         types.Map    `tfsdk:"parameters"`
+	Comment            types.String `tfsdk:"comment"`
+	UninstallOnDestroy types.Bool   `tfsdk:"uninstall_on_destroy"`
+	Entities           types.List   `tfsdk:"entities"`
+}
+
+var contentPackEntityAttrTypes = map[string]attr.Type{
+	"id":              types.StringType,
+	"type":            types.StringType,
+	"title":           types.StringType,
+	"found_on_system": types.BoolType,
+}
+
+func NewContentPackInstallationResource() resource.Resource {
+	return &contentPackInstallationResource{}
+}
+
+func (r *contentPackInstallationResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_content_pack_installation"
+}
+
+func (r *contentPackInstallationResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). " +
+			"Graylog can't change an installation: any change but uninstall_on_destroy uninstalls and installs again, which recreates the entities with new IDs. " +
+			"Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, " +
+			"but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Description:   "The installation's ID.",
+				Computed:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"pack_id": schema.StringAttribute{
+				Description:   "ID of the content pack, e.g. graylog_content_pack's pack_id.",
+				Required:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			"rev": schema.Int64Attribute{
+				Description:   "Revision to install, e.g. graylog_content_pack's rev.",
+				Required:      true,
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
+			},
+			"parameters": schema.MapAttribute{
+				Description: "Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type " +
+					"(string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. " +
+					"After an import, this holds every parameter's value, defaults included.",
+				ElementType:   types.StringType,
+				Optional:      true,
+				PlanModifiers: []planmodifier.Map{mapplanmodifier.RequiresReplace()},
+			},
+			"comment": schema.StringAttribute{
+				Description:   "Comment Graylog stores with the installation. Defaults to \"\".",
+				Optional:      true,
+				Computed:      true,
+				Default:       stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			"uninstall_on_destroy": schema.BoolAttribute{
+				Description: "Whether destroying the resource uninstalls the revision, deleting the entities it created. " +
+					"With false, destroying only removes the resource from the state, and the entities stay. Defaults to true.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(true),
+			},
+			"entities": schema.ListNestedAttribute{
+				Description:   "The entities the installation created or found already there.",
+				Computed:      true,
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"id":              schema.StringAttribute{Description: "The entity's ID in Graylog.", Computed: true},
+						"type":            schema.StringAttribute{Description: "Entity type, e.g. stream, input, grok_pattern.", Computed: true},
+						"title":           schema.StringAttribute{Description: "The entity's title or name.", Computed: true},
+						"found_on_system": schema.BoolAttribute{Description: "Whether the entity existed before the installation: uninstalling leaves it.", Computed: true},
+					},
+				},
+			},
+		},
+	}
+}
+
+func (r *contentPackInstallationResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	c, diags := clientFromProviderData(req.ProviderData, "Resource")
+	resp.Diagnostics.Append(diags...)
+	if c != nil {
+		r.client = c
+	}
+}
+
+// contentPackParameters builds the values Graylog requires: one per
+// parameter the pack declares, from values (converted to the declared
+// type) or the declared default.
+func contentPackParameters(pack map[string]any, values map[string]string) (map[string]client.ValueReference, error) {
+	declared, _ := pack["parameters"].([]any)
+	result := make(map[string]client.ValueReference, len(declared))
+	names := make([]string, 0, len(declared))
+	var missing []string
+	for _, p := range declared {
+		parameter, _ := p.(map[string]any)
+		name, _ := parameter["name"].(string)
+		valueType, _ := parameter["type"].(string)
+		if name == "" {
+			continue
+		}
+		names = append(names, name)
+		raw, set := values[name]
+		if !set {
+			if def, ok := parameter["default_value"]; ok && def != nil {
+				result[name] = client.ValueReference{Type: valueType, Value: def}
+			} else {
+				missing = append(missing, name)
+			}
+			continue
+		}
+		value, err := convertParameter(raw, valueType)
+		if err != nil {
+			return nil, fmt.Errorf("parameter %q: %w", name, err)
+		}
+		result[name] = client.ValueReference{Type: valueType, Value: value}
+	}
+	sort.Strings(names)
+	var unknown []string
+	for name := range values {
+		if _, ok := result[name]; !ok && !slices.Contains(missing, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	sort.Strings(unknown)
+	sort.Strings(missing)
+	declaredList := "none"
+	if len(names) > 0 {
+		declaredList = strings.Join(names, ", ")
+	}
+	switch {
+	case len(unknown) > 0:
+		return nil, fmt.Errorf("the content pack declares no parameter %s (declared: %s)", strings.Join(unknown, ", "), declaredList)
+	case len(missing) > 0:
+		return nil, fmt.Errorf("parameters without a default must be set: %s", strings.Join(missing, ", "))
+	}
+	return result, nil
+}
+
+// convertParameter converts a parameter value given as a string to the
+// declared type.
+func convertParameter(raw, valueType string) (any, error) {
+	switch valueType {
+	case "string":
+		return raw, nil
+	case "integer", "long":
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an integer (type %s)", raw, valueType)
+		}
+		return v, nil
+	case "float", "double":
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a number (type %s)", raw, valueType)
+		}
+		return v, nil
+	case "boolean":
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not true or false", raw)
+		}
+		return v, nil
+	default:
+		return nil, fmt.Errorf("unsupported parameter type %q", valueType)
+	}
+}
+
+// parameterString is the inverse of convertParameter, for an import.
+func parameterString(v client.ValueReference) string {
+	switch value := v.Value.(type) {
+	case string:
+		return value
+	case float64:
+		if v.Type == "integer" || v.Type == "long" {
+			return strconv.FormatInt(int64(value), 10)
+		}
+		return strconv.FormatFloat(value, 'g', -1, 64)
+	case bool:
+		return strconv.FormatBool(value)
+	default:
+		return fmt.Sprint(value)
+	}
+}
+
+func (r *contentPackInstallationResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan contentPackInstallationModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	packID, rev := plan.PackID.ValueString(), plan.Rev.ValueInt64()
+	pack, err := r.client.GetContentPack(ctx, packID, rev)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading content pack", fmt.Sprintf("Could not read content pack %s rev %d: %s", packID, rev, err))
+		return
+	}
+	if pack == nil {
+		resp.Diagnostics.AddAttributeError(path.Root("pack_id"), "Content pack not found", fmt.Sprintf("Graylog has no content pack %s rev %d.", packID, rev))
+		return
+	}
+	values := map[string]string{}
+	resp.Diagnostics.Append(plan.Parameters.ElementsAs(ctx, &values, false)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	parameters, err := contentPackParameters(pack, values)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("parameters"), "Invalid content pack parameters", fmt.Sprintf("Content pack %s rev %d: %s.", packID, rev, err))
+		return
+	}
+	installation, err := r.client.InstallContentPack(ctx, packID, rev, parameters, plan.Comment.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Error installing content pack", fmt.Sprintf("Could not install content pack %s rev %d: %s", packID, rev, err))
+		return
+	}
+	plan.ID = types.StringValue(installation.ID)
+	resp.Diagnostics.Append(setContentPackEntities(installation, &plan)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+func setContentPackEntities(installation *client.ContentPackInstallation, model *contentPackInstallationModel) (diags diag.Diagnostics) {
+	entities := make([]attr.Value, 0, len(installation.Entities))
+	for _, e := range installation.Entities {
+		value, d := types.ObjectValue(contentPackEntityAttrTypes, map[string]attr.Value{
+			"id":              types.StringValue(e.ID),
+			"type":            types.StringValue(e.TypeName()),
+			"title":           types.StringValue(e.Title),
+			"found_on_system": types.BoolValue(e.FoundOnSystem),
+		})
+		diags.Append(d...)
+		entities = append(entities, value)
+	}
+	list, d := types.ListValue(types.ObjectType{AttrTypes: contentPackEntityAttrTypes}, entities)
+	diags.Append(d...)
+	model.Entities = list
+	return diags
+}
+
+func (r *contentPackInstallationResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state contentPackInstallationModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	packID, id := state.PackID.ValueString(), state.ID.ValueString()
+	installation, err := r.client.GetContentPackInstallation(ctx, packID, id)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading content pack installation", fmt.Sprintf("Could not read installation %s of content pack %s: %s", id, packID, err))
+		return
+	}
+	if installation == nil {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	state.Rev = types.Int64Value(installation.ContentPackRevision)
+	state.Comment = types.StringValue(installation.Comment)
+	if state.UninstallOnDestroy.IsNull() {
+		state.UninstallOnDestroy = types.BoolValue(true)
+	}
+	// Graylog stores every parameter, defaults included: keep the
+	// configured ones, except right after an import (marked in private
+	// state by ImportState), which has none.
+	imported, d := req.Private.GetKey(ctx, importedKey)
+	resp.Diagnostics.Append(d...)
+	if len(imported) > 0 {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, importedKey, nil)...)
+	}
+	if len(imported) > 0 && len(installation.Parameters) > 0 {
+		values := make(map[string]attr.Value, len(installation.Parameters))
+		for name, v := range installation.Parameters {
+			values[name] = types.StringValue(parameterString(v))
+		}
+		parameters, d := types.MapValue(types.StringType, values)
+		resp.Diagnostics.Append(d...)
+		state.Parameters = parameters
+	}
+	resp.Diagnostics.Append(setContentPackEntities(installation, &state)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// Update only changes uninstall_on_destroy: everything else reinstalls.
+func (r *contentPackInstallationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan contentPackInstallationModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+func (r *contentPackInstallationResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state contentPackInstallationModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !state.UninstallOnDestroy.ValueBool() {
+		return
+	}
+	packID, id := state.PackID.ValueString(), state.ID.ValueString()
+	failed, err := r.client.UninstallContentPack(ctx, packID, id)
+	if err != nil {
+		resp.Diagnostics.AddError("Error uninstalling content pack", fmt.Sprintf("Could not uninstall installation %s of content pack %s: %s", id, packID, err))
+		return
+	}
+	if len(failed) > 0 {
+		resp.Diagnostics.AddWarning("Some entities were not deleted",
+			fmt.Sprintf("Installation %s of content pack %s is uninstalled, but Graylog failed to delete these entities, which stay without an installation: %s. Delete them in Graylog if they aren't needed.", id, packID, strings.Join(failed, ", ")))
+	}
+}
+
+func (r *contentPackInstallationResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	packID, id, ok := strings.Cut(req.ID, "/")
+	if !ok || packID == "" || id == "" {
+		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf("Expected <pack_id>/<installation_id>, got %q.", req.ID))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("pack_id"), packID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, importedKey, []byte(`true`))...)
+}
+
+// importedKey marks, in private state, an installation just imported, so
+// that Read fills parameters in once.
+const importedKey = "imported"
