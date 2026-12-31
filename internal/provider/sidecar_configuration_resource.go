@@ -91,7 +91,8 @@ func (r *sidecarConfigurationResource) Schema(ctx context.Context, req resource.
 				Validators:  []validator.String{stringvalidator.RegexMatches(sidecarColorRegexp, "must be a #rrggbb color")},
 			},
 			"template": schema.StringAttribute{
-				Description: "Configuration file template, rendered by Graylog for each sidecar. Graylog's own variables are written `${sidecar.nodeName}`, which needs escaping as `$${sidecar.nodeName}` in HCL; for configuration variables, interpolate graylog_sidecar_configuration_variable's reference.",
+				Description: "Configuration file template, rendered by Graylog for each sidecar. Graylog's own variables are written `${sidecar.nodeName}`, which needs escaping as `$${sidecar.nodeName}` in HCL; for configuration variables, interpolate graylog_sidecar_configuration_variable's reference. " +
+					"The template is stored in the state in clear: keep secrets out of it, in a variable set with content_wo.",
 				Required:    true,
 				Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
