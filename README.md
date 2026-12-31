@@ -46,6 +46,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | Resource | Import ID | Example |
 |---|---|---|
 | `graylog_cluster_config` | the class name | `org.graylog.plugins.sidecar.system.SidecarConfiguration` |
+| `graylog_content_pack_installation` | `<pack_id>/<installation_id>` | `4d9d4d8f-2b9a-4d16-a3c5-3e8f7b1c2a90/5f3759df1234567890abcdef` |
 | `graylog_dashboard` | ID | `5f3759df1234567890abcdef` |
 | `graylog_entity_share` | the entity's GRN | `grn::::stream:6b205632afdc76f8059bf2d9` |
 | `graylog_event_definition` | ID | `5f3759df1234567890abcdef` |
@@ -75,7 +76,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | `graylog_stream_rule` | `<stream_id>/<rule_id>` | `5f3759df1234567890abcdef/5f3759df1234567890abcde0` |
 | `graylog_user` | username | `jdoe` |
 
-`graylog_user_token` can't be imported: Graylog only returns a token's value when it is created.
+`graylog_user_token` can't be imported: Graylog only returns a token's value when it is created. `graylog_content_pack` can't be imported either: for a content pack uploaded outside Terraform, give its ID and revision to `graylog_content_pack_installation` directly.
 
 With Terraform or OpenTofu 1.12 and later, the three resources with a composite ID (`graylog_extractor`, `graylog_stream_output`, `graylog_stream_rule`) can also be imported with an `identity` in the `import` block, which names both parts instead of joining them with a slash.
 
