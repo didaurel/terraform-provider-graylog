@@ -101,3 +101,24 @@ func TestDefaultIndexSetTemplateID(t *testing.T) {
 	}
 	expectRequests(t, s, `PUT /system/indices/index_set_defaults {"id":"t2"}`)
 }
+
+// GetIndexSetTemplateByTitle walks every page of /paginated.
+func TestGetIndexSetTemplateByTitle(t *testing.T) {
+	s, c := newRouteServer(t, map[string]route{
+		"GET " + templatesPath + "/paginated": {http.StatusOK, `{"total":2,"pagination":{"total":2},"elements":[
+			{"id":"t1","title":"7 Days Hot","built_in":true,"default":false,"index_set_config":{"shards":1,"replicas":0}},
+			{"id":"t2","title":"Custom","built_in":false,"default":true,"index_set_config":{"shards":2,"replicas":1}}]}`},
+	})
+	ctx := context.Background()
+	got, err := c.GetIndexSetTemplateByTitle(ctx, "Custom")
+	if err != nil || got == nil || got.ID != "t2" || !got.Default || got.IndexSetConfig.Shards != 2 {
+		t.Errorf("Custom = (%+v, %v)", got, err)
+	}
+	if got, err := c.GetIndexSetTemplateByTitle(ctx, "None"); err != nil || got != nil {
+		t.Errorf("None = (%+v, %v), want (nil, nil)", got, err)
+	}
+	expectRequests(t, s,
+		"GET "+templatesPath+"/paginated?page=1&per_page=100",
+		"GET "+templatesPath+"/paginated?page=1&per_page=100",
+	)
+}

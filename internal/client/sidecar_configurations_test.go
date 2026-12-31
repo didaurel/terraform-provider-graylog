@@ -65,3 +65,24 @@ func TestUpdateSidecarConfigurationVariableBody(t *testing.T) {
 	}
 	expectRequests(t, s, `PUT /sidecar/configuration_variables/v1 {"id":"v1","name":"n","description":"d","content":"c"}`)
 }
+
+// GetSidecarConfigurationIDByName searches the configurations list
+// (ConfigurationListResponse, "configurations").
+func TestGetSidecarConfigurationIDByName(t *testing.T) {
+	s, c := newRouteServer(t, map[string]route{
+		"GET /sidecar/configurations": {http.StatusOK, `{"total":2,"pagination":{"total":2},"configurations":[
+			{"id":"cf1","name":"filebeat-linux","collector_id":"c1","color":"#ffffff","tags":[]},
+			{"id":"cf2","name":"other","collector_id":"c1","color":"#ffffff","tags":["a"]}]}`},
+	})
+	ctx := context.Background()
+	if id, err := c.GetSidecarConfigurationIDByName(ctx, "other"); err != nil || id != "cf2" {
+		t.Errorf("other = (%q, %v), want cf2", id, err)
+	}
+	if id, err := c.GetSidecarConfigurationIDByName(ctx, "none"); err != nil || id != "" {
+		t.Errorf("none = (%q, %v), want (\"\", nil)", id, err)
+	}
+	expectRequests(t, s,
+		"GET /sidecar/configurations?page=1&per_page=100",
+		"GET /sidecar/configurations?page=1&per_page=100",
+	)
+}

@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.5.1 (Unreleased)
+## 0.6.0 (Unreleased)
+
+FEATURES:
+
+* New data sources `graylog_dashboard` and `graylog_saved_search`: find a dashboard or saved search by `title` or `id`, for example one built in the web interface, to share it with `graylog_entity_share`. They expose `summary`, `description`, `search_id`, and `search` and `state` as JSON, Graylog's defaults included. A title several views share is reported as ambiguous; an `id` of the other view type is reported with the data source to use.
+* New data source `graylog_index_set_template`: finds an index set template by `title` or `id`, with the same attributes as the resource, plus `built_in`. A title several templates share is reported as ambiguous.
+* New data source `graylog_sidecar_configuration`: finds a sidecar configuration by `name` or `id`, with its `collector_id`, `color`, `template` and `tags`.
 
 BUG FIXES:
 

@@ -107,3 +107,33 @@ func (c *GraylogClient) UpdateView(ctx context.Context, id string, view map[stri
 func (c *GraylogClient) DeleteView(ctx context.Context, id string) error {
 	return c.doNoContent(ctx, http.MethodDelete, viewsPath+"/"+url.PathEscape(id), nil, accept(http.StatusOK, http.StatusNoContent), notFoundIsOK())
 }
+
+// viewSummary is a list item of /dashboards and /search/saved
+// (ViewSummaryDTO, 7.x): the view without its state.
+type viewSummary struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// GetViewIDByTitle finds the view of type viewType (ViewTypeDashboard or
+// ViewTypeSearch) titled title and returns its ID: "" (no error) if none
+// is, an error if several are (Graylog doesn't enforce unique titles).
+// Endpoints: GET /dashboards, GET /search/saved (PageListResponse, each
+// listing one view type only)
+func (c *GraylogClient) GetViewIDByTitle(ctx context.Context, viewType, title string) (string, error) {
+	path := "/dashboards"
+	kind := "dashboards"
+	if viewType == ViewTypeSearch {
+		path = "/search/saved"
+		kind = "saved searches"
+	}
+	views, err := listAllPages[viewSummary](ctx, c, path, "elements")
+	if err != nil {
+		return "", err
+	}
+	match, err := uniqueMatch(views, title, kind, "title", func(v *viewSummary) string { return v.Title })
+	if err != nil || match == nil {
+		return "", err
+	}
+	return match.ID, nil
+}

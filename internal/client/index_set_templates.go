@@ -145,3 +145,16 @@ func (c *GraylogClient) SetDefaultIndexSetTemplate(ctx context.Context, id strin
 func (c *GraylogClient) DeleteIndexSetTemplate(ctx context.Context, id string) error {
 	return c.doNoContent(ctx, http.MethodDelete, indexSetTemplatesPath+"/"+url.PathEscape(id), nil, accept(http.StatusNoContent, http.StatusOK), notFoundIsOK())
 }
+
+// GetIndexSetTemplateByTitle finds a template by title: nil (no error) if
+// none has it, an error if several do (Graylog doesn't enforce unique
+// titles).
+// Endpoint: GET /system/indices/index_sets/templates/paginated
+// (PageListResponse)
+func (c *GraylogClient) GetIndexSetTemplateByTitle(ctx context.Context, title string) (*IndexSetTemplate, error) {
+	templates, err := listAllPages[IndexSetTemplate](ctx, c, indexSetTemplatesPath+"/paginated", "elements")
+	if err != nil {
+		return nil, err
+	}
+	return uniqueMatch(templates, title, "index set templates", "title", func(t *IndexSetTemplate) string { return t.Title })
+}
