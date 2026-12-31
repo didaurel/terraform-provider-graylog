@@ -23,6 +23,7 @@ The provider's `token`, `password` and `headers` are never stored in the state. 
 | `graylog_event_notification` | `secret_configuration` | `secret_configuration_version` | **secrets cleared** |
 | `graylog_output` | `secret_configuration` | `secret_configuration_version` | **secrets cleared** |
 | `graylog_lookup_data_adapter` | `secret_configuration` | `secret_configuration_version` | **secrets cleared** |
+| `graylog_sidecar_configuration_variable` | `content_wo` (instead of `content`) | `content_wo_version` | value unchanged |
 
 `secret_configuration` is a JSON object with the type-specific keys that hold secrets (for example `tls_key_password` for a GELF TCP input, or `basic_auth` for an HTTP notification). Keep the other keys in `configuration`.
 
@@ -67,5 +68,6 @@ The state never holds the secret, but some resources tell you whether it is set:
 ## Values that do reach the state
 
 - **`graylog_user_token.token`.** Graylog returns a token's value only once, when it is created, so the provider keeps it in the state (marked `sensitive`) for you to read. Protect the state accordingly: an encrypted remote backend, with restricted access. If the token is only needed during the run (to configure another provider, or for a write-only argument), use the [ephemeral `graylog_user_token`](https://registry.terraform.io/providers/didaurel/graylog/latest/docs/ephemeral-resources/user_token) instead: it is generated when Terraform needs it, revoked at the end of the plan or apply, and never stored.
+- **Sidecar configuration templates and variables.** A `graylog_sidecar_configuration`'s `template` is stored in the state in clear, and so is a `graylog_sidecar_configuration_variable`'s `content` (marked `sensitive`, which only hides it from the plan output). For a password or a key, set the variable with `content_wo` and interpolate its `reference` into the template: the value then never reaches the state. It is not a secret store, though: Graylog serves variables in clear to the sidecars and to the users allowed to read sidecar configurations.
 - **Importing an object with secrets.** Graylog returns some secret fields in clear: an output's whole configuration, for example. Importing such an object brings them into the state, and the provider warns about it. The next apply, with those keys in `secret_configuration`, keeps only the keys of `configuration` in the state. Encrypted input fields are not affected: Graylog only reports whether they are set.
 - **Secrets put in `configuration`.** Nothing prevents writing a password in `configuration` instead of `secret_configuration`, but it is then stored in clear like any other argument.

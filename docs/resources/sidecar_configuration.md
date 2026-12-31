@@ -57,7 +57,7 @@ resource "graylog_sidecar_configuration" "myapp" {
 
 - `collector_id` (String) ID of the collector this configuration is for, e.g. data.graylog_sidecar_collector.filebeat.id. Graylog refuses to change it while a sidecar uses the configuration.
 - `name` (String) Configuration name. Unique; can't contain ; * ? " < > | &.
-- `template` (String) Configuration file template, rendered by Graylog for each sidecar. Graylog's own variables are written `${sidecar.nodeName}`, which needs escaping as `$${sidecar.nodeName}` in HCL; for configuration variables, interpolate graylog_sidecar_configuration_variable's reference.
+- `template` (String) Configuration file template, rendered by Graylog for each sidecar. Graylog's own variables are written `${sidecar.nodeName}`, which needs escaping as `$${sidecar.nodeName}` in HCL; for configuration variables, interpolate graylog_sidecar_configuration_variable's reference. The template is stored in the state in clear: keep secrets out of it, in a variable set with content_wo.
 
 ### Optional
 

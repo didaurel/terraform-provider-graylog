@@ -82,7 +82,8 @@ resource "graylog_sidecar_configuration" "test" {
 				),
 			},
 			{ResourceName: configName, ImportState: true, ImportStateVerify: true},
-			{ResourceName: variableName, ImportState: true, ImportStateVerify: true},
+			// After an import, content stays null until the next apply.
+			{ResourceName: variableName, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"content"}},
 			{
 				Config: config("tf_acc_renamed_"+suffix, "#ff0000", `["tf-acc", "tf-acc-2"]`),
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -217,4 +218,144 @@ func TestSidecarDeleteHints(t *testing.T) {
 	if sidecarVariableDeleteHint(other, "x") != "" || sidecarConfigurationDeleteHint(other) != "" {
 		t.Error("hint for an unrelated error")
 	}
+}
+
+// TestAccSidecarConfigurationVariableWriteOnly checks that content_wo
+// reaches Graylog but not the state, that an update leaving it unchanged
+// keeps Graylog's value, and that bumping content_wo_version sends a new
+// one.
+func TestAccSidecarConfigurationVariableWriteOnly(t *testing.T) {
+	name := "graylog_sidecar_configuration_variable.test"
+	variable := "tf_acc_wo_" + acctest.RandString(8)
+	config := func(description, content, version string) string {
+		return testAccProviderConfig() + fmt.Sprintf(`
+resource "graylog_sidecar_configuration_variable" "test" {
+  name               = %q
+  description        = %q
+  content_wo         = %q
+  content_wo_version = %q
+}
+`, variable, description, content, version)
+	}
+	plainConfig := func(content string) string {
+		return testAccProviderConfig() + fmt.Sprintf(`
+resource "graylog_sidecar_configuration_variable" "test" {
+  name        = %q
+  description = "second"
+  content     = %q
+}
+`, variable, content)
+	}
+	stored := func(want string) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			v, err := testAccClient().GetSidecarConfigurationVariable(context.Background(), s.RootModule().Resources[name].Primary.ID)
+			if err != nil {
+				return err
+			}
+			if v == nil || v.Content != want {
+				return fmt.Errorf("Graylog's content = %+v, want %q", v, want)
+			}
+			return nil
+		}
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSidecarConfigurationDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: config("first", "secret-1", "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "content"),
+					resource.TestCheckNoResourceAttr(name, "content_wo"),
+					stored("secret-1"),
+				),
+			},
+			{
+				// content_wo changes but not its version: not applied, and
+				// the description update keeps Graylog's value.
+				Config: config("second", "secret-2", "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "description", "second"),
+					stored("secret-1"),
+				),
+			},
+			{
+				Config: config("second", "secret-2", "2"),
+				Check:  stored("secret-2"),
+			},
+			{
+				// An import doesn't bring the value into the state.
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"content_wo_version"},
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if content, ok := states[0].Attributes["content"]; ok {
+						return fmt.Errorf("imported state has content %q", content)
+					}
+					return nil
+				},
+			},
+			{
+				// From content_wo to content.
+				Config: plainConfig("plain-3"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "content", "plain-3"),
+					resource.TestCheckNoResourceAttr(name, "content_wo_version"),
+					stored("plain-3"),
+				),
+			},
+			{
+				// Back to content_wo, without changing the version used
+				// before: switching sends content_wo anyway, and content
+				// leaves the state.
+				Config: config("second", "secret-4", "2"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "content"),
+					stored("secret-4"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSidecarConfigurationVariableContentValidation(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig() + `
+resource "graylog_sidecar_configuration_variable" "test" {
+  name = "no_content"
+}
+`,
+				PlanOnly:    true,
+				ExpectError: wrappedError("Set content, or content_wo for a secret."),
+			},
+			{
+				Config: testAccProviderConfig() + `
+resource "graylog_sidecar_configuration_variable" "test" {
+  name       = "both"
+  content    = "a"
+  content_wo = "b"
+}
+`,
+				PlanOnly:    true,
+				ExpectError: wrappedError("Set only one of content and content_wo."),
+			},
+			{
+				Config: testAccProviderConfig() + `
+resource "graylog_sidecar_configuration_variable" "test" {
+  name               = "version"
+  content            = "a"
+  content_wo_version = "1"
+}
+`,
+				PlanOnly:    true,
+				ExpectError: wrappedError("content_wo_version only applies to content_wo."),
+			},
+		},
+	})
 }
