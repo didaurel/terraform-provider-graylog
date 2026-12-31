@@ -13,8 +13,8 @@ import (
 )
 
 // TestAccTimeouts creates an index set and an input with a timeouts
-// block, changes the input (its update timeout applies) and the timeouts
-// themselves, and checks an invalid duration is refused at plan time.
+// block, checks an invalid duration is refused at plan time, then changes
+// the input (its update timeout applies) and the timeouts themselves.
 func TestAccTimeouts(t *testing.T) {
 	suffix := acctest.RandString(8)
 	port := 20000 + rand.Intn(10000)
@@ -66,6 +66,12 @@ resource "graylog_input" "test" {
 				),
 			},
 			{
+				// Not the last step: the post-test destroy uses the last
+				// step's configuration, which must be valid.
+				Config:      config("tf-acc-timeouts-"+suffix, "soon"),
+				ExpectError: regexp.MustCompile(`Invalid\s+Attribute\s+Value\s+Time\s+Duration`),
+			},
+			{
 				Config: config("tf-acc-timeouts-renamed-"+suffix, "4m"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
@@ -78,10 +84,6 @@ resource "graylog_input" "test" {
 					resource.TestCheckResourceAttr("graylog_input.test", "timeouts.update", "4m"),
 					resource.TestCheckResourceAttr("graylog_input.test", "state", "RUNNING"),
 				),
-			},
-			{
-				Config:      config("tf-acc-timeouts-renamed-"+suffix, "soon"),
-				ExpectError: regexp.MustCompile(`Invalid\s+Attribute\s+Value\s+Time\s+Duration`),
 			},
 		},
 	})
