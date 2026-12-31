@@ -104,7 +104,7 @@ func (r *sidecarConfigurationVariableResource) Schema(ctx context.Context, req r
 				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			"content_wo_version": schema.StringAttribute{
-				Description: "Arbitrary value; change it to apply a new content_wo. A write-only value alone never produces a diff.",
+				Description: "Arbitrary value; change it to apply a new content_wo. A write-only value alone never produces a diff. After an import, set it to send content_wo: until then, the value already in Graylog is kept.",
 				Optional:    true,
 			},
 			"reference": schema.StringAttribute{
