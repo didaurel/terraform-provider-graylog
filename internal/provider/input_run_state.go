@@ -44,8 +44,6 @@ var (
 	// after the PUT returns, so a single read could still see the old
 	// state.
 	runStateStableReads = 3
-	// runStateSettleTimeout bounds one wait for a settled state.
-	runStateSettleTimeout = 10 * time.Second
 	// runStateMaxActions bounds how many times start/stop is (re)sent.
 	runStateMaxActions = 3
 	// runStateConfirmDelay is how long a reached state must hold before
@@ -91,24 +89,31 @@ var transientInputStates = map[string]bool{
 // stop request, then start (seen in CI, 2026-12-27). Update waits only
 // for an input that was running: one that was stopped and is absent
 // everywhere is really stopped.
-func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, wantStarted, awaitPresence bool) (states map[string][]client.InputState, reached bool, err error) {
+//
+// deadline (timeouts.create or timeouts.update, counted from the start of
+// the operation) bounds the waits: past it, the last snapshot is returned
+// with reached = false unless the desired state was observed.
+func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, wantStarted, awaitPresence bool, deadline time.Time) (states map[string][]client.InputState, reached bool, err error) {
 	if awaitPresence {
 		if _, err := waitForInputPresence(ctx, c, id); err != nil {
 			return nil, false, err
 		}
 	}
 	for action := 0; ; action++ {
-		states, err = waitForSettledInputState(ctx, c, id)
+		states, err = waitForSettledInputState(ctx, c, id, deadline)
 		if err != nil {
 			return nil, false, err
 		}
 		if inputRunning(states, id) == wantStarted {
+			if !time.Now().Add(runStateConfirmDelay).Before(deadline) {
+				return states, true, nil // no time left to confirm
+			}
 			select {
 			case <-ctx.Done():
 				return states, true, nil
 			case <-time.After(runStateConfirmDelay):
 			}
-			states, err = waitForSettledInputState(ctx, c, id)
+			states, err = waitForSettledInputState(ctx, c, id, deadline)
 			if err != nil {
 				return nil, false, err
 			}
@@ -116,7 +121,7 @@ func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, 
 				return states, true, nil
 			}
 		}
-		if action == runStateMaxActions {
+		if action == runStateMaxActions || !time.Now().Before(deadline) {
 			return states, false, nil
 		}
 		if wantStarted {
@@ -139,10 +144,8 @@ func inputRunning(states map[string][]client.InputState, id string) bool {
 
 // waitForSettledInputState polls the cluster states until id's aggregated
 // state is non-transient and identical for runStateStableReads reads in a
-// row, or runStateSettleTimeout passes (then the last snapshot is
-// returned as is).
-func waitForSettledInputState(ctx context.Context, c inputRunStateClient, id string) (map[string][]client.InputState, error) {
-	deadline := time.Now().Add(runStateSettleTimeout)
+// row, or deadline passes (then the last snapshot is returned as is).
+func waitForSettledInputState(ctx context.Context, c inputRunStateClient, id string, deadline time.Time) (map[string][]client.InputState, error) {
 	var states map[string][]client.InputState
 	last, same := "", 0
 	for {

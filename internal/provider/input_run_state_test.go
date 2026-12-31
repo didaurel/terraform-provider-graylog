@@ -57,10 +57,10 @@ func (f *fakeRunStateClient) StopInputCluster(context.Context, string) error {
 
 func fastRunStatePolling(t *testing.T) {
 	t.Helper()
-	interval, timeout, presence, confirm := runStatePollInterval, runStateSettleTimeout, presenceCheckDelay, runStateConfirmDelay
-	runStatePollInterval, runStateSettleTimeout, presenceCheckDelay, runStateConfirmDelay = time.Millisecond, time.Second, time.Millisecond, time.Millisecond
+	interval, presence, confirm := runStatePollInterval, presenceCheckDelay, runStateConfirmDelay
+	runStatePollInterval, presenceCheckDelay, runStateConfirmDelay = time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
-		runStatePollInterval, runStateSettleTimeout, presenceCheckDelay, runStateConfirmDelay = interval, timeout, presence, confirm
+		runStatePollInterval, presenceCheckDelay, runStateConfirmDelay = interval, presence, confirm
 	})
 }
 
@@ -127,7 +127,7 @@ func TestSettleInputRunState(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := &fakeRunStateClient{queue: tt.queue, lostStarts: tt.lostStarts}
-			states, reached, err := settleInputRunState(context.Background(), c, "in", tt.wantStarted, false)
+			states, reached, err := settleInputRunState(context.Background(), c, "in", tt.wantStarted, false, soon())
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -149,7 +149,7 @@ func TestSettleInputRunState(t *testing.T) {
 func TestWaitForSettledInputStateNeedsStableReads(t *testing.T) {
 	fastRunStatePolling(t)
 	c := &fakeRunStateClient{queue: []string{"RUNNING", "STOPPING", "STARTING", "STARTING", "RUNNING"}}
-	if _, err := waitForSettledInputState(context.Background(), c, "in"); err != nil {
+	if _, err := waitForSettledInputState(context.Background(), c, "in", soon()); err != nil {
 		t.Fatal(err)
 	}
 	// 5 scripted reads, then RUNNING repeated until runStateStableReads.
@@ -343,7 +343,7 @@ func TestAggregateInputState(t *testing.T) {
 func TestSettleInputRunStateCreatedLate(t *testing.T) {
 	fastRunStatePolling(t)
 	c := &fakeRunStateClient{queue: []string{"", "", "", "", "STARTING", "RUNNING"}}
-	states, _, err := settleInputRunState(context.Background(), c, "in", false, true)
+	states, _, err := settleInputRunState(context.Background(), c, "in", false, true, soon())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestSettleInputRunStatePresenceWait(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &fakeRunStateClient{queue: []string{""}}
-			states, _, err := settleInputRunState(context.Background(), c, "in", false, tc.awaitPresence)
+			states, _, err := settleInputRunState(context.Background(), c, "in", false, tc.awaitPresence, soon())
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -396,7 +396,7 @@ func TestSettleInputRunStatePresenceWait(t *testing.T) {
 func TestSettleInputRunStateUpdateAwaitsRestart(t *testing.T) {
 	fastRunStatePolling(t)
 	c := &fakeRunStateClient{queue: []string{"", "", "STARTING", "RUNNING"}}
-	states, reached, err := settleInputRunState(context.Background(), c, "in", true, true)
+	states, reached, err := settleInputRunState(context.Background(), c, "in", true, true, soon())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -409,13 +409,56 @@ func TestSettleInputRunStateUpdateAwaitsRestart(t *testing.T) {
 }
 
 func TestInputRunStateWarning(t *testing.T) {
-	d := inputRunStateWarning("in", true, map[string][]client.InputState{"node-1": {}})
+	d := inputRunStateWarning("in", true, map[string][]client.InputState{"node-1": {}}, 2*time.Minute)
 	if d.Severity() != diag.SeverityWarning {
 		t.Errorf("severity = %v, want warning", d.Severity())
 	}
-	for _, want := range []string{"Input in should be started", "Graylog reports STOPPED"} {
+	for _, want := range []string{"Input in should be started", "Graylog reports STOPPED", "the timeout (2m0s)", "timeouts.update"} {
 		if !strings.Contains(d.Detail(), want) {
 			t.Errorf("detail %q doesn't contain %q", d.Detail(), want)
 		}
+	}
+}
+
+// soon is a deadline the scripted states always settle before.
+func soon() time.Time {
+	return time.Now().Add(time.Second)
+}
+
+// TestSettleInputRunStateDeadline: an input stuck in a transient state
+// stops the wait at the deadline, with reached = false and no start sent
+// (the state never settled).
+func TestSettleInputRunStateDeadline(t *testing.T) {
+	fastRunStatePolling(t)
+	c := &fakeRunStateClient{queue: []string{"STARTING"}}
+	start := time.Now()
+	states, reached, err := settleInputRunState(context.Background(), c, "in", true, false, start.Add(50*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("returned after %s, want soon after the 50ms deadline", elapsed)
+	}
+	if _, state := aggregateInputState(states, "in"); state != "STARTING" {
+		t.Errorf("state = %q, want STARTING", state)
+	}
+	// STARTING counts as running, so the desired state looks reached
+	// and no start is sent; there's no time left to confirm.
+	if !reached || c.starts != 0 {
+		t.Errorf("reached = %v, starts = %d, want true and 0", reached, c.starts)
+	}
+}
+
+// TestSettleInputRunStateDeadlineStopsActions: once the deadline has
+// passed, no further start is sent and reached is false.
+func TestSettleInputRunStateDeadlineStopsActions(t *testing.T) {
+	fastRunStatePolling(t)
+	c := &fakeRunStateClient{queue: []string{""}, lostStarts: 100}
+	_, reached, err := settleInputRunState(context.Background(), c, "in", true, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reached || c.starts != 0 {
+		t.Errorf("reached = %v, starts = %d, want false and 0", reached, c.starts)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -42,20 +43,24 @@ type indexSetResource struct {
 
 // indexSetResourceModel maps the Terraform schema to Go types.
 type indexSetResourceModel struct {
-	ID                     types.String `tfsdk:"id"`
-	Title                  types.String `tfsdk:"title"`
-	Description            types.String `tfsdk:"description"`
-	IndexPrefix            types.String `tfsdk:"index_prefix"`
-	Shards                 types.Int64  `tfsdk:"shards"`
-	Replicas               types.Int64  `tfsdk:"replicas"`
-	IndexAnalyzer          types.String `tfsdk:"index_analyzer"`
-	DeleteIndicesOnDestroy types.Bool   `tfsdk:"delete_indices_on_destroy"`
-	Default                types.Bool   `tfsdk:"default"`
-	Writable               types.Bool   `tfsdk:"writable"`
-	CanBeDefault           types.Bool   `tfsdk:"can_be_default"`
-	CreatedAt              types.String `tfsdk:"created_at"`
+	ID                     types.String   `tfsdk:"id"`
+	Title                  types.String   `tfsdk:"title"`
+	Description            types.String   `tfsdk:"description"`
+	IndexPrefix            types.String   `tfsdk:"index_prefix"`
+	Shards                 types.Int64    `tfsdk:"shards"`
+	Replicas               types.Int64    `tfsdk:"replicas"`
+	IndexAnalyzer          types.String   `tfsdk:"index_analyzer"`
+	DeleteIndicesOnDestroy types.Bool     `tfsdk:"delete_indices_on_destroy"`
+	Default                types.Bool     `tfsdk:"default"`
+	Writable               types.Bool     `tfsdk:"writable"`
+	CanBeDefault           types.Bool     `tfsdk:"can_be_default"`
+	CreatedAt              types.String   `tfsdk:"created_at"`
+	Timeouts               timeouts.Value `tfsdk:"timeouts"`
 	indexSetStrategyModel
 }
+
+// indexSetCreateTimeout is timeouts.create's default.
+const indexSetCreateTimeout = time.Minute
 
 // NewIndexSetResource is the constructor called by the provider
 func NewIndexSetResource() resource.Resource {
@@ -156,6 +161,10 @@ func (r *indexSetResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 		},
 	}
+	resp.Schema.Blocks = map[string]schema.Block{
+		"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true}),
+	}
+	resp.Schema.Description += ". timeouts.create (default 1m) bounds how long creating it waits for Graylog to be able to read the new index set, which can take a moment on a loaded instance."
 	for name, a := range indexSetStrategyResourceAttributes() {
 		resp.Schema.Attributes[name] = a
 	}
@@ -194,6 +203,13 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
+	createTimeout, diags := plan.Timeouts.Create(ctx, indexSetCreateTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	deadline := time.Now().Add(createTimeout)
+
 	created, err := r.client.CreateIndexSet(ctx, indexSet)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -203,7 +219,7 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	readable, err := waitForIndexSet(ctx, r.client, created.ID)
+	readable, err := waitForIndexSet(ctx, r.client, created.ID, deadline)
 	if err != nil {
 		// Store the ID anyway: the index set exists, and losing track of
 		// it would leave an orphan Terraform no longer knows about.
@@ -217,6 +233,9 @@ func (r *indexSetResource) Create(ctx context.Context, req resource.CreateReques
 	}
 	if readable != nil {
 		created = readable
+	} else {
+		resp.Diagnostics.AddWarning("Index set not readable yet",
+			fmt.Sprintf("Index set %s was created, but Graylog still couldn't read it within timeouts.create (%s). Until it can, a plan may show it as missing and want to create it again: wait before applying again, and set a longer timeouts.create on a slow instance.", created.ID, createTimeout))
 	}
 
 	r.mapIndexSetToState(created, &plan)
@@ -345,11 +364,8 @@ type indexSetGetter interface {
 	GetIndexSet(ctx context.Context, id string) (*client.IndexSet, error)
 }
 
-// indexSetReadAttempts × indexSetReadDelay bounds how long Create waits
-// for a new index set to become readable (5s). A variable so unit tests
-// can shrink the delay.
-const indexSetReadAttempts = 25
-
+// indexSetReadDelay is the delay between two reads in waitForIndexSet, a
+// variable so unit tests can shrink it.
 var indexSetReadDelay = 200 * time.Millisecond
 
 // waitForIndexSet polls GET /system/indices/index_sets/{id} until the new
@@ -362,18 +378,18 @@ var indexSetReadDelay = 200 * time.Millisecond
 // only created once Graylog can resolve it.
 //
 // Returns the index set as GET returns it, or nil if it is still not
-// readable once the attempts run out: the caller then keeps the create
-// response, as before this wait existed.
-func waitForIndexSet(ctx context.Context, c indexSetGetter, id string) (*client.IndexSet, error) {
-	for attempt := 1; ; attempt++ {
+// readable at deadline (timeouts.create, counted from the start of
+// Create): the caller then keeps the create response and warns.
+func waitForIndexSet(ctx context.Context, c indexSetGetter, id string, deadline time.Time) (*client.IndexSet, error) {
+	for {
 		indexSet, err := c.GetIndexSet(ctx, id)
-		if err != nil || indexSet != nil || attempt == indexSetReadAttempts {
+		if err != nil || indexSet != nil || !time.Now().Before(deadline) {
 			return indexSet, err
 		}
 		select {
 		case <-ctx.Done():
 			return nil, nil
-		case <-time.After(indexSetReadDelay):
+		case <-time.After(min(indexSetReadDelay, time.Until(deadline))):
 		}
 	}
 }

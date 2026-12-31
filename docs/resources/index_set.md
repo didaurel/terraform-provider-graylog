@@ -3,12 +3,12 @@
 page_title: "graylog_index_set Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a Graylog index set
+  Manages a Graylog index set. timeouts.create (default 1m) bounds how long creating it waits for Graylog to be able to read the new index set, which can take a moment on a loaded instance.
 ---
 
 # graylog_index_set (Resource)
 
-Manages a Graylog index set
+Manages a Graylog index set. timeouts.create (default 1m) bounds how long creating it waits for Graylog to be able to read the new index set, which can take a moment on a loaded instance.
 
 ## Example Usage
 
@@ -98,6 +98,7 @@ resource "graylog_index_set" "app" {
 - `rotation_min_lifetime` (String) `time-size-optimizing` rotation: minimum index lifetime before rotation is considered, as an ISO 8601 duration (e.g. 'P30D').
 - `rotation_period` (String) `time` rotation: how long an index is written to before rotation, as an ISO 8601 duration (e.g. 'P1D', 'PT6H').
 - `rotation_strategy` (String) When to start a new index: one of `count`, `size`, `time`, `time-size-optimizing`. Each strategy has its own attributes, whose descriptions start with the strategy name; setting another strategy's attribute is an error. Not used with `data_tiering`. Defaults to `time-size-optimizing`.
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
@@ -118,6 +119,14 @@ Required:
 Optional:
 
 - `type` (String) Data tiering type. Only `hot_only` is supported (`hot_warm` needs Graylog Enterprise). Defaults to `hot_only`.
+
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import
 

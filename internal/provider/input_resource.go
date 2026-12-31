@@ -15,8 +15,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -60,7 +62,11 @@ type inputResourceModel struct {
 	Started                    types.Bool           `tfsdk:"started"`
 	State                      types.String         `tfsdk:"state"`
 	StaticFields               types.Map            `tfsdk:"static_fields"`
+	Timeouts                   timeouts.Value       `tfsdk:"timeouts"`
 }
+
+// inputTimeout is timeouts.create's and timeouts.update's default.
+const inputTimeout = 2 * time.Minute
 
 // NewInputResource is the constructor called by the provider
 func NewInputResource() resource.Resource {
@@ -200,6 +206,10 @@ func (r *inputResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 			},
 		},
 	}
+	resp.Schema.Blocks = map[string]schema.Block{
+		"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true, Update: true}),
+	}
+	resp.Schema.Description += ". timeouts.create and timeouts.update (default 2m each) bound how long the provider waits for the input to settle in the requested run state: Graylog restarts it after each change."
 }
 
 // ConfigValidators requires secret_configuration_version whenever
@@ -253,6 +263,13 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
+	createTimeout, diags := plan.Timeouts.Create(ctx, inputTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	deadline := time.Now().Add(createTimeout)
+
 	created, err := r.client.CreateInput(ctx, plan.Title.ValueString(), plan.Type.ValueString(), configuration)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -297,7 +314,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 	// is: settleInputRunState waits for those restart cycles to finish,
 	// then (re)sends start/stop only if the settled state is wrong, which
 	// also recovers from TERMINATED (see input_run_state.go).
-	states, reached, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool(), true)
+	states, reached, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool(), true, deadline)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
@@ -306,7 +323,7 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 	if !reached {
-		resp.Diagnostics.Append(inputRunStateWarning(created.ID, plan.Started.ValueBool(), states))
+		resp.Diagnostics.Append(inputRunStateWarning(created.ID, plan.Started.ValueBool(), states, createTimeout))
 	}
 
 	refreshed, err := r.client.GetInput(ctx, created.ID)
@@ -413,6 +430,13 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
+	updateTimeout, diags := plan.Timeouts.Update(ctx, inputTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	deadline := time.Now().Add(updateTimeout)
+
 	// The PUT restarts a running input: skip it when only static_fields
 	// or started change, one restart cycle fewer to race with.
 	settingsChanged, diags := inputSettingsChanged(ctx, plan, state)
@@ -453,7 +477,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// sent during that restart can be lost (see input_run_state.go).
 	// An input that was running gets restarted by the changes above and
 	// can be absent from the cluster states for a moment: wait for it.
-	states, reached, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool(), state.Started.ValueBool())
+	states, reached, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool(), state.Started.ValueBool(), deadline)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
@@ -462,7 +486,7 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 	if !reached {
-		resp.Diagnostics.Append(inputRunStateWarning(state.ID.ValueString(), plan.Started.ValueBool(), states))
+		resp.Diagnostics.Append(inputRunStateWarning(state.ID.ValueString(), plan.Started.ValueBool(), states, updateTimeout))
 	}
 
 	refreshed, err := r.client.GetInput(ctx, state.ID.ValueString())
@@ -497,14 +521,14 @@ func inputSettingsChanged(ctx context.Context, plan, state inputResourceModel) (
 // inputRunStateWarning reports an input left in the wrong run state after
 // settleInputRunState's attempts, instead of letting the next plan show a
 // diff with no explanation.
-func inputRunStateWarning(id string, wantStarted bool, states map[string][]client.InputState) diag.Diagnostic {
+func inputRunStateWarning(id string, wantStarted bool, states map[string][]client.InputState, timeout time.Duration) diag.Diagnostic {
 	want := "stopped"
 	if wantStarted {
 		want = "started"
 	}
 	_, state := aggregateInputState(states, id)
 	return diag.NewWarningDiagnostic("Input not in the requested run state",
-		fmt.Sprintf("Input %s should be %s, but Graylog reports %s after %d start/stop attempts: its own restarts (one per configuration change and per static field) can undo a start or stop. The next plan shows started as it really is, and applying again retries.", id, want, state, runStateMaxActions))
+		fmt.Sprintf("Input %s should be %s, but Graylog reports %s after %d start/stop attempts or the timeout (%s): its own restarts (one per configuration change and per static field) can undo a start or stop, and a slow instance can take longer to settle (raise timeouts.create or timeouts.update). The next plan shows started as it really is, and applying again retries.", id, want, state, runStateMaxActions, timeout))
 }
 
 // Delete removes the input from Graylog

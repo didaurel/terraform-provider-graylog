@@ -12,6 +12,10 @@ FEATURES:
 * New data source `graylog_index_set_template`: finds an index set template by `title` or `id`, with the same attributes as the resource, plus `built_in`. A title several templates share is reported as ambiguous.
 * New data source `graylog_sidecar_configuration`: finds a sidecar configuration by `name` or `id`, with its `collector_id`, `color`, `template` and `tags`.
 
+ENHANCEMENTS:
+
+* `graylog_index_set` and `graylog_input`: new `timeouts` block (`create`, and `update` for inputs; defaults 1m for index sets, 2m for inputs). It bounds how long the provider waits for Graylog to catch up after a change: an index set becoming readable, an input settling in the requested run state. Those waits used to stop after a fixed 5 seconds (index set) or 10 seconds per wait (input), which a loaded instance could exceed; they still end as soon as Graylog has caught up. An index set still unreadable at the deadline now produces a warning instead of passing silently. Other resources don't wait for Graylog, so the provider's per-request `timeout` covers them.
+
 BUG FIXES:
 
 * `graylog_input`: an update could rarely leave a running input stopped, with no error and the next plan wanting to start it. Graylog restarts the input on its own for each change (the input itself, then each static field added or deleted), and the provider could check the run state between two of those restarts. Update now leaves out the request that restarts the input when only `static_fields` or `started` change, waits for a running input to show up again after its restarts, and checks again about a second after the desired state is reached. If the input still isn't in the requested state after a few attempts, a warning now says so.

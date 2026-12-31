@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -280,7 +281,7 @@ func TestLegacyDefaultModifier(t *testing.T) {
 			IndexPrefix: types.StringNull(), Shards: types.Int64Null(), Replicas: types.Int64Null(),
 			IndexAnalyzer: types.StringNull(), DeleteIndicesOnDestroy: types.BoolNull(), Default: types.BoolNull(),
 			Writable: types.BoolNull(), CanBeDefault: types.BoolNull(), CreatedAt: types.StringNull(),
-			indexSetStrategyModel: m,
+			indexSetStrategyModel: m, Timeouts: nullTimeouts(timeouts.Opts{Create: true}),
 		}
 		if diags := plan.Set(ctx, model); diags.HasError() {
 			t.Fatal(diags)
@@ -360,6 +361,7 @@ func TestIndexSetSchemaEmbedsStrategies(t *testing.T) {
 			IndexAnalyzer: types.StringValue("standard"), DeleteIndicesOnDestroy: types.BoolNull(),
 			Default: types.BoolValue(false), Writable: types.BoolValue(true), CanBeDefault: types.BoolValue(true),
 			CreatedAt: types.StringValue("2026-12-28T00:00:00Z"), indexSetStrategyModel: strategies,
+			Timeouts: nullTimeouts(timeouts.Opts{Create: true}),
 		}
 		if diags := state.Set(ctx, in); diags.HasError() {
 			t.Fatal(diags)
@@ -400,4 +402,16 @@ func TestIndexSetSchemaEmbedsStrategies(t *testing.T) {
 			t.Errorf("resource schema has no %s", name)
 		}
 	}
+}
+
+// nullTimeouts is an unset timeouts block, as a configuration without one
+// gives: the zero timeouts.Value has no attribute types.
+func nullTimeouts(opts timeouts.Opts) timeouts.Value {
+	attrTypes := map[string]attr.Type{}
+	for name, set := range map[string]bool{"create": opts.Create, "read": opts.Read, "update": opts.Update, "delete": opts.Delete} {
+		if set {
+			attrTypes[name] = types.StringType
+		}
+	}
+	return timeouts.Value{Object: types.ObjectNull(attrTypes)}
 }
