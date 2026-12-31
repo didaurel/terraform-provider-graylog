@@ -17,7 +17,8 @@ import (
 // and two parameters, installs it, and goes through the life cycle:
 // missing parameter, import, uninstall_on_destroy updated in place,
 // parameters giving the same values updated in place, an invalid value
-// refused at plan time, an import block leaving the defaults out, a content
+// refused at plan time, an import block leaving the defaults out, a secret
+// in parameters_wo, then a new version of it, a content
 // change without a new rev refused, then a new rev, which reinstalls (and
 // forgets the imported copy, which doesn't uninstall).
 func TestAccContentPack(t *testing.T) {
@@ -43,6 +44,7 @@ resource "graylog_content_pack" "test" {
     parameters = [
       { name = "suffix", title = "Suffix", description = "A string with a default", type = "string", default_value = "x" },
       { name = "count", title = "Count", description = "An integer without a default", type = "integer" },
+      { name = "token", title = "Token", description = "A secret with an empty default", type = "string", default_value = "" },
     ]
     entities = [{
       v           = "1"
@@ -64,6 +66,21 @@ resource "graylog_content_pack_installation" "test" {
   comment    = "tf-acc"
 %s}
 `, parameters, extra)
+	}
+	installedToken := func(want string) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			inst, err := testAccClient().GetContentPackInstallation(context.Background(), packID, s.RootModule().Resources[installation].Primary.ID)
+			if err != nil || inst == nil {
+				return fmt.Errorf("installation not found (%v)", err)
+			}
+			if got := inst.Parameters["token"].Value; got != want {
+				return fmt.Errorf("installed token = %v, want %q", got, want)
+			}
+			return nil
+		}
+	}
+	secret := func(token, version string) string {
+		return fmt.Sprintf("  parameters_wo         = { token = %q }\n  parameters_wo_version = %q\n", token, version)
 	}
 	grokPattern := func(want string) resource.TestCheckFunc {
 		return func(s *terraform.State) error {
@@ -184,6 +201,33 @@ resource "graylog_content_pack_installation" "imported" {
 					resource.TestCheckNoResourceAttr("graylog_content_pack_installation.imported", "parameters.suffix"),
 					grokPattern("[a-z]+"),
 				),
+			},
+			{
+				// A secret from parameters_wo, installed at its default
+				// until now: reinstalls, and stays out of the state. The
+				// imported copy, which the reinstall orphans, is dropped.
+				Config: testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3" }`, secret("s3cret", "1")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(installation, plancheck.ResourceActionReplace)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(installation, "parameters.token"),
+					resource.TestCheckNoResourceAttr(installation, "parameters_wo.%"),
+					resource.TestCheckResourceAttr(installation, "parameters_wo_version", "1"),
+					installedToken("s3cret"),
+				),
+			},
+			{
+				// A new version installs the new secret.
+				Config: testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3" }`, secret("other", "2")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(installation, plancheck.ResourceActionReplace)},
+				},
+				Check: installedToken("other"),
+			},
+			{
+				Config:      testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3", token = "x" }`, secret("other", "2")),
+				ExpectError: regexp.MustCompile(`Set\s+each\s+parameter\s+in\s+only\s+one\s+of\s+parameters\s+and\s+parameters_wo:\s+token`),
 			},
 			{
 				Config:      testAccProviderConfig() + pack(1, "[0-9]+") + install(`{ count = "3" }`, ""),
