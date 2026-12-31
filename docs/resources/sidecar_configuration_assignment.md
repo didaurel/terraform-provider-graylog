@@ -3,12 +3,12 @@
 page_title: "graylog_sidecar_configuration_assignment Resource - graylog"
 subcategory: ""
 description: |-
-  Assigns a sidecar configuration to one sidecar, in addition to the sidecars graylog_sidecar_configuration's tags select. The sidecar must have registered with Graylog: Graylog can't assign to a node ID it doesn't know yet. Other manual assignments of the sidecar, such as ones made in the web interface, are left as they are. If the configuration is also assigned through tags, destroying this resource doesn't remove that assignment. Imported with <node_id>/<configuration_id>.
+  Assigns a sidecar configuration to one sidecar, in addition to the sidecars graylog_sidecar_configuration's tags select. The sidecar must have registered with Graylog: Graylog can't assign to a node ID it doesn't know yet. Other manual assignments of the sidecar, such as ones made in the web interface, are left as they are. If the configuration is also assigned through tags, destroying this resource doesn't remove that assignment. Graylog only replaces a sidecar's manual assignments as a whole: the provider serializes the changes to one sidecar within a run, but two runs changing the same sidecar at the same time (e.g. from two workspaces) can overwrite each other's assignments. Imported with <node_id>/<configuration_id>.
 ---
 
 # graylog_sidecar_configuration_assignment (Resource)
 
-Assigns a sidecar configuration to one sidecar, in addition to the sidecars graylog_sidecar_configuration's tags select. The sidecar must have registered with Graylog: Graylog can't assign to a node ID it doesn't know yet. Other manual assignments of the sidecar, such as ones made in the web interface, are left as they are. If the configuration is also assigned through tags, destroying this resource doesn't remove that assignment. Imported with <node_id>/<configuration_id>.
+Assigns a sidecar configuration to one sidecar, in addition to the sidecars graylog_sidecar_configuration's tags select. The sidecar must have registered with Graylog: Graylog can't assign to a node ID it doesn't know yet. Other manual assignments of the sidecar, such as ones made in the web interface, are left as they are. If the configuration is also assigned through tags, destroying this resource doesn't remove that assignment. Graylog only replaces a sidecar's manual assignments as a whole: the provider serializes the changes to one sidecar within a run, but two runs changing the same sidecar at the same time (e.g. from two workspaces) can overwrite each other's assignments. Imported with <node_id>/<configuration_id>.
 
 ## Example Usage
 

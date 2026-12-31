@@ -59,10 +59,17 @@ func toV0Config(t *testing.T, hcl, resourceType string, renames map[string]strin
 // testAccMigrationSteps creates the resource with 0.1.x using v0Config,
 // then checks this provider plans no change with newConfig.
 func testAccMigrationSteps(v0Config, newConfig string, checks ...resource.TestCheckFunc) []resource.TestStep {
+	return testAccMigrationStepsFrom(testAccV0Providers, v0Config, newConfig, checks...)
+}
+
+// testAccMigrationStepsFrom creates the resource with the given released
+// provider using oldConfig, then checks this provider plans no change with
+// newConfig.
+func testAccMigrationStepsFrom(released map[string]resource.ExternalProvider, oldConfig, newConfig string, checks ...resource.TestCheckFunc) []resource.TestStep {
 	return []resource.TestStep{
 		{
-			ExternalProviders: testAccV0Providers,
-			Config:            testAccProviderConfig() + v0Config,
+			ExternalProviders: released,
+			Config:            testAccProviderConfig() + oldConfig,
 		},
 		{
 			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -143,6 +150,26 @@ func TestAccMigrationV0IndexSet(t *testing.T) {
 		Steps: testAccMigrationSteps(cfg, cfg,
 			resource.TestCheckResourceAttrSet("graylog_index_set.test", "created_at"),
 			resource.TestCheckNoResourceAttr("graylog_index_set.test", "creation_date"),
+		),
+	})
+}
+
+// TestAccMigrationV04IndexSet: 0.5.0 reworked graylog_index_set's
+// rotation and retention (every strategy, data tiering) without a schema
+// version bump. An index set created with 0.4.0's attributes must plan no
+// change.
+func TestAccMigrationV04IndexSet(t *testing.T) {
+	title := acctest.RandomWithPrefix("tf-acc-mig04-indexset")
+	cfg := testAccIndexSetResourceConfig(title, title, "Created by a migration test", 20)
+	name := "graylog_index_set.test"
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		Steps: testAccMigrationStepsFrom(map[string]resource.ExternalProvider{
+			"graylog": {Source: "didaurel/graylog", VersionConstraint: "0.4.0"},
+		}, cfg, cfg,
+			resource.TestCheckResourceAttr(name, "rotation_min_lifetime", "P30D"),
+			resource.TestCheckResourceAttr(name, "rotation_max_lifetime", "P40D"),
+			resource.TestCheckResourceAttr(name, "max_number_of_indices", "20"),
 		),
 	})
 }

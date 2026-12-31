@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
 
@@ -82,5 +85,51 @@ func TestParameterString(t *testing.T) {
 		if got := parameterString(v); got != want {
 			t.Errorf("parameterString(%v) = %q, want %q", v, got, want)
 		}
+	}
+}
+
+func TestSameParameterValues(t *testing.T) {
+	pack := map[string]any{"parameters": []any{
+		map[string]any{"name": "port", "type": "integer", "default_value": float64(5044)},
+		map[string]any{"name": "host", "type": "string"},
+		map[string]any{"name": "ratio", "type": "double", "default_value": 0.5},
+	}}
+	imported := map[string]string{"port": "5044", "host": "h", "ratio": "0.5"}
+	for _, tc := range []struct {
+		name string
+		a, b map[string]string
+		want bool
+	}{
+		{"defaults left out", imported, map[string]string{"host": "h"}, true},
+		{"default written out", map[string]string{"host": "h"}, map[string]string{"host": "h", "port": "5044"}, true},
+		{"same number, other spelling", map[string]string{"host": "h", "ratio": "0.5"}, map[string]string{"host": "h", "ratio": "0.50"}, true},
+		{"other value", imported, map[string]string{"host": "h", "port": "5045"}, false},
+		{"default left out, value differed", map[string]string{"host": "h", "port": "1"}, map[string]string{"host": "h"}, false},
+		{"parameter without a default changed", map[string]string{"host": "h"}, map[string]string{"host": "g"}, false},
+		{"parameter without a default left out", map[string]string{"host": "h"}, map[string]string{}, false},
+		{"unknown parameter", map[string]string{"host": "h"}, map[string]string{"host": "h", "other": "1"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameParameterValues(pack, tc.a, tc.b); got != tc.want {
+				t.Errorf("sameParameterValues(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestKnownParameters(t *testing.T) {
+	m := types.MapValueMust(types.StringType, map[string]attr.Value{"a": types.StringValue("1")})
+	if got, ok := knownParameters(m); !ok || got["a"] != "1" || len(got) != 1 {
+		t.Errorf("knownParameters(known) = %v, %v", got, ok)
+	}
+	if got, ok := knownParameters(types.MapNull(types.StringType)); !ok || len(got) != 0 {
+		t.Errorf("knownParameters(null) = %v, %v, want empty, true", got, ok)
+	}
+	if _, ok := knownParameters(types.MapUnknown(types.StringType)); ok {
+		t.Error("knownParameters(unknown) is known")
+	}
+	partial := types.MapValueMust(types.StringType, map[string]attr.Value{"a": types.StringUnknown()})
+	if _, ok := knownParameters(partial); ok {
+		t.Error("knownParameters(unknown element) is known")
 	}
 }

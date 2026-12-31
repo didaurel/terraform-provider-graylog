@@ -15,9 +15,11 @@ import (
 
 // TestAccContentPack uploads a content pack with one grok pattern entity
 // and two parameters, installs it, and goes through the life cycle:
-// missing parameter, import, uninstall_on_destroy updated in place, a
-// content change without a new rev refused, then a new rev, which
-// reinstalls.
+// missing parameter, import, uninstall_on_destroy updated in place,
+// parameters giving the same values updated in place, an invalid value
+// refused at plan time, an import block leaving the defaults out, a content
+// change without a new rev refused, then a new rev, which reinstalls (and
+// forgets the imported copy, which doesn't uninstall).
 func TestAccContentPack(t *testing.T) {
 	suffix := acctest.RandString(8)
 	packID := "tf-acc-pack-" + suffix
@@ -139,6 +141,49 @@ resource "graylog_content_pack_installation" "test" {
 				// Back to true, so that the replacement below uninstalls.
 				Config: testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3" }`, ""),
 				Check:  resource.TestCheckResourceAttr(installation, "uninstall_on_destroy", "true"),
+			},
+			{
+				// Writing out a default gives the same values: in place.
+				Config: testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3", suffix = "x" }`, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(installation, plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.TestCheckResourceAttr(installation, "parameters.suffix", "x"),
+			},
+			{
+				// Refused at plan time, before anything is uninstalled.
+				Config:      testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "three" }`, ""),
+				ExpectError: regexp.MustCompile(`"three"\s+is\s+not\s+an\s+integer`),
+			},
+			{
+				// An import block for the same installation, configured
+				// without the default: the import holds every parameter,
+				// but only updates in place. Both resources leave out suffix.
+				Config: testAccProviderConfig() + pack(1, "[a-z]+") + install(`{ count = "3" }`, "") + `
+import {
+  to = graylog_content_pack_installation.imported
+  id = "${graylog_content_pack.test.pack_id}/${graylog_content_pack_installation.test.id}"
+}
+
+resource "graylog_content_pack_installation" "imported" {
+  pack_id              = graylog_content_pack.test.pack_id
+  rev                  = graylog_content_pack.test.rev
+  parameters           = { count = "3" }
+  comment              = "tf-acc"
+  uninstall_on_destroy = false
+}
+`,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(installation, plancheck.ResourceActionUpdate),
+						plancheck.ExpectResourceAction("graylog_content_pack_installation.imported", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("graylog_content_pack_installation.imported", "id", installation, "id"),
+					resource.TestCheckNoResourceAttr("graylog_content_pack_installation.imported", "parameters.suffix"),
+					grokPattern("[a-z]+"),
+				),
 			},
 			{
 				Config:      testAccProviderConfig() + pack(1, "[0-9]+") + install(`{ count = "3" }`, ""),

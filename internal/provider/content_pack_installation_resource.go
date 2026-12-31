@@ -2,7 +2,9 @@
 // Graylog content pack revision
 //
 // Installing creates the revision's entities. Graylog can't change an
-// installation, so any change reinstalls (uninstall, then install).
+// installation, so any change of the values installed reinstalls
+// (uninstall, then install); ModifyPlan compares the parameters with the
+// defaults filled in.
 // Uninstalling deletes the entities the installation created, except the
 // ones it found already there or another installation uses; with
 // uninstall_on_destroy = false, destroying only forgets the installation.
@@ -29,7 +31,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -42,6 +43,7 @@ var (
 	_ resource.Resource                = &contentPackInstallationResource{}
 	_ resource.ResourceWithConfigure   = &contentPackInstallationResource{}
 	_ resource.ResourceWithImportState = &contentPackInstallationResource{}
+	_ resource.ResourceWithModifyPlan  = &contentPackInstallationResource{}
 )
 
 type contentPackInstallationResource struct {
@@ -76,7 +78,7 @@ func (r *contentPackInstallationResource) Metadata(ctx context.Context, req reso
 func (r *contentPackInstallationResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). " +
-			"Graylog can't change an installation: any change but uninstall_on_destroy uninstalls and installs again, which recreates the entities with new IDs. " +
+			"Graylog can't change an installation: changing pack_id, rev, comment or a parameter's value uninstalls and installs again, which recreates the entities with new IDs. " +
 			"Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, " +
 			"but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.",
 		Attributes: map[string]schema.Attribute{
@@ -98,10 +100,12 @@ func (r *contentPackInstallationResource) Schema(ctx context.Context, req resour
 			"parameters": schema.MapAttribute{
 				Description: "Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type " +
 					"(string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. " +
-					"After an import, this holds every parameter's value, defaults included.",
-				ElementType:   types.StringType,
-				Optional:      true,
-				PlanModifiers: []planmodifier.Map{mapplanmodifier.RequiresReplace()},
+					"A change that gives every parameter the same value, such as leaving out or setting a parameter to its default, doesn't reinstall. " +
+					"After an import, this holds every parameter's value, defaults included, and the configuration can leave the defaults out.",
+				ElementType: types.StringType,
+				Optional:    true,
+				// No RequiresReplace: ModifyPlan reinstalls only when a value
+				// actually changes.
 			},
 			"comment": schema.StringAttribute{
 				Description:   "Comment Graylog stores with the installation. Defaults to \"\".",
@@ -337,7 +341,100 @@ func (r *contentPackInstallationResource) Read(ctx context.Context, req resource
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Update only changes uninstall_on_destroy: everything else reinstalls.
+// ModifyPlan checks the parameters against the revision at plan time, so
+// that a mistake doesn't uninstall before failing, reinstalls only when a
+// parameter's value actually changes (not when a default is left out or
+// written out), and warns about any reinstall.
+func (r *contentPackInstallationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan contentPackInstallationModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	var state *contentPackInstallationModel
+	if !req.State.Raw.IsNull() {
+		state = &contentPackInstallationModel{}
+		resp.Diagnostics.Append(req.State.Get(ctx, state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+	sameRevision := state != nil && state.PackID.Equal(plan.PackID) && state.Rev.Equal(plan.Rev)
+	parametersChanged := sameRevision && !state.Parameters.Equal(plan.Parameters)
+	values, known := knownParameters(plan.Parameters)
+	replaceParameters := parametersChanged
+	if r.client != nil && known && !plan.PackID.IsUnknown() && !plan.Rev.IsUnknown() && (!sameRevision || parametersChanged) {
+		packID, rev := plan.PackID.ValueString(), plan.Rev.ValueInt64()
+		pack, err := r.client.GetContentPack(ctx, packID, rev)
+		if err != nil {
+			resp.Diagnostics.AddError("Error reading content pack", fmt.Sprintf("Could not read content pack %s rev %d: %s", packID, rev, err))
+			return
+		}
+		// A revision not uploaded yet is checked at apply time.
+		if pack != nil {
+			if _, err := contentPackParameters(pack, values); err != nil {
+				resp.Diagnostics.AddAttributeError(path.Root("parameters"), "Invalid content pack parameters", fmt.Sprintf("Content pack %s rev %d: %s.", packID, rev, err))
+				return
+			}
+			if parametersChanged {
+				old, _ := knownParameters(state.Parameters)
+				replaceParameters = !sameParameterValues(pack, old, values)
+			}
+		}
+	}
+	if replaceParameters {
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("parameters"))
+	}
+	if state != nil && (!sameRevision || replaceParameters || !state.Comment.Equal(plan.Comment)) {
+		resp.Diagnostics.AddWarning("Content pack reinstalled",
+			fmt.Sprintf("Installation %s of content pack %s is uninstalled, then installed again: Graylog deletes the entities it created, "+
+				"with what was added to them since, and creates them again with new IDs.", state.ID.ValueString(), state.PackID.ValueString()))
+	}
+}
+
+// knownParameters returns the values of a parameters map, and false if the
+// map or one of its values isn't known yet.
+func knownParameters(m types.Map) (map[string]string, bool) {
+	if m.IsUnknown() {
+		return nil, false
+	}
+	values := make(map[string]string, len(m.Elements()))
+	for name, v := range m.Elements() {
+		s, ok := v.(types.String)
+		if !ok || s.IsUnknown() {
+			return nil, false
+		}
+		values[name] = s.ValueString()
+	}
+	return values, true
+}
+
+// sameParameterValues tells whether two sets of parameter values install
+// the revision the same way, defaults filled in and values converted.
+func sameParameterValues(pack map[string]any, a, b map[string]string) bool {
+	ra, err := contentPackParameters(pack, a)
+	if err != nil {
+		return false
+	}
+	rb, err := contentPackParameters(pack, b)
+	if err != nil || len(ra) != len(rb) {
+		return false
+	}
+	for name, v := range ra {
+		w, ok := rb[name]
+		if !ok || parameterString(v) != parameterString(w) {
+			return false
+		}
+	}
+	return true
+}
+
+// Update only stores the plan: Graylog can't change an installation, and
+// ModifyPlan reinstalls for every change but uninstall_on_destroy and
+// parameters giving the same values.
 func (r *contentPackInstallationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan contentPackInstallationModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
