@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 (Unreleased)
+
+BUG FIXES:
+
+* `graylog_input`: an update could rarely leave a running input stopped, with no error and the next plan wanting to start it. Graylog restarts the input on its own for each change (the input itself, then each static field added or deleted), and the provider could check the run state between two of those restarts. Update now leaves out the request that restarts the input when only `static_fields` or `started` change, waits for a running input to show up again after its restarts, and checks again about a second after the desired state is reached. If the input still isn't in the requested state after a few attempts, a warning now says so.
+
 ## 0.5.0 (December 31, 2026)
 
 FEATURES:

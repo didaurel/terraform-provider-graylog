@@ -48,6 +48,10 @@ var (
 	runStateSettleTimeout = 10 * time.Second
 	// runStateMaxActions bounds how many times start/stop is (re)sent.
 	runStateMaxActions = 3
+	// runStateConfirmDelay is how long a reached state must hold before
+	// settleInputRunState trusts it (a late restart cycle can still undo
+	// it).
+	runStateConfirmDelay = time.Second
 )
 
 // transientInputStates are Graylog IOState values an input only passes
@@ -63,38 +67,57 @@ var transientInputStates = map[string]bool{
 }
 
 // settleInputRunState brings input id to wantStarted and returns the last
-// observed cluster states, for aggregateInputState. Running means present
-// on a node in a state other than STOPPED/TERMINATED; a FAILED or
-// INVALID_CONFIGURATION input counts as "started" too (sending start again
-// would not fix it, and state reports it). If the input still isn't in
-// the desired state after runStateMaxActions attempts, the last snapshot
-// is returned without error: state shows the truth, and the next Read
-// reports started as it really is.
+// observed cluster states, for aggregateInputState, and whether the input
+// ended in the desired state. Running means present on a node in a state
+// other than STOPPED/TERMINATED; a FAILED or INVALID_CONFIGURATION input
+// counts as "started" too (sending start again would not fix it, and
+// state reports it).
 //
-// awaitPresence (Create) first waits for id to appear in the cluster
-// states (waitForInputPresence): Graylog starts every new input on its
-// own, but it can be absent for a moment first, and absent reads as
-// STOPPED. Without that wait, an input created with started = false
-// could look settled and stopped, get no stop request, then start
-// (seen in CI, 2026-12-27). Update doesn't wait: an existing input
-// absent everywhere is really stopped.
-func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, wantStarted, awaitPresence bool) (map[string][]client.InputState, error) {
+// Once the desired state is reached, it is confirmed after
+// runStateConfirmDelay: an Update can fire several restart cycles back to
+// back (the PUT, then one per static field added or deleted), and a late
+// one can still leave the input stopped or TERMINATED after the state
+// looked settled (seen in CI, 2026-12-31). If the confirmation fails, the
+// loop goes on, within the same runStateMaxActions budget. Once that is
+// spent, the last snapshot is returned with reached = false and no error:
+// the caller warns, state shows the truth, and the next Read reports
+// started as it really is.
+//
+// awaitPresence first waits for id to appear in the cluster states
+// (waitForInputPresence): absent reads as STOPPED, but an input Graylog is
+// (re)starting can be absent for a moment. Create always waits: Graylog
+// starts every new input on its own, and without the wait an input
+// created with started = false could look settled and stopped, get no
+// stop request, then start (seen in CI, 2026-12-27). Update waits only
+// for an input that was running: one that was stopped and is absent
+// everywhere is really stopped.
+func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, wantStarted, awaitPresence bool) (states map[string][]client.InputState, reached bool, err error) {
 	if awaitPresence {
 		if _, err := waitForInputPresence(ctx, c, id); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	var states map[string][]client.InputState
 	for action := 0; ; action++ {
-		var err error
 		states, err = waitForSettledInputState(ctx, c, id)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		_, state := aggregateInputState(states, id)
-		running := state != "STOPPED" && state != "TERMINATED"
-		if running == wantStarted || action == runStateMaxActions {
-			return states, nil
+		if inputRunning(states, id) == wantStarted {
+			select {
+			case <-ctx.Done():
+				return states, true, nil
+			case <-time.After(runStateConfirmDelay):
+			}
+			states, err = waitForSettledInputState(ctx, c, id)
+			if err != nil {
+				return nil, false, err
+			}
+			if inputRunning(states, id) == wantStarted {
+				return states, true, nil
+			}
+		}
+		if action == runStateMaxActions {
+			return states, false, nil
 		}
 		if wantStarted {
 			err = c.StartInputCluster(ctx, id)
@@ -102,9 +125,16 @@ func settleInputRunState(ctx context.Context, c inputRunStateClient, id string, 
 			err = c.StopInputCluster(ctx, id)
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
+}
+
+// inputRunning reports whether id runs somewhere, in settleInputRunState's
+// sense: present in a state other than STOPPED/TERMINATED.
+func inputRunning(states map[string][]client.InputState, id string) bool {
+	_, state := aggregateInputState(states, id)
+	return state != "STOPPED" && state != "TERMINATED"
 }
 
 // waitForSettledInputState polls the cluster states until id's aggregated

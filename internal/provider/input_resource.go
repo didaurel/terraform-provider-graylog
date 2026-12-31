@@ -297,13 +297,16 @@ func (r *inputResource) Create(ctx context.Context, req resource.CreateRequest, 
 	// is: settleInputRunState waits for those restart cycles to finish,
 	// then (re)sends start/stop only if the settled state is wrong, which
 	// also recovers from TERMINATED (see input_run_state.go).
-	states, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool(), true)
+	states, reached, err := settleInputRunState(ctx, r.client, created.ID, plan.Started.ValueBool(), true)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
 			fmt.Sprintf("Input %s was created but its run state could not be set: %s", created.ID, err),
 		)
 		return
+	}
+	if !reached {
+		resp.Diagnostics.Append(inputRunStateWarning(created.ID, plan.Started.ValueBool(), states))
 	}
 
 	refreshed, err := r.client.GetInput(ctx, created.ID)
@@ -410,13 +413,22 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
-	_, err = r.client.UpdateInput(ctx, state.ID.ValueString(), plan.Title.ValueString(), plan.Type.ValueString(), configuration)
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error updating input",
-			fmt.Sprintf("Could not update input %s: %s", state.ID.ValueString(), err),
-		)
+	// The PUT restarts a running input: skip it when only static_fields
+	// or started change, one restart cycle fewer to race with.
+	settingsChanged, diags := inputSettingsChanged(ctx, plan, state)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
+	}
+	if settingsChanged {
+		_, err = r.client.UpdateInput(ctx, state.ID.ValueString(), plan.Title.ValueString(), plan.Type.ValueString(), configuration)
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error updating input",
+				fmt.Sprintf("Could not update input %s: %s", state.ID.ValueString(), err),
+			)
+			return
+		}
 	}
 
 	oldStaticFields, diags := extractStringMap(ctx, state.StaticFields)
@@ -439,13 +451,18 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// TERMINATED even when the desired started value never changed.
 	// The PUT above also restarts a running input asynchronously: a start
 	// sent during that restart can be lost (see input_run_state.go).
-	states, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool(), false)
+	// An input that was running gets restarted by the changes above and
+	// can be absent from the cluster states for a moment: wait for it.
+	states, reached, err := settleInputRunState(ctx, r.client, state.ID.ValueString(), plan.Started.ValueBool(), state.Started.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error changing input run state",
 			fmt.Sprintf("Could not change run state for input %s: %s", state.ID.ValueString(), err),
 		)
 		return
+	}
+	if !reached {
+		resp.Diagnostics.Append(inputRunStateWarning(state.ID.ValueString(), plan.Started.ValueBool(), states))
 	}
 
 	refreshed, err := r.client.GetInput(ctx, state.ID.ValueString())
@@ -464,6 +481,30 @@ func (r *inputResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	_, currentState := aggregateInputState(states, state.ID.ValueString())
 	plan.State = types.StringValue(currentState)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// inputSettingsChanged reports whether the PUT /system/inputs/{id} is
+// needed: title, type, configuration (compared as JSON) or
+// secret_configuration_version changed.
+func inputSettingsChanged(ctx context.Context, plan, state inputResourceModel) (bool, diag.Diagnostics) {
+	if !plan.Title.Equal(state.Title) || !plan.Type.Equal(state.Type) || !plan.SecretConfigurationVersion.Equal(state.SecretConfigurationVersion) {
+		return true, nil
+	}
+	same, diags := plan.Configuration.StringSemanticEquals(ctx, state.Configuration)
+	return !same, diags
+}
+
+// inputRunStateWarning reports an input left in the wrong run state after
+// settleInputRunState's attempts, instead of letting the next plan show a
+// diff with no explanation.
+func inputRunStateWarning(id string, wantStarted bool, states map[string][]client.InputState) diag.Diagnostic {
+	want := "stopped"
+	if wantStarted {
+		want = "started"
+	}
+	_, state := aggregateInputState(states, id)
+	return diag.NewWarningDiagnostic("Input not in the requested run state",
+		fmt.Sprintf("Input %s should be %s, but Graylog reports %s after %d start/stop attempts: its own restarts (one per configuration change and per static field) can undo a start or stop. The next plan shows started as it really is, and applying again retries.", id, want, state, runStateMaxActions))
 }
 
 // Delete removes the input from Graylog

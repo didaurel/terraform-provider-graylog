@@ -227,6 +227,12 @@ jobs:
           GRAYLOG_ENDPOINT: "http://localhost:9000/api"
           GRAYLOG_TOKEN: ${{ steps.token.outputs.token }}
         run: go test -v -cover ./... -timeout 30m
+      # Graylog's own log explains server-side races (e.g. an input's
+      # restart cycles, InputStateListener lines) the test output can't.
+      - name: Graylog logs
+        if: failure()
+        working-directory: testacc
+        run: docker compose logs --no-color --timestamps --tail 3000 graylog
       - name: Stop Graylog stack
         if: always()
         working-directory: testacc

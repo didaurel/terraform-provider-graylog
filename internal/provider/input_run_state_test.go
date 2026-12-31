@@ -4,9 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 
 	"github.com/didaurel/terraform-provider-graylog/internal/client"
 )
@@ -54,10 +57,10 @@ func (f *fakeRunStateClient) StopInputCluster(context.Context, string) error {
 
 func fastRunStatePolling(t *testing.T) {
 	t.Helper()
-	interval, timeout, presence := runStatePollInterval, runStateSettleTimeout, presenceCheckDelay
-	runStatePollInterval, runStateSettleTimeout, presenceCheckDelay = time.Millisecond, time.Second, time.Millisecond
+	interval, timeout, presence, confirm := runStatePollInterval, runStateSettleTimeout, presenceCheckDelay, runStateConfirmDelay
+	runStatePollInterval, runStateSettleTimeout, presenceCheckDelay, runStateConfirmDelay = time.Millisecond, time.Second, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
-		runStatePollInterval, runStateSettleTimeout, presenceCheckDelay = interval, timeout, presence
+		runStatePollInterval, runStateSettleTimeout, presenceCheckDelay, runStateConfirmDelay = interval, timeout, presence, confirm
 	})
 }
 
@@ -71,6 +74,7 @@ func TestSettleInputRunState(t *testing.T) {
 		wantState   string
 		wantStarts  int
 		wantStops   int
+		unreached   bool
 	}{
 		{
 			name:  "already running after the PUT's restart: nothing sent",
@@ -95,7 +99,19 @@ func TestSettleInputRunState(t *testing.T) {
 		{
 			name:  "every start lost: bounded, reports the truth",
 			queue: []string{""}, lostStarts: 100, wantStarted: true,
-			wantState: "STOPPED", wantStarts: runStateMaxActions,
+			wantState: "STOPPED", wantStarts: runStateMaxActions, unreached: true,
+		},
+		{
+			// A late restart cycle undoes the reached state: the
+			// confirmation catches it and start is sent.
+			name:  "running, then TERMINATED by a late restart: confirmed, restarted",
+			queue: []string{"RUNNING", "RUNNING", "RUNNING", "STOPPING", "TERMINATED"}, wantStarted: true,
+			wantState: "RUNNING", wantStarts: 1,
+		},
+		{
+			name:  "stopped, then started again by a late restart: stopped again",
+			queue: []string{"", "", "", "STARTING", "RUNNING"}, wantStarted: false,
+			wantState: "STOPPED", wantStops: 1,
 		},
 		{
 			name:  "running, stop wanted",
@@ -111,9 +127,12 @@ func TestSettleInputRunState(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := &fakeRunStateClient{queue: tt.queue, lostStarts: tt.lostStarts}
-			states, err := settleInputRunState(context.Background(), c, "in", tt.wantStarted, false)
+			states, reached, err := settleInputRunState(context.Background(), c, "in", tt.wantStarted, false)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+			if reached == tt.unreached {
+				t.Errorf("reached = %v, want %v", reached, !tt.unreached)
 			}
 			if _, state := aggregateInputState(states, "in"); state != tt.wantState {
 				t.Errorf("state = %q, want %q", state, tt.wantState)
@@ -324,7 +343,7 @@ func TestAggregateInputState(t *testing.T) {
 func TestSettleInputRunStateCreatedLate(t *testing.T) {
 	fastRunStatePolling(t)
 	c := &fakeRunStateClient{queue: []string{"", "", "", "", "STARTING", "RUNNING"}}
-	states, err := settleInputRunState(context.Background(), c, "in", false, true)
+	states, _, err := settleInputRunState(context.Background(), c, "in", false, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -337,10 +356,11 @@ func TestSettleInputRunStateCreatedLate(t *testing.T) {
 }
 
 // TestSettleInputRunStatePresenceWait checks the presence wait's bounds:
-// on Create it gives up after maxPresenceCheckAttempts (an input that
-// never appears is then settled as before: really stopped), and Update
-// doesn't wait at all, since an existing input absent everywhere is
-// really stopped.
+// with awaitPresence (Create, or Update of a running input) it gives up
+// after maxPresenceCheckAttempts (an input that never appears is then
+// settled as before: really stopped); without it (Update of a stopped
+// input) it doesn't wait at all. Either way the reached state is settled
+// twice: once, then again for the confirmation.
 func TestSettleInputRunStatePresenceWait(t *testing.T) {
 	fastRunStatePolling(t)
 	for _, tc := range []struct {
@@ -348,12 +368,12 @@ func TestSettleInputRunStatePresenceWait(t *testing.T) {
 		awaitPresence bool
 		wantListCalls int
 	}{
-		{name: "create, never appears", awaitPresence: true, wantListCalls: maxPresenceCheckAttempts + runStateStableReads},
-		{name: "update, absent", awaitPresence: false, wantListCalls: runStateStableReads},
+		{name: "awaited, never appears", awaitPresence: true, wantListCalls: maxPresenceCheckAttempts + 2*runStateStableReads},
+		{name: "not awaited, absent", awaitPresence: false, wantListCalls: 2 * runStateStableReads},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &fakeRunStateClient{queue: []string{""}}
-			states, err := settleInputRunState(context.Background(), c, "in", false, tc.awaitPresence)
+			states, _, err := settleInputRunState(context.Background(), c, "in", false, tc.awaitPresence)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -367,5 +387,35 @@ func TestSettleInputRunStatePresenceWait(t *testing.T) {
 				t.Errorf("state = %q, want STOPPED", state)
 			}
 		})
+	}
+}
+
+// TestSettleInputRunStateUpdateAwaitsRestart: an Update of a running input
+// waits for it to reappear after its restart, instead of reading the
+// absence as STOPPED and sending a start in the middle of the restart.
+func TestSettleInputRunStateUpdateAwaitsRestart(t *testing.T) {
+	fastRunStatePolling(t)
+	c := &fakeRunStateClient{queue: []string{"", "", "STARTING", "RUNNING"}}
+	states, reached, err := settleInputRunState(context.Background(), c, "in", true, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reached || c.starts != 0 {
+		t.Errorf("reached = %v, starts = %d, want true and 0: Graylog's own restart brings it back", reached, c.starts)
+	}
+	if _, state := aggregateInputState(states, "in"); state != "RUNNING" {
+		t.Errorf("state = %q, want RUNNING", state)
+	}
+}
+
+func TestInputRunStateWarning(t *testing.T) {
+	d := inputRunStateWarning("in", true, map[string][]client.InputState{"node-1": {}})
+	if d.Severity() != diag.SeverityWarning {
+		t.Errorf("severity = %v, want warning", d.Severity())
+	}
+	for _, want := range []string{"Input in should be started", "Graylog reports STOPPED"} {
+		if !strings.Contains(d.Detail(), want) {
+			t.Errorf("detail %q doesn't contain %q", d.Detail(), want)
+		}
 	}
 }
