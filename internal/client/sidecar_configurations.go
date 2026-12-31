@@ -38,6 +38,23 @@ func (c *GraylogClient) GetSidecarConfiguration(ctx context.Context, id string) 
 	return doJSON[SidecarConfiguration](ctx, c, http.MethodGet, sidecarConfigurationsPath+"/"+url.PathEscape(id), nil, notFoundIsNil())
 }
 
+// GetSidecarConfigurationIDByName finds a configuration by name and
+// returns its ID: "" (no error) if none has it. Graylog refuses duplicate
+// names, but an error still reports several matches.
+// Endpoint: GET /sidecar/configurations (items are ConfigurationSummary:
+// no template)
+func (c *GraylogClient) GetSidecarConfigurationIDByName(ctx context.Context, name string) (string, error) {
+	configurations, err := listAllPages[SidecarConfiguration](ctx, c, sidecarConfigurationsPath, "configurations")
+	if err != nil {
+		return "", err
+	}
+	match, err := uniqueMatch(configurations, name, "sidecar configurations", "name", func(s *SidecarConfiguration) string { return s.Name })
+	if err != nil || match == nil {
+		return "", err
+	}
+	return match.ID, nil
+}
+
 // CreateSidecarConfiguration creates a configuration. Graylog answers 400
 // with its validation errors for an invalid one (duplicate name, empty
 // color or template, a template that doesn't render...).
