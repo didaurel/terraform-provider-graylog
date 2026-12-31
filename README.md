@@ -70,6 +70,7 @@ Every resource except `graylog_user_token` can be imported. The ID to pass to `t
 | `graylog_saved_search` | ID | `5f3759df1234567890abcdef` |
 | `graylog_sidecar_collector` | ID | `5f3759df1234567890abcdef` |
 | `graylog_sidecar_configuration` | ID | `5f3759df1234567890abcdef` |
+| `graylog_sidecar_configuration_assignment` | `<node_id>/<configuration_id>` | `0f8a3e52-6c4d-4b1e-9a7f-2d5c8b6e1a34/5f3759df1234567890abcdef` |
 | `graylog_sidecar_configuration_variable` | ID | `5f3759df1234567890abcdef` |
 | `graylog_stream` | ID | `5f3759df1234567890abcdef` |
 | `graylog_stream_output` | `<stream_id>/<output_id>` | `5f3759df1234567890abcdef/5f3759df1234567890abcde0` |
