@@ -72,9 +72,14 @@ func (c *GraylogClient) CreateSidecarCollector(ctx context.Context, collector *S
 }
 
 // UpdateSidecarCollector updates a collector and returns it as saved.
+// The body carries the id, as for configuration variables: a duplicate
+// check that only leaves out the object whose id is in the body would
+// otherwise see the collector conflict with itself (same name and OS).
 // Endpoint: PUT /sidecar/collectors/{id}
 func (c *GraylogClient) UpdateSidecarCollector(ctx context.Context, id string, collector *SidecarCollector) (*SidecarCollector, error) {
-	return doJSON[SidecarCollector](ctx, c, http.MethodPut, sidecarCollectorsPath+"/"+url.PathEscape(id), collector.request())
+	body := *collector
+	body.ID = id
+	return doJSON[SidecarCollector](ctx, c, http.MethodPut, sidecarCollectorsPath+"/"+url.PathEscape(id), body)
 }
 
 // DeleteSidecarCollector deletes a collector. Graylog answers 202, or
@@ -86,7 +91,7 @@ func (c *GraylogClient) DeleteSidecarCollector(ctx context.Context, id string) e
 		deleteSidecarObjectStatuses, notFoundIsOK())
 }
 
-// request is the body for create/update: the same fields without id.
+// request is the body for create: the same fields without id.
 func (s *SidecarCollector) request() SidecarCollector {
 	r := *s
 	r.ID = ""

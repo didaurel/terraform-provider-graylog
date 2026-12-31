@@ -74,3 +74,16 @@ func TestGetSidecarCollectorByNameAndOS(t *testing.T) {
 		t.Errorf("dup/linux err = %v", err)
 	}
 }
+
+// The PUT body carries the path's id, so that a duplicate check leaving
+// out the object in the body doesn't see the collector conflict with
+// itself.
+func TestUpdateSidecarCollectorBody(t *testing.T) {
+	s, c := newRouteServer(t, map[string]route{
+		"PUT /sidecar/collectors/c1": {http.StatusOK, `{"id":"c1","name":"vector","service_type":"exec","node_operating_system":"linux"}`},
+	})
+	if _, err := c.UpdateSidecarCollector(context.Background(), "c1", &SidecarCollector{Name: "vector", ServiceType: "exec", NodeOperatingSystem: "linux", ExecutablePath: "/usr/bin/vector"}); err != nil {
+		t.Fatal(err)
+	}
+	expectRequests(t, s, `PUT /sidecar/collectors/c1 {"id":"c1","name":"vector","service_type":"exec","node_operating_system":"linux","executable_path":"/usr/bin/vector","execute_parameters":"","validation_parameters":"","default_template":""}`)
+}
