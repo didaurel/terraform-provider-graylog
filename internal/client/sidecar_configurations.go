@@ -114,9 +114,14 @@ func (c *GraylogClient) CreateSidecarConfigurationVariable(ctx context.Context, 
 // UpdateSidecarConfigurationVariable updates a variable and returns it as
 // saved. Renaming it makes Graylog rewrite ${user.<old>} to
 // ${user.<new>} in every configuration template.
+// The body carries the id: Graylog's name-conflict check only leaves out
+// the variable whose id is in the body, so without it, an update keeping
+// the name fails with "A variable with that name already exists."
 // Endpoint: PUT /sidecar/configuration_variables/{id}
 func (c *GraylogClient) UpdateSidecarConfigurationVariable(ctx context.Context, id string, variable *SidecarConfigurationVariable) (*SidecarConfigurationVariable, error) {
-	return doJSON[SidecarConfigurationVariable](ctx, c, http.MethodPut, sidecarVariablesPath+"/"+url.PathEscape(id), variable.request())
+	body := *variable
+	body.ID = id
+	return doJSON[SidecarConfigurationVariable](ctx, c, http.MethodPut, sidecarVariablesPath+"/"+url.PathEscape(id), body)
 }
 
 // DeleteSidecarConfigurationVariable deletes a variable; Graylog answers

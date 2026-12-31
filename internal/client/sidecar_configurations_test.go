@@ -53,3 +53,15 @@ func TestSidecarConfigurationVariables(t *testing.T) {
 		"DELETE /sidecar/configuration_variables/v1",
 	)
 }
+
+// The PUT body carries the path's id, so that Graylog's name-conflict check
+// leaves the variable itself out.
+func TestUpdateSidecarConfigurationVariableBody(t *testing.T) {
+	s, c := newRouteServer(t, map[string]route{
+		"PUT /sidecar/configuration_variables/v1": {http.StatusOK, `{"id":"v1","name":"n","description":"d","content":"c"}`},
+	})
+	if _, err := c.UpdateSidecarConfigurationVariable(context.Background(), "v1", &SidecarConfigurationVariable{Name: "n", Description: "d", Content: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	expectRequests(t, s, `PUT /sidecar/configuration_variables/v1 {"id":"v1","name":"n","description":"d","content":"c"}`)
+}
