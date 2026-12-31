@@ -67,6 +67,8 @@ func (r *sidecarConfigurationAssignmentResource) Schema(ctx context.Context, req
 			"The sidecar must have registered with Graylog: Graylog can't assign to a node ID it doesn't know yet. " +
 			"Other manual assignments of the sidecar, such as ones made in the web interface, are left as they are. " +
 			"If the configuration is also assigned through tags, destroying this resource doesn't remove that assignment. " +
+			"Graylog only replaces a sidecar's manual assignments as a whole: the provider serializes the changes to one sidecar within a run, " +
+			"but two runs changing the same sidecar at the same time (e.g. from two workspaces) can overwrite each other's assignments. " +
 			"Imported with <node_id>/<configuration_id>.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{

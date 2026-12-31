@@ -3,12 +3,12 @@
 page_title: "graylog_content_pack_installation Resource - graylog"
 subcategory: ""
 description: |-
-  Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: any change but uninstall_on_destroy uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
+  Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: changing pack_id, rev, comment or a parameter's value uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
 ---
 
 # graylog_content_pack_installation (Resource)
 
-Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: any change but uninstall_on_destroy uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
+Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: changing pack_id, rev, comment or a parameter's value uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
 
 ## Example Usage
 
@@ -43,7 +43,7 @@ resource "graylog_content_pack_installation" "beats" {
 ### Optional
 
 - `comment` (String) Comment Graylog stores with the installation. Defaults to "".
-- `parameters` (Map of String) Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type (string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. After an import, this holds every parameter's value, defaults included.
+- `parameters` (Map of String) Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type (string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. A change that gives every parameter the same value, such as leaving out or setting a parameter to its default, doesn't reinstall. After an import, this holds every parameter's value, defaults included, and the configuration can leave the defaults out.
 - `uninstall_on_destroy` (Boolean) Whether destroying the resource uninstalls the revision, deleting the entities it created. With false, destroying only removes the resource from the state, and the entities stay. Defaults to true.
 
 ### Read-Only
@@ -70,6 +70,7 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 ```shell
 # Installations are imported using <pack_id>/<installation_id>; the IDs
 # are on System > Content Packs, or in GET /api/system/content_packs/<pack_id>/installations.
-# parameters then holds every parameter, defaults included.
+# parameters then holds every parameter, defaults included; the
+# configuration can leave the defaults out without reinstalling.
 terraform import graylog_content_pack_installation.beats 4d9d4d8f-2b9a-4d16-a3c5-3e8f7b1c2a90/5f3759df1234567890abcdef
 ```
