@@ -237,6 +237,15 @@ resource "graylog_sidecar_configuration_variable" "test" {
 }
 `, variable, description, content, version)
 	}
+	plainConfig := func(content string) string {
+		return testAccProviderConfig() + fmt.Sprintf(`
+resource "graylog_sidecar_configuration_variable" "test" {
+  name        = %q
+  description = "second"
+  content     = %q
+}
+`, variable, content)
+	}
 	stored := func(want string) resource.TestCheckFunc {
 		return func(s *terraform.State) error {
 			v, err := testAccClient().GetSidecarConfigurationVariable(context.Background(), s.RootModule().Resources[name].Primary.ID)
@@ -274,6 +283,38 @@ resource "graylog_sidecar_configuration_variable" "test" {
 			{
 				Config: config("second", "secret-2", "2"),
 				Check:  stored("secret-2"),
+			},
+			{
+				// An import doesn't bring the value into the state.
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"content_wo_version"},
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if content, ok := states[0].Attributes["content"]; ok {
+						return fmt.Errorf("imported state has content %q", content)
+					}
+					return nil
+				},
+			},
+			{
+				// From content_wo to content.
+				Config: plainConfig("plain-3"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "content", "plain-3"),
+					resource.TestCheckNoResourceAttr(name, "content_wo_version"),
+					stored("plain-3"),
+				),
+			},
+			{
+				// Back to content_wo, without changing the version used
+				// before: switching sends content_wo anyway, and content
+				// leaves the state.
+				Config: config("second", "secret-4", "2"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "content"),
+					stored("secret-4"),
+				),
 			},
 		},
 	})
