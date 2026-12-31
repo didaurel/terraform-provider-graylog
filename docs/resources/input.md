@@ -3,12 +3,12 @@
 page_title: "graylog_input Resource - graylog"
 subcategory: ""
 description: |-
-  Manages a global Graylog input (message intake, e.g. syslog, GELF)
+  Manages a global Graylog input (message intake, e.g. syslog, GELF). timeouts.create and timeouts.update (default 2m each) bound how long the provider waits for the input to settle in the requested run state: Graylog restarts it after each change.
 ---
 
 # graylog_input (Resource)
 
-Manages a global Graylog input (message intake, e.g. syslog, GELF)
+Manages a global Graylog input (message intake, e.g. syslog, GELF). timeouts.create and timeouts.update (default 2m each) bound how long the provider waits for the input to settle in the requested run state: Graylog restarts it after each change.
 
 ## Example Usage
 
@@ -80,6 +80,7 @@ variable "tls_key_password" {
 - `secret_configuration_version` (String) Arbitrary value; change it to signal that secret_configuration should be re-applied. Required to actually trigger an update when only secret_configuration changes, since a write-only value alone never produces a diff.
 - `started` (Boolean) Whether the input should be running, cluster-wide. Defaults to true (Graylog's own default behavior on creation).
 - `static_fields` (Map of String) Static key/value fields Graylog adds to every message from this input. Defaults to {}.
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
@@ -88,6 +89,14 @@ variable "tls_key_password" {
 - `id` (String) Server-assigned input ID
 - `secret_keys_set` (Set of String) Encrypted configuration keys currently set on the Graylog side (never their values), as reported by Graylog. Informational: an encrypted key removed from secret_configuration stays set in Graylog (see secret_configuration).
 - `state` (String) The input's current run state, aggregated across every cluster node: "RUNNING" if running on every node where present, otherwise the first other state found (e.g. FAILED on one node while RUNNING on another); "STOPPED" if present on no node. A transient value like STARTING can briefly appear right after a change.
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import
 
