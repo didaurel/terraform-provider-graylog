@@ -467,8 +467,10 @@ func (r *contentPackInstallationResource) ModifyPlan(ctx context.Context, req re
 			}
 		}
 	}
+	// Terraform only replaces for a path whose value changes: with
+	// parameters unchanged, that's parameters_wo_version.
 	switch {
-	case secretsChanged:
+	case secretsChanged, replace && versionChanged:
 		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("parameters_wo_version"))
 	case replace:
 		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("parameters"))
