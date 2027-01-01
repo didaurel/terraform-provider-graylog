@@ -13,5 +13,17 @@ resource "graylog_content_pack_installation" "beats" {
   parameters = {
     beats_port = "5044"
   }
-  comment = "Managed by Terraform"
+  # Parameters holding secrets: never stored in the state. Change the
+  # version to install new values (which reinstalls).
+  parameters_wo = {
+    api_key = var.beats_api_key
+  }
+  parameters_wo_version = "1"
+  comment               = "Managed by Terraform"
+}
+
+variable "beats_api_key" {
+  type      = string
+  sensitive = true
+  ephemeral = true
 }

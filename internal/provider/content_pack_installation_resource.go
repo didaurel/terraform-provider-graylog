@@ -18,6 +18,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -40,10 +41,11 @@ import (
 )
 
 var (
-	_ resource.Resource                = &contentPackInstallationResource{}
-	_ resource.ResourceWithConfigure   = &contentPackInstallationResource{}
-	_ resource.ResourceWithImportState = &contentPackInstallationResource{}
-	_ resource.ResourceWithModifyPlan  = &contentPackInstallationResource{}
+	_ resource.Resource                   = &contentPackInstallationResource{}
+	_ resource.ResourceWithConfigure      = &contentPackInstallationResource{}
+	_ resource.ResourceWithImportState    = &contentPackInstallationResource{}
+	_ resource.ResourceWithModifyPlan     = &contentPackInstallationResource{}
+	_ resource.ResourceWithValidateConfig = &contentPackInstallationResource{}
 )
 
 type contentPackInstallationResource struct {
@@ -51,13 +53,15 @@ type contentPackInstallationResource struct {
 }
 
 type contentPackInstallationModel struct {
-	ID                 types.String `tfsdk:"id"`
-	PackID             types.String `tfsdk:"pack_id"`
-	Rev                types.Int64  `tfsdk:"rev"`
-	Parameters         types.Map    `tfsdk:"parameters"`
-	Comment            types.String `tfsdk:"comment"`
-	UninstallOnDestroy types.Bool   `tfsdk:"uninstall_on_destroy"`
-	Entities           types.List   `tfsdk:"entities"`
+	ID                  types.String `tfsdk:"id"`
+	PackID              types.String `tfsdk:"pack_id"`
+	Rev                 types.Int64  `tfsdk:"rev"`
+	Parameters          types.Map    `tfsdk:"parameters"`
+	ParametersWO        types.Map    `tfsdk:"parameters_wo"`
+	ParametersWOVersion types.String `tfsdk:"parameters_wo_version"`
+	Comment             types.String `tfsdk:"comment"`
+	UninstallOnDestroy  types.Bool   `tfsdk:"uninstall_on_destroy"`
+	Entities            types.List   `tfsdk:"entities"`
 }
 
 var contentPackEntityAttrTypes = map[string]attr.Type{
@@ -78,7 +82,7 @@ func (r *contentPackInstallationResource) Metadata(ctx context.Context, req reso
 func (r *contentPackInstallationResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). " +
-			"Graylog can't change an installation: changing pack_id, rev, comment or a parameter's value uninstalls and installs again, which recreates the entities with new IDs. " +
+			"Graylog can't change an installation: changing pack_id, rev, comment, a parameter's value or parameters_wo_version uninstalls and installs again, which recreates the entities with new IDs. " +
 			"Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, " +
 			"but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.",
 		Attributes: map[string]schema.Attribute{
@@ -101,11 +105,27 @@ func (r *contentPackInstallationResource) Schema(ctx context.Context, req resour
 				Description: "Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type " +
 					"(string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. " +
 					"A change that gives every parameter the same value, such as leaving out or setting a parameter to its default, doesn't reinstall. " +
-					"After an import, this holds every parameter's value, defaults included, and the configuration can leave the defaults out.",
+					"After an import, this holds every parameter's value, defaults and secrets included, and the configuration can leave the defaults out " +
+					"and move the secrets to parameters_wo. Sensitive, but stored in the state: for a secret, use parameters_wo.",
 				ElementType: types.StringType,
 				Optional:    true,
+				Sensitive:   true,
 				// No RequiresReplace: ModifyPlan reinstalls only when a value
 				// actually changes.
+			},
+			"parameters_wo": schema.MapAttribute{
+				Description: "Values for parameters holding secrets (passwords, API keys...), like parameters but WriteOnly: never stored in plan or state " +
+					"(Terraform/OpenTofu >= 1.11). A parameter can't be in both. Requires parameters_wo_version; change it to install new values, which reinstalls. " +
+					"Graylog itself still stores the installation's parameters in clear, readable through its API.",
+				ElementType: types.StringType,
+				Optional:    true,
+				Sensitive:   true,
+				WriteOnly:   true,
+			},
+			"parameters_wo_version": schema.StringAttribute{
+				Description: "Arbitrary value; change it to install new parameters_wo values, which reinstalls. A write-only value alone never produces a diff. " +
+					"Setting it for the first time (after an import, or to move a secret out of parameters) compares the values with the installed ones and reinstalls only if they differ.",
+				Optional: true,
 			},
 			"comment": schema.StringAttribute{
 				Description:   "Comment Graylog stores with the installation. Defaults to \"\".",
@@ -143,6 +163,35 @@ func (r *contentPackInstallationResource) Configure(ctx context.Context, req res
 	resp.Diagnostics.Append(diags...)
 	if c != nil {
 		r.client = c
+	}
+}
+
+func (r *contentPackInstallationResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config contentPackInstallationModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	switch {
+	case !config.ParametersWO.IsNull() && !config.ParametersWO.IsUnknown() && config.ParametersWOVersion.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("parameters_wo_version"), "Missing parameters_wo_version",
+			"Set parameters_wo_version with parameters_wo, and change it to install new values: a write-only value alone never produces a diff.")
+	case config.ParametersWO.IsNull() && !config.ParametersWOVersion.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("parameters_wo_version"), "Unused parameters_wo_version", "parameters_wo_version only applies to parameters_wo.")
+	}
+	if config.Parameters.IsUnknown() || config.ParametersWO.IsUnknown() {
+		return
+	}
+	var both []string
+	for name := range config.ParametersWO.Elements() {
+		if _, ok := config.Parameters.Elements()[name]; ok {
+			both = append(both, name)
+		}
+	}
+	if len(both) > 0 {
+		sort.Strings(both)
+		resp.Diagnostics.AddAttributeError(path.Root("parameters_wo"), "Conflicting content pack parameters",
+			fmt.Sprintf("Set each parameter in only one of parameters and parameters_wo: %s.", strings.Join(both, ", ")))
 	}
 }
 
@@ -261,11 +310,17 @@ func (r *contentPackInstallationResource) Create(ctx context.Context, req resour
 		resp.Diagnostics.AddAttributeError(path.Root("pack_id"), "Content pack not found", fmt.Sprintf("Graylog has no content pack %s rev %d.", packID, rev))
 		return
 	}
-	values := map[string]string{}
+	// parameters_wo is only in the configuration: the framework nulls it
+	// in the plan.
+	var configWO types.Map
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("parameters_wo"), &configWO)...)
+	values, secrets := map[string]string{}, map[string]string{}
 	resp.Diagnostics.Append(plan.Parameters.ElementsAs(ctx, &values, false)...)
+	resp.Diagnostics.Append(configWO.ElementsAs(ctx, &secrets, false)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	maps.Copy(values, secrets)
 	parameters, err := contentPackParameters(pack, values)
 	if err != nil {
 		resp.Diagnostics.AddAttributeError(path.Root("parameters"), "Invalid content pack parameters", fmt.Sprintf("Content pack %s rev %d: %s.", packID, rev, err))
@@ -336,6 +391,9 @@ func (r *contentPackInstallationResource) Read(ctx context.Context, req resource
 		parameters, d := types.MapValue(types.StringType, values)
 		resp.Diagnostics.Append(d...)
 		state.Parameters = parameters
+		resp.Diagnostics.AddWarning("Content pack parameters imported into the state",
+			fmt.Sprintf("Graylog returns installation %s's parameters in clear, secrets included: they are now in the state's parameters (sensitive, but stored in clear). "+
+				"Configure the secret ones with parameters_wo and parameters_wo_version: the next apply removes them from the state without reinstalling, if the values are the same.", id))
 	}
 	resp.Diagnostics.Append(setContentPackEntities(installation, &state)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
@@ -344,16 +402,15 @@ func (r *contentPackInstallationResource) Read(ctx context.Context, req resource
 // ModifyPlan checks the parameters against the revision at plan time, so
 // that a mistake doesn't uninstall before failing, reinstalls only when a
 // parameter's value actually changes (not when a default is left out or
-// written out), and warns about any reinstall.
+// written out), and warns about any reinstall, and about the entities a
+// destroy deletes.
+//
+// parameters_wo values are only in the configuration. Their keys missing
+// from the state's parameters are taken as installed with the current
+// values while parameters_wo_version stays the same; a new version
+// reinstalls, except the first one set (after an import, or when moving a
+// secret out of parameters), which compares with the state's values.
 func (r *contentPackInstallationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() {
-		return
-	}
-	var plan contentPackInstallationModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
 	var state *contentPackInstallationModel
 	if !req.State.Raw.IsNull() {
 		state = &contentPackInstallationModel{}
@@ -362,11 +419,36 @@ func (r *contentPackInstallationResource) ModifyPlan(ctx context.Context, req re
 			return
 		}
 	}
+	if req.Plan.Raw.IsNull() {
+		if state != nil && state.UninstallOnDestroy.ValueBool() {
+			if warning := contentPackDestroyWarning(ctx, *state); warning != "" {
+				resp.Diagnostics.AddWarning("Content pack entities deleted", warning)
+			}
+		}
+		return
+	}
+	var plan contentPackInstallationModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var configWO types.Map
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("parameters_wo"), &configWO)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	sameRevision := state != nil && state.PackID.Equal(plan.PackID) && state.Rev.Equal(plan.Rev)
-	parametersChanged := sameRevision && !state.Parameters.Equal(plan.Parameters)
+	var secretsChanged, compare, versionChanged bool
+	if sameRevision {
+		secretsChanged, compare = parameterChanges(*state, plan)
+		versionChanged = !state.ParametersWOVersion.Equal(plan.ParametersWOVersion)
+	}
+
 	values, known := knownParameters(plan.Parameters)
-	replaceParameters := parametersChanged
-	if r.client != nil && known && !plan.PackID.IsUnknown() && !plan.Rev.IsUnknown() && (!sameRevision || parametersChanged) {
+	secrets, secretsKnown := knownParameters(configWO)
+	known = known && secretsKnown
+	if known {
+		maps.Copy(values, secrets)
+	}
+	replace := compare
+	if r.client != nil && known && !plan.PackID.IsUnknown() && !plan.Rev.IsUnknown() && (!sameRevision || compare) {
 		packID, rev := plan.PackID.ValueString(), plan.Rev.ValueInt64()
 		pack, err := r.client.GetContentPack(ctx, packID, rev)
 		if err != nil {
@@ -379,20 +461,90 @@ func (r *contentPackInstallationResource) ModifyPlan(ctx context.Context, req re
 				resp.Diagnostics.AddAttributeError(path.Root("parameters"), "Invalid content pack parameters", fmt.Sprintf("Content pack %s rev %d: %s.", packID, rev, err))
 				return
 			}
-			if parametersChanged {
+			if compare {
 				old, _ := knownParameters(state.Parameters)
-				replaceParameters = !sameParameterValues(pack, old, values)
+				replace = !sameParameterValues(pack, installedParameters(old, secrets, versionChanged), values)
 			}
 		}
 	}
-	if replaceParameters {
+	// Terraform only replaces for a path whose value changes: with
+	// parameters unchanged, that's parameters_wo_version.
+	switch {
+	case secretsChanged, replace && versionChanged:
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("parameters_wo_version"))
+	case replace:
 		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("parameters"))
 	}
-	if state != nil && (!sameRevision || replaceParameters || !state.Comment.Equal(plan.Comment)) {
+	if state != nil && (!sameRevision || secretsChanged || replace || !state.Comment.Equal(plan.Comment)) {
 		resp.Diagnostics.AddWarning("Content pack reinstalled",
 			fmt.Sprintf("Installation %s of content pack %s is uninstalled, then installed again: Graylog deletes the entities it created, "+
 				"with what was added to them since, and creates them again with new IDs.", state.ID.ValueString(), state.PackID.ValueString()))
 	}
+}
+
+// parameterChanges compares the parameters of the state and the plan of
+// the same revision: secretsChanged when a new parameters_wo_version
+// replaces one already installed (or isn't known yet), which reinstalls;
+// compare when the values may differ and must be compared.
+func parameterChanges(state, plan contentPackInstallationModel) (secretsChanged, compare bool) {
+	versionChanged := !state.ParametersWOVersion.Equal(plan.ParametersWOVersion)
+	if versionChanged && (!state.ParametersWOVersion.IsNull() || plan.ParametersWOVersion.IsUnknown()) {
+		return true, false
+	}
+	return false, versionChanged || !state.Parameters.Equal(plan.Parameters)
+}
+
+// installedParameters returns the values installed: the state's
+// parameters, plus, while parameters_wo_version is unchanged, the
+// parameters_wo values the state doesn't have (installed from the same
+// configuration). A first parameters_wo_version compares with the state
+// alone, which holds every value after an import.
+func installedParameters(state, secrets map[string]string, versionChanged bool) map[string]string {
+	installed := maps.Clone(state)
+	if installed == nil {
+		installed = map[string]string{}
+	}
+	if !versionChanged {
+		for name, v := range secrets {
+			if _, ok := installed[name]; !ok {
+				installed[name] = v
+			}
+		}
+	}
+	return installed
+}
+
+// maxListedEntities bounds the entities a warning names.
+const maxListedEntities = 10
+
+// contentPackDestroyWarning names the entities uninstalling deletes: the
+// ones the installation created, not the ones it found on the system.
+func contentPackDestroyWarning(ctx context.Context, state contentPackInstallationModel) string {
+	var entities []struct {
+		ID            string `tfsdk:"id"`
+		Type          string `tfsdk:"type"`
+		Title         string `tfsdk:"title"`
+		FoundOnSystem bool   `tfsdk:"found_on_system"`
+	}
+	if state.Entities.ElementsAs(ctx, &entities, false).HasError() {
+		return ""
+	}
+	var names []string
+	for _, e := range entities {
+		if !e.FoundOnSystem {
+			names = append(names, fmt.Sprintf("%s %q", e.Type, e.Title))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	listed := strings.Join(names[:min(len(names), maxListedEntities)], ", ")
+	if len(names) > maxListedEntities {
+		listed += fmt.Sprintf(" and %d more", len(names)-maxListedEntities)
+	}
+	return fmt.Sprintf("Destroying installation %s of content pack %s uninstalls it: Graylog deletes the %d entities it created, "+
+		"with what was added to them since: %s. To keep them, set uninstall_on_destroy = false and apply before destroying.",
+		state.ID.ValueString(), state.PackID.ValueString(), len(names), listed)
 }
 
 // knownParameters returns the values of a parameters map, and false if the

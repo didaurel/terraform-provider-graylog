@@ -3,12 +3,12 @@
 page_title: "graylog_content_pack_installation Resource - graylog"
 subcategory: ""
 description: |-
-  Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: changing pack_id, rev, comment or a parameter's value uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
+  Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: changing pack_id, rev, comment, a parameter's value or parameters_wo_version uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
 ---
 
 # graylog_content_pack_installation (Resource)
 
-Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: changing pack_id, rev, comment or a parameter's value uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
+Installs a Graylog content pack revision, which creates its entities (inputs, streams, dashboards...). Graylog can't change an installation: changing pack_id, rev, comment, a parameter's value or parameters_wo_version uninstalls and installs again, which recreates the entities with new IDs. Destroying it uninstalls the revision: Graylog deletes the entities this installation created, with what was added to them since, but not the ones it found already there or another installation uses. Imported with <pack_id>/<installation_id>.
 
 ## Example Usage
 
@@ -28,7 +28,19 @@ resource "graylog_content_pack_installation" "beats" {
   parameters = {
     beats_port = "5044"
   }
-  comment = "Managed by Terraform"
+  # Parameters holding secrets: never stored in the state. Change the
+  # version to install new values (which reinstalls).
+  parameters_wo = {
+    api_key = var.beats_api_key
+  }
+  parameters_wo_version = "1"
+  comment               = "Managed by Terraform"
+}
+
+variable "beats_api_key" {
+  type      = string
+  sensitive = true
+  ephemeral = true
 }
 ```
 
@@ -42,8 +54,12 @@ resource "graylog_content_pack_installation" "beats" {
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
 - `comment` (String) Comment Graylog stores with the installation. Defaults to "".
-- `parameters` (Map of String) Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type (string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. A change that gives every parameter the same value, such as leaving out or setting a parameter to its default, doesn't reinstall. After an import, this holds every parameter's value, defaults included, and the configuration can leave the defaults out.
+- `parameters` (Map of String, Sensitive) Values for the parameters the revision declares, by name, as strings: they are converted to each parameter's type (string, integer, long, float, double, boolean). A parameter left out gets its declared default; one without a default must be set. A change that gives every parameter the same value, such as leaving out or setting a parameter to its default, doesn't reinstall. After an import, this holds every parameter's value, defaults and secrets included, and the configuration can leave the defaults out and move the secrets to parameters_wo. Sensitive, but stored in the state: for a secret, use parameters_wo.
+- `parameters_wo` (Map of String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Values for parameters holding secrets (passwords, API keys...), like parameters but WriteOnly: never stored in plan or state (Terraform/OpenTofu >= 1.11). A parameter can't be in both. Requires parameters_wo_version; change it to install new values, which reinstalls. Graylog itself still stores the installation's parameters in clear, readable through its API.
+- `parameters_wo_version` (String) Arbitrary value; change it to install new parameters_wo values, which reinstalls. A write-only value alone never produces a diff. Setting it for the first time (after an import, or to move a secret out of parameters) compares the values with the installed ones and reinstalls only if they differ.
 - `uninstall_on_destroy` (Boolean) Whether destroying the resource uninstalls the revision, deleting the entities it created. With false, destroying only removes the resource from the state, and the entities stay. Defaults to true.
 
 ### Read-Only
