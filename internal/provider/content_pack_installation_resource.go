@@ -124,7 +124,8 @@ func (r *contentPackInstallationResource) Schema(ctx context.Context, req resour
 			},
 			"parameters_wo_version": schema.StringAttribute{
 				Description: "Arbitrary value; change it to install new parameters_wo values, which reinstalls. A write-only value alone never produces a diff. " +
-					"Setting it for the first time (after an import, or to move a secret out of parameters) compares the values with the installed ones and reinstalls only if they differ.",
+					"Setting it for the first time (after an import, or to move a secret out of parameters) compares the values with the installed ones and reinstalls only if they differ. " +
+					"Removing it (moving secrets back to parameters) always reinstalls: the values installed from parameters_wo are stored nowhere to compare with.",
 				Optional: true,
 			},
 			"comment": schema.StringAttribute{
